@@ -70,7 +70,7 @@ async function main() {
     check('桌面端无横向溢出', desktop.overflow <= 1, `overflow=${desktop.overflow}px`);
     check('渲染 6 个特色卡片与 7 个分享图标', desktop.featureCount === 6 && desktop.shareCount === 7);
     check('分享预览图 1200x630 正常加载', desktop.imageLoaded);
-    check('OG / Twitter 图片 meta 为绝对地址', desktop.ogImage === 'https://peteliao.github.io/share-og.png' && desktop.twitterCard === 'summary_large_image', desktop.ogImage);
+    check('OG / Twitter 图片 meta 为绝对地址', desktop.ogImage === 'https://peteliao.github.io/karman-breach/share-og.png' && desktop.twitterCard === 'summary_large_image', desktop.ogImage);
     check('默认生成带 UTM 的分享链接', desktop.previewUrl.includes('utm_source=share_x'), desktop.previewUrl);
 
     // ---------- 2. share icon clicks & stats ----------
@@ -91,7 +91,7 @@ async function main() {
     const xIntent = shareState.opened.find((u) => u.startsWith('https://twitter.com/intent/tweet'));
     const weiboIntent = shareState.opened.find((u) => u.startsWith('https://service.weibo.com/share/share.php'));
     check('X 图标生成分享链接并跳转', !!xIntent && xIntent.includes('utm_source%3Dshare_x'), xIntent || '');
-    check('微博图标跳转链接携带预览图 pic 参数', !!weiboIntent && weiboIntent.includes('pic=https%3A%2F%2Fpeteliao.github.io%2Fshare-og.png'), weiboIntent || '');
+    check('微博图标跳转链接携带预览图 pic 参数', !!weiboIntent && weiboIntent.includes('pic=https%3A%2F%2Fpeteliao.github.io%2Fkarman-breach%2Fshare-og.png'), weiboIntent || '');
     check('微信图标弹出带图分享卡片', shareState.modalVisible && shareState.modalUrl.includes('utm_source=share_wechat'));
     check('各平台分享点击计数生效并持久化', shareState.total.includes('3') && shareState.xCount === '1 次' && shareState.weiboCount === '1 次' && shareState.wechatCount === '1 次' && shareState.storedEvents === 3,
       `${shareState.total} / stored=${shareState.storedEvents}`);

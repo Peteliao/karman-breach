@@ -26,7 +26,7 @@ export const SITE_CONFIG = {
   slogan: '从地表一路战至深空',
   shareText: '《卡门线突围》从地表一路战至深空的长局弹幕射击游戏，点击即可免费开玩！',
   /** 在线测试地址；分享链接与 og:image 均使用此绝对地址 */
-  siteUrl: 'https://peteliao.github.io/',
+  siteUrl: 'https://peteliao.github.io/karman-breach/',
   /** 分享预览图（相对 public/ 目录），1200x630 */
   shareImage: './share-og.png',
   /** 分享活动名，用于 utm_campaign */

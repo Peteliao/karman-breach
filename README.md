@@ -2,7 +2,7 @@
 
 > **卡门线突围（Karman Breach）** 是一款开源、免费、无需下载的纵版弹幕射击游戏（STG / Shoot 'em up）。玩家驾驶战机从地表起飞，一路突破荒漠、雨林、基地、海洋、极地、火山、都市、近地轨道直至深空，在 15 分钟以上的长局多幕战斗中构筑强化流派、躲避高密度弹幕并击败 9 大关卡首领。支持桌面键盘与手机触屏，打开浏览器即可开始，并支持 PWA 离线游玩。
 
-[![立即在线试玩](https://img.shields.io/badge/在线试玩-免费开玩-4ff3ff?style=for-the-badge)](https://peteliao.github.io/)
+[![立即在线试玩](https://img.shields.io/badge/在线试玩-免费开玩-4ff3ff?style=for-the-badge)](https://peteliao.github.io/karman-breach/)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)
 ![Phaser](https://img.shields.io/badge/Phaser-4.3-0088CC?logo=phaser&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-7-646CFF?logo=vite&logoColor=white)
@@ -11,7 +11,7 @@
 
 ![卡门线突围 游戏预览：穿越大气层，冲破最后一道防线](public/share-og.png)
 
-**在线试玩地址：** <https://peteliao.github.io/> · **开源协议：** [GNU GPL-3.0](LICENSE) · **运行平台：** 桌面浏览器、iOS、Android
+**在线试玩地址：** <https://peteliao.github.io/karman-breach/> · **开源协议：** [GNU GPL-3.0](LICENSE) · **运行平台：** 桌面浏览器、iOS、Android
 
 ---
 
@@ -35,7 +35,7 @@
 
 无需注册、无需安装，点击即可进入游戏：
 
-**<https://peteliao.github.io/>**
+**<https://peteliao.github.io/karman-breach/>**
 
 进入官网后点击「进入游戏」按钮即可起飞；官网同时提供一键分享图标，可生成带预览图的分享链接并跳转到 X、微博、微信、QQ、Telegram、Facebook 等平台。直接使用带 `?play=1` 的链接可以跳过官网进入游戏标题页。
 
@@ -185,7 +185,7 @@ npm run qa:longrun   # 长局多幕、强化、觉醒、检查点、延战与弹
 
 ## 部署与分享配置
 
-构建产物位于 `dist/`，为纯静态站点，可直接部署到 GitHub Pages、Cloudflare Pages、Netlify 或任意静态托管服务。部署到 GitHub Pages 时，将 `dist/` 发布到目标分支即可；本项目 `base` 为相对路径 `./`，支持根路径与子路径访问。
+构建产物位于 `dist/`，为纯静态站点，可直接部署到 GitHub Pages、Cloudflare Pages、Netlify 或任意静态托管服务。本项目通过 `.github/workflows/deploy-pages.yml` 在推送到 `main` 后自动构建并发布至 GitHub Pages，访问地址为 <https://peteliao.github.io/karman-breach/>。构建配置的 `base` 为相对路径 `./`，支持根路径与子路径访问。
 
 上线前建议在 `src/site/config.ts` 中确认以下配置：
 
@@ -204,7 +204,7 @@ npm run qa:longrun   # 长局多幕、强化、觉醒、检查点、延战与弹
 ## 常见问题
 
 **卡门线突围需要下载或安装吗？**
-不需要。游戏为纯浏览器运行，打开 <https://peteliao.github.io/> 点击「进入游戏」即可开玩；也可以通过「添加到主屏幕」以 PWA 方式离线使用。
+不需要。游戏为纯浏览器运行，打开 <https://peteliao.github.io/karman-breach/> 点击「进入游戏」即可开玩；也可以通过「添加到主屏幕」以 PWA 方式离线使用。
 
 **手机可以玩吗？**
 可以。游戏按 540 × 960 竖屏逻辑分辨率设计，支持单指拖动操控与右下角 BOMB / AI AUTO 触屏按键，兼容 iOS 与 Android 主流浏览器的安全区。
@@ -255,6 +255,6 @@ Copyright (C) 2026 Karman Breach contributors.
 
 ## 相关链接
 
-- 在线试玩：<https://peteliao.github.io/>
+- 在线试玩：<https://peteliao.github.io/karman-breach/>
 - 开源协议：[LICENSE](LICENSE)
 - 分享预览图：[public/share-og.png](public/share-og.png)
