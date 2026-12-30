@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#02030c" />
+    <meta name="description" content="卡门线突围 Karman Breach 官方网站 — 从地表一路战至深空的纵版弹幕射击游戏，支持桌面与移动端，点击即可免费开玩。" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="卡门线突围 · KARMAN BREACH" />
+    <meta property="og:description" content="从地表一路战至深空 · 长局多幕纵版弹幕射击游戏，点击即可免费开玩" />
+    <meta property="og:image" content="./share-og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="卡门线突围 · 穿越大气层，冲破最后一道防线" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="卡门线突围 · KARMAN BREACH" />
+    <meta name="twitter:description" content="从地表一路战至深空 · 长局多幕纵版弹幕射击游戏，点击即可免费开玩" />
+    <meta name="twitter:image" content="./share-og.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="卡门线突围" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <title>卡门线突围 · KARMAN BREACH | 官方网站</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23070b1c'/%3E%3Cpath d='M32 8 46 44 32 37 18 44Z' fill='%234ff3ff'/%3E%3Cpath d='M32 8 32 37 18 44Z' fill='%23a78bfa'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body class="kb-site">
+    <!-- ============================ 官网 ============================ -->
+    <div id="site-root">
+      <div class="site-bg" aria-hidden="true">
+        <div class="site-stars"></div>
+        <div class="site-nebula"></div>
+        <div class="site-horizon"></div>
+      </div>
+
+      <header class="site-nav" id="top">
+        <a class="brand" href="#top" aria-label="卡门线突围 首页">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none"><path d="M16 3 26 26 16 21 6 26Z" fill="url(#bg1)"/><path d="M16 3 16 21 6 26Z" fill="#a78bfa" opacity=".85"/><defs><linearGradient id="bg1" x1="6" y1="3" x2="26" y2="26"><stop stop-color="#4ff3ff"/><stop offset="1" stop-color="#3d9bff"/></linearGradient></defs></svg>
+          </span>
+          <span class="brand-text"><strong>卡门线突围</strong><small>KARMAN BREACH</small></span>
+        </a>
+        <nav class="nav-links" aria-label="主导航">
+          <a href="#features">游戏特色</a>
+          <a href="#controls">操作说明</a>
+          <a href="#share">分享游戏</a>
+        </nav>
+        <button class="btn btn-sm btn-primary nav-play" type="button" data-play>
+          <span>立即开战</span><span aria-hidden="true">→</span>
+        </button>
+      </header>
+
+      <main>
+        <!-- ------------------------ HERO ------------------------ -->
+        <section class="hero" id="hero">
+          <div class="hero-copy">
+            <div class="eyebrow"><span class="pulse-dot"></span> KARMAN BREACH // 100 KM ABOVE EARTH</div>
+            <h1>
+              <span class="title-main">卡门线<span class="accent">突围</span></span>
+              <span class="title-sub">穿越大气层，冲破最后一道防线</span>
+            </h1>
+            <p class="hero-desc">
+              一款从地表一路战至深空的纵版弹幕射击游戏。15 分钟起的长局多幕、动态 AI 导演、18 张强化卡与 AI 副驾，
+              在密不透风的弹雨中杀出属于你的航线。免费开玩，无需下载。
+            </p>
+            <div class="hero-actions">
+              <button class="btn btn-lg btn-primary" type="button" data-play id="hero-play">
+                <svg viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M4 3.5 17 10 4 16.5z"/></svg>
+                <span>进入游戏</span>
+                <small>点击即玩</small>
+              </button>
+              <a class="btn btn-lg btn-ghost" href="#features">了解玩法</a>
+            </div>
+            <div class="hero-meta">
+              <span>◆ 桌面 / 手机自适应</span>
+              <span>◆ PWA 离线可玩</span>
+              <span>◆ 零广告 · 零内购</span>
+            </div>
+          </div>
+
+          <div class="hero-visual" aria-hidden="true">
+            <div class="console">
+              <div class="console-top"><span>ALT 100.0 KM</span><span class="console-live">● LIVE</span></div>
+              <div class="console-screen">
+                <div class="console-arc"></div>
+                <div class="console-grid"></div>
+                <div class="console-bullets">
+                  <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                </div>
+                <svg class="console-ship" viewBox="0 0 80 110" fill="none">
+                  <path d="M40 4 68 88 40 72 12 88Z" fill="#4ff3ff" fill-opacity=".92" stroke="#dff8ff" stroke-width="1.5"/>
+                  <path d="M40 4 40 72 12 88Z" fill="#a78bfa" fill-opacity=".7"/>
+                  <path d="M40 72 46 103 40 96 34 103Z" fill="#ffd76a"/>
+                  <circle cx="40" cy="52" r="6" fill="#ffffff"/>
+                </svg>
+                <div class="console-hud"><span>SCORE 000000</span><span>ACT 01</span></div>
+              </div>
+              <div class="console-foot">
+                <span>STAGE 01 · 地表突围</span>
+                <span>AI COPILOT READY</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ------------------------ STATS ------------------------ -->
+        <section class="stats-strip" aria-label="游戏数据">
+          <div class="container stats-grid" id="stats-grid"></div>
+        </section>
+
+        <!-- ---------------------- FEATURES ----------------------- -->
+        <section class="section" id="features">
+          <div class="container">
+            <div class="section-head">
+              <div class="section-kicker">MISSION BRIEFING</div>
+              <h2>不只是弹幕，是一场有节奏的远征</h2>
+              <p>为长局体验重新设计每一层循环：压力会成长，选择会累积，操作始终有回报。</p>
+            </div>
+            <div class="feature-grid" id="feature-grid"></div>
+          </div>
+        </section>
+
+        <!-- ---------------------- CONTROLS ----------------------- -->
+        <section class="section section-alt" id="controls">
+          <div class="container">
+            <div class="section-head">
+              <div class="section-kicker">FLIGHT MANUAL</div>
+              <h2>上手即飞，双端一致</h2>
+              <p>桌面键盘与手机触屏都做了完整适配，竖屏体验最佳。</p>
+            </div>
+            <div class="controls-grid">
+              <div class="control-card">
+                <div class="control-title"><span class="control-icon">⌨</span> 桌面端</div>
+                <ul>
+                  <li><kbd>WASD</kbd> / <kbd>↑↓←→</kbd> <span>移动战机</span></li>
+                  <li><kbd>空格</kbd> / <kbd>X</kbd> <span>释放炸弹（清弹 + 范围伤害）</span></li>
+                  <li><kbd>E</kbd> <span>启动 AI 主动托管</span></li>
+                  <li><kbd>P</kbd> / <kbd>ESC</kbd> <span>暂停</span> · <kbd>M</kbd> <span>静音</span></li>
+                  <li><kbd>F9</kbd> <span>物理碰撞调试（开发者）</span></li>
+                </ul>
+              </div>
+              <div class="control-card">
+                <div class="control-title"><span class="control-icon">◎</span> 移动端</div>
+                <ul>
+                  <li><span class="touch-pill">单指拖动</span> <span>任意位置操控战机</span></li>
+                  <li><span class="touch-pill">BOMB</span> <span>右下按键一键清弹</span></li>
+                  <li><span class="touch-pill">AI AUTO</span> <span>关键时刻托管避险</span></li>
+                  <li><span class="touch-pill">自动适配</span> <span>竖屏全屏，支持安全区</span></li>
+                  <li><span class="touch-pill">离线缓存</span> <span>首次加载后断网可玩</span></li>
+                </ul>
+              </div>
+            </div>
+            <div class="cta-inline">
+              <span>准备好了吗？选择目标时长，从地表起飞。</span>
+              <button class="btn btn-primary" type="button" data-play>进入游戏 →</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ------------------------ SHARE ----------------------- -->
+        <section class="section section-alt" id="share">
+          <div class="container">
+            <div class="section-head">
+              <div class="section-kicker">SHARE THE BREACH</div>
+              <h2>一键分享 · 带图链接</h2>
+              <p>点击平台图标即可生成带预览图的分享链接并跳转到对应平台；每次分享点击都会自动计数。</p>
+            </div>
+
+            <div class="share-layout">
+              <div class="share-icons" id="share-icons"></div>
+
+              <div class="share-preview">
+                <div class="share-preview-head">
+                  <span>链接预览卡片</span>
+                  <button class="btn btn-xs" type="button" id="download-share-image">下载分享图</button>
+                </div>
+                <div class="share-card">
+                  <img src="./share-og.png" alt="卡门线突围 分享预览图" width="1200" height="630" />
+                  <div class="share-card-body">
+                    <strong>卡门线突围 · KARMAN BREACH</strong>
+                    <span>从地表一路战至深空 · 免费开玩</span>
+                    <code id="share-url-display"></code>
+                  </div>
+                </div>
+                <div class="share-preview-actions">
+                  <button class="btn btn-xs btn-primary" type="button" id="copy-share-link">复制链接</button>
+                  <span id="share-last-platform">点击下方图标生成分享链接</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="share-stats">
+              <div class="share-stats-head">
+                <span>分享点击统计</span>
+                <div class="panel-actions">
+                  <span class="share-total" id="share-total">累计 0 次</span>
+                  <button class="btn btn-xs btn-danger" type="button" id="reset-analytics">清空统计</button>
+                </div>
+              </div>
+              <div class="share-stat-chips" id="share-stat-chips"></div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="site-footer">
+        <div class="container footer-inner">
+          <div>
+            <strong>卡门线突围 · KARMAN BREACH</strong>
+            <p>从地表一路战至深空 · Phaser + TypeScript + Vite 构建</p>
+          </div>
+          <div class="footer-links">
+            <button class="btn btn-primary btn-sm" type="button" data-play>开始游戏</button>
+            <a class="btn btn-sm btn-ghost" id="footer-repo" href="#" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
+            <a class="btn btn-sm btn-ghost" href="#top">返回顶部 ↑</a>
+          </div>
+        </div>
+      </footer>
+    </div>
+
+    <!-- 微信分享弹窗：展示带图卡片并复制链接 -->
+    <div class="share-modal" id="wechat-modal" hidden>
+      <div class="share-modal-backdrop" data-close-wechat></div>
+      <div class="share-modal-card" role="dialog" aria-modal="true" aria-labelledby="wechat-modal-title">
+        <div class="share-modal-head">
+          <strong id="wechat-modal-title">分享到微信</strong>
+          <button class="share-modal-close" type="button" data-close-wechat aria-label="关闭">✕</button>
+        </div>
+        <img src="./share-og.png" alt="卡门线突围 分享预览图" />
+        <p>微信暂不支持网页一键唤起，请复制下方链接后粘贴到微信聊天或朋友圈，即可显示这张预览图。</p>
+        <code id="wechat-share-url"></code>
+        <div class="share-modal-actions">
+          <button class="btn btn-primary btn-sm" type="button" id="wechat-copy">复制链接</button>
+          <button class="btn btn-sm btn-ghost" type="button" data-close-wechat>关闭</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============================ 游戏 ============================ -->
+    <div id="game-root" hidden>
+      <div id="app">
+        <div id="stage-frame">
+          <div id="game-container"></div>
+          <div id="rotate-hint">请将设备旋转为竖屏以获得最佳体验</div>
+        </div>
+      </div>
+      <button id="site-back" type="button" aria-label="返回官网" title="返回官网">
+        <span aria-hidden="true">←</span><span class="back-label">官网</span>
+      </button>
+    </div>
+
+    <script type="module" src="/src/site/main.ts"></script>
+  </body>
+</html>

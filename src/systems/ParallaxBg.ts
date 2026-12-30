@@ -1,0 +1,517 @@
+import Phaser from 'phaser';
+import { DEPTH, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
+import type { StageFxLayer, StageThemeConfig } from '../config/stages/types';
+
+interface ActiveLayer {
+  sprite: Phaser.GameObjects.TileSprite;
+  def: StageThemeConfig['layers'][number];
+  baseAlpha: number;
+  tileW: number;
+  tileH: number;
+}
+
+interface ActiveFxLayer {
+  sprite: Phaser.GameObjects.TileSprite;
+  def: StageFxLayer;
+  baseAlpha: number;
+  tileW: number;
+  tileH: number;
+}
+
+interface ActiveEarth {
+  sprite: Phaser.GameObjects.Image;
+  def: NonNullable<StageThemeConfig['earth']>;
+  baseAlpha: number;
+  drift: number;
+}
+
+interface MoodStop {
+  color: number;
+  alpha: number;
+  fog: number;
+  fogAlpha: number;
+  alert: number;
+  alertAlpha: number;
+}
+
+interface MoodState {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+  fogR: number;
+  fogG: number;
+  fogB: number;
+  fogA: number;
+  alertR: number;
+  alertG: number;
+  alertB: number;
+  alertA: number;
+}
+
+const ZERO_MOOD: MoodState = {
+  r: 0, g: 0, b: 0, a: 0,
+  fogR: 0, fogG: 0, fogB: 0, fogA: 0,
+  alertR: 255, alertG: 42, alertB: 42, alertA: 0,
+};
+
+const MOOD_STOPS: Record<string, MoodStop[]> = {
+  stage1_desert: [
+    { color: 0xffb347, alpha: 0.05, fog: 0xffd9a0, fogAlpha: 0.02, alert: 0xff3b2a, alertAlpha: 0.0 },   // 正午暖黄
+    { color: 0xff6a2a, alpha: 0.14, fog: 0xff9a5a, fogAlpha: 0.06, alert: 0xff3b2a, alertAlpha: 0.0 },   // 黄昏橘红
+    { color: 0x5a2e1e, alpha: 0.23, fog: 0xc98a5a, fogAlpha: 0.13, alert: 0xff3b2a, alertAlpha: 0.03 },  // 暮色沙暴
+    { color: 0x08122e, alpha: 0.35, fog: 0x3a4a6a, fogAlpha: 0.10, alert: 0xff2a2a, alertAlpha: 0.11 },  // 暗夜警戒探照灯
+  ],
+  stage2_jungle: [
+    { color: 0x5cffb0, alpha: 0.04, fog: 0xc4ffe8, fogAlpha: 0.03, alert: 0xff3b2a, alertAlpha: 0.0 },
+    { color: 0xff9a4a, alpha: 0.11, fog: 0xd8c890, fogAlpha: 0.07, alert: 0xff3b2a, alertAlpha: 0.0 },
+    { color: 0x1e4a3a, alpha: 0.21, fog: 0x6aa890, fogAlpha: 0.14, alert: 0xff3b2a, alertAlpha: 0.03 },
+    { color: 0x081426, alpha: 0.35, fog: 0x2a4a52, fogAlpha: 0.10, alert: 0xff2a2a, alertAlpha: 0.11 },
+  ],
+  stage3_base: [
+    { color: 0xbfc8c0, alpha: 0.04, fog: 0xd0d8d0, fogAlpha: 0.05, alert: 0xff3b2a, alertAlpha: 0.0 },   // 白昼阴霾
+    { color: 0xff4a2a, alpha: 0.10, fog: 0xd0a090, fogAlpha: 0.05, alert: 0xff2a2a, alertAlpha: 0.05 }, // 警报红光
+    { color: 0x2a1a2a, alpha: 0.22, fog: 0x5a4a5a, fogAlpha: 0.09, alert: 0xff2a2a, alertAlpha: 0.09 }, // 夜袭强探照灯
+    { color: 0x050a1e, alpha: 0.37, fog: 0x243050, fogAlpha: 0.10, alert: 0xff2a2a, alertAlpha: 0.14 },
+  ],
+  stage4_ocean: [
+    { color: 0x8cc8ff, alpha: 0.03, fog: 0xcfe8ff, fogAlpha: 0.04, alert: 0xff3b2a, alertAlpha: 0.0 },
+    { color: 0x5a5ab8, alpha: 0.12, fog: 0x8a9ad8, fogAlpha: 0.08, alert: 0xff3b2a, alertAlpha: 0.02 },
+    { color: 0x16223e, alpha: 0.24, fog: 0x3a4a6a, fogAlpha: 0.12, alert: 0xff2a2a, alertAlpha: 0.06 },
+    { color: 0x050818, alpha: 0.37, fog: 0x1a2440, fogAlpha: 0.10, alert: 0xff2a2a, alertAlpha: 0.13 },
+  ],
+  stage5_arctic: [
+    { color: 0x9fe8ff, alpha: 0.03, fog: 0xe8f8ff, fogAlpha: 0.05, alert: 0xff3b2a, alertAlpha: 0.0 },
+    { color: 0x5d7cff, alpha: 0.10, fog: 0xbfe0ff, fogAlpha: 0.09, alert: 0xff3b2a, alertAlpha: 0.01 },
+    { color: 0x1c2c5e, alpha: 0.22, fog: 0x6a8ac0, fogAlpha: 0.14, alert: 0xff2a2a, alertAlpha: 0.05 },
+    { color: 0x040716, alpha: 0.35, fog: 0x1a2848, fogAlpha: 0.12, alert: 0xff2a2a, alertAlpha: 0.13 },
+  ],
+  stage6_volcano: [
+    { color: 0xff8a2a, alpha: 0.05, fog: 0xffc48a, fogAlpha: 0.04, alert: 0xff3b2a, alertAlpha: 0.0 },
+    { color: 0xff3a1a, alpha: 0.12, fog: 0xff7a4a, fogAlpha: 0.08, alert: 0xff2a2a, alertAlpha: 0.03 },
+    { color: 0x4a1410, alpha: 0.22, fog: 0x8a3a2a, fogAlpha: 0.11, alert: 0xff2a2a, alertAlpha: 0.07 },
+    { color: 0x10050a, alpha: 0.34, fog: 0x3a1a1a, fogAlpha: 0.10, alert: 0xff3a1a, alertAlpha: 0.14 },
+  ],
+  stage7_city: [
+    { color: 0xb44dff, alpha: 0.03, fog: 0xd8b8ff, fogAlpha: 0.03, alert: 0xff3b2a, alertAlpha: 0.0 },
+    { color: 0x4ff3ff, alpha: 0.08, fog: 0xa8e8ff, fogAlpha: 0.05, alert: 0xff3b2a, alertAlpha: 0.0 },
+    { color: 0x2a1450, alpha: 0.19, fog: 0x6a4a9a, fogAlpha: 0.10, alert: 0xff2a2a, alertAlpha: 0.05 },
+    { color: 0x07051a, alpha: 0.33, fog: 0x1a1640, fogAlpha: 0.09, alert: 0xff2a2a, alertAlpha: 0.12 },
+  ],
+  stage8_space: [
+    { color: 0x3d9bff, alpha: 0.04, fog: 0x8ac8ff, fogAlpha: 0.03, alert: 0xff3b2a, alertAlpha: 0.0 },   // 蔚蓝轨道
+    { color: 0x8a3aff, alpha: 0.13, fog: 0xb07aff, fogAlpha: 0.07, alert: 0xff2a5a, alertAlpha: 0.02 }, // 紫红星云
+    { color: 0xff3a6a, alpha: 0.12, fog: 0xff6a8a, fogAlpha: 0.09, alert: 0xff2a2a, alertAlpha: 0.07 }, // 星云暴走
+    { color: 0x1a0612, alpha: 0.28, fog: 0x5a1a2a, fogAlpha: 0.10, alert: 0xff1a2a, alertAlpha: 0.16 }, // 终焉警示红光
+  ],
+  stageEX_sky: [
+    { color: 0xffd76a, alpha: 0.03, fog: 0xfff0c0, fogAlpha: 0.04, alert: 0xff3b5c, alertAlpha: 0.0 },
+    { color: 0xff9a4a, alpha: 0.09, fog: 0xffd0a0, fogAlpha: 0.07, alert: 0xff3b5c, alertAlpha: 0.01 },
+    { color: 0xff3b5c, alpha: 0.14, fog: 0xff8a9a, fogAlpha: 0.09, alert: 0xff2a4a, alertAlpha: 0.05 },
+    { color: 0x1a0618, alpha: 0.30, fog: 0x4a1a2a, fogAlpha: 0.10, alert: 0xff2a4a, alertAlpha: 0.14 },
+  ],
+};
+
+const DEFAULT_STOPS: MoodStop[] = MOOD_STOPS.stage1_desert;
+
+function hexToRgb(hex: number): [number, number, number] {
+  return [(hex >> 16) & 0xff, (hex >> 8) & 0xff, hex & 0xff];
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+/**
+ * Scrolling parallax background with smooth act-driven atmosphere evolution
+ * (color temperature / darkening / fog / alert red + sweeping searchlights).
+ * All tile offsets are kept modulo the source texture size to avoid WebGL UV
+ * precision jitter during 30-minute runs.
+ */
+export class ParallaxBg {
+  private scene: Phaser.Scene;
+  private layers: ActiveLayer[] = [];
+  private fxLayers: ActiveFxLayer[] = [];
+  /** Outgoing layers kept alive (and scrolling) during a crossfade until their fade-out finishes. */
+  private fadingLayers: ActiveLayer[] = [];
+  private fadingFxLayers: ActiveFxLayer[] = [];
+  private earth: ActiveEarth | null = null;
+  private vignette: Phaser.GameObjects.Image | null = null;
+  private moodOverlay: Phaser.GameObjects.Rectangle | null = null;
+  private fogOverlay: Phaser.GameObjects.Rectangle | null = null;
+  private alertOverlay: Phaser.GameObjects.Rectangle | null = null;
+  private alertGfx: Phaser.GameObjects.Graphics | null = null;
+  private elapsed = 0;
+  private moodCur: MoodState = { ...ZERO_MOOD };
+  private moodTarget: MoodState = { ...ZERO_MOOD };
+  private stageId = '';
+
+  constructor(scene: Phaser.Scene) {
+    this.scene = scene;
+  }
+
+  private ensureOverlays(): void {
+    if (!this.vignette || !this.vignette.scene) {
+      if (this.scene.textures.exists('bg_vignette')) {
+        this.vignette = this.scene.add
+          .image(GAME_WIDTH / 2, GAME_HEIGHT / 2, 'bg_vignette')
+          .setDepth(DEPTH.VIGNETTE)
+          .setAlpha(0.72)
+          .setScrollFactor(0);
+      }
+    }
+    if (!this.moodOverlay || !this.moodOverlay.scene) {
+      this.moodOverlay = this.scene.add
+        .rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, 0x000000, 0)
+        .setDepth(DEPTH.BG_WEATHER + 1)
+        .setScrollFactor(0);
+    }
+    if (!this.fogOverlay || !this.fogOverlay.scene) {
+      this.fogOverlay = this.scene.add
+        .rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, 0xffffff, 0)
+        .setDepth(DEPTH.BG_WEATHER + 2)
+        .setScrollFactor(0);
+    }
+    if (!this.alertOverlay || !this.alertOverlay.scene) {
+      this.alertOverlay = this.scene.add
+        .rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, 0xff2a2a, 0)
+        .setDepth(DEPTH.BG_WEATHER + 3)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setScrollFactor(0);
+    }
+    if (!this.alertGfx || !this.alertGfx.scene) {
+      this.alertGfx = this.scene.add
+        .graphics()
+        .setDepth(DEPTH.BG_WEATHER + 4)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setScrollFactor(0);
+    }
+  }
+
+  private texSize(key: string): { w: number; h: number } {
+    try {
+      const tex = this.scene.textures.get(key);
+      const src = tex.getSourceImage() as { width?: number; height?: number } | undefined;
+      return { w: src?.width || GAME_WIDTH, h: src?.height || GAME_HEIGHT };
+    } catch {
+      return { w: GAME_WIDTH, h: GAME_HEIGHT };
+    }
+  }
+
+  private makeLayer(def: StageThemeConfig['layers'][number], alpha: number): ActiveLayer {
+    const baseAlpha = def.alpha ?? 1;
+    const sprite = this.scene.add.tileSprite(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, def.key);
+    sprite.setOrigin(0.5, 0.5).setDepth(def.depth).setAlpha(alpha).setScrollFactor(0);
+    if (def.blendMode !== undefined) sprite.setBlendMode(def.blendMode);
+    sprite.tilePositionY = 0;
+    const size = this.texSize(def.key);
+    return { sprite, def, baseAlpha, tileW: size.w, tileH: size.h };
+  }
+
+  private makeFxLayer(def: StageFxLayer, alpha: number): ActiveFxLayer {
+    const baseAlpha = def.alpha ?? 1;
+    const sprite = this.scene.add.tileSprite(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, def.key);
+    sprite.setOrigin(0.5, 0.5).setDepth(def.depth).setAlpha(alpha).setScrollFactor(0);
+    if (def.blendMode !== undefined) sprite.setBlendMode(def.blendMode);
+    sprite.tilePositionY = 0;
+    const size = this.texSize(def.key);
+    return { sprite, def, baseAlpha, tileW: size.w, tileH: size.h };
+  }
+
+  private makeEarth(def: NonNullable<StageThemeConfig['earth']>, alpha: number): ActiveEarth {
+    const baseAlpha = def.alpha ?? 1;
+    const sprite = this.scene.add.image(def.x, def.y, def.key);
+    sprite.setOrigin(0.5, 0.5).setDepth(def.depth).setAlpha(alpha).setScrollFactor(0);
+    return { sprite, def, baseAlpha, drift: 0 };
+  }
+
+  loadStage(theme: StageThemeConfig, transitionMs = 0): void {
+    this.stageId = theme.id;
+    if (this.layers.length === 0 || transitionMs <= 0) {
+      this.destroy();
+      this.ensureOverlays();
+      for (const def of theme.layers) {
+        this.layers.push(this.makeLayer(def, def.alpha ?? 1));
+      }
+      for (const def of theme.fxLayers ?? []) {
+        this.fxLayers.push(this.makeFxLayer(def, def.alpha ?? 1));
+      }
+      if (theme.earth) this.earth = this.makeEarth(theme.earth, theme.earth.alpha ?? 1);
+      this.moodCur = { ...ZERO_MOOD };
+      this.moodTarget = { ...ZERO_MOOD };
+      return;
+    }
+
+    this.ensureOverlays();
+    const previous = this.layers;
+    const prevFx = this.fxLayers;
+    const prevEarth = this.earth;
+    this.layers = [];
+    this.fxLayers = [];
+    this.earth = null;
+    for (const def of theme.layers) {
+      const layer = this.makeLayer(def, 0);
+      this.layers.push(layer);
+      this.scene.tweens.add({ targets: layer.sprite, alpha: layer.baseAlpha, duration: transitionMs, ease: 'Sine.easeInOut' });
+    }
+    for (const def of theme.fxLayers ?? []) {
+      const layer = this.makeFxLayer(def, 0);
+      this.fxLayers.push(layer);
+      this.scene.tweens.add({ targets: layer.sprite, alpha: layer.baseAlpha, duration: transitionMs, ease: 'Sine.easeInOut' });
+    }
+    if (theme.earth) {
+      const earth = this.makeEarth(theme.earth, 0);
+      this.earth = earth;
+      this.scene.tweens.add({ targets: earth.sprite, alpha: earth.baseAlpha, duration: transitionMs, ease: 'Sine.easeInOut' });
+    }
+    const fadeOut = (
+      sprite: Phaser.GameObjects.GameObject & { scene?: Phaser.Scene },
+      onDone?: () => void,
+    ) => {
+      this.scene.tweens.add({
+        targets: sprite,
+        alpha: 0,
+        duration: transitionMs,
+        ease: 'Sine.easeInOut',
+        onComplete: () => {
+          onDone?.();
+          if (sprite.scene) (sprite as Phaser.GameObjects.GameObject).destroy();
+        },
+      });
+    };
+    for (const old of previous) {
+      this.fadingLayers.push(old);
+      fadeOut(old.sprite, () => {
+        const idx = this.fadingLayers.indexOf(old);
+        if (idx >= 0) this.fadingLayers.splice(idx, 1);
+      });
+    }
+    for (const old of prevFx) {
+      this.fadingFxLayers.push(old);
+      fadeOut(old.sprite, () => {
+        const idx = this.fadingFxLayers.indexOf(old);
+        if (idx >= 0) this.fadingFxLayers.splice(idx, 1);
+      });
+    }
+    if (prevEarth) fadeOut(prevEarth.sprite);
+
+    // Subtle cinematic vignette breath during stage crossfade
+    if (this.vignette) {
+      this.scene.tweens.add({
+        targets: this.vignette,
+        alpha: 0.92,
+        duration: transitionMs * 0.35,
+        yoyo: true,
+        ease: 'Sine.easeInOut',
+      });
+    }
+  }
+
+  /**
+   * Smoothly evolves the stage mood with act progress (including overtime acts).
+   * Zero new textures: layered tint / darkening / fog / red alert + procedural searchlights.
+   */
+  setDepthMood(stageId: string, actNumber: number, guaranteedActs: number, actProgress: number, overtimeLevel: number): void {
+    this.stageId = stageId;
+    const stops = MOOD_STOPS[stageId] ?? DEFAULT_STOPS;
+    let p = clamp((Math.max(1, actNumber) - 1 + clamp(actProgress, 0, 1)) / Math.max(1, guaranteedActs), 0, 1);
+    if (overtimeLevel > 0) p = 1;
+    const f = p * (stops.length - 1);
+    const i0 = Math.min(stops.length - 1, Math.floor(f));
+    const i1 = Math.min(stops.length - 1, i0 + 1);
+    const t = f - i0;
+    const a = stops[i0];
+    const b = stops[i1];
+    const [cr, cg, cb] = hexToRgb(a.color);
+    const [dr, dg, db] = hexToRgb(b.color);
+    const [fr, fg, fb] = hexToRgb(a.fog);
+    const [gr, gg, gb] = hexToRgb(b.fog);
+    const [ar, ag, ab] = hexToRgb(a.alert);
+    const [br, bg, bb] = hexToRgb(b.alert);
+    const ot = Math.min(3, Math.max(0, overtimeLevel));
+    const target: MoodState = {
+      r: Math.round(lerp(cr, dr, t)),
+      g: Math.round(lerp(cg, dg, t)),
+      b: Math.round(lerp(cb, db, t)),
+      a: lerp(a.alpha, b.alpha, t) + ot * 0.025,
+      fogR: Math.round(lerp(fr, gr, t)),
+      fogG: Math.round(lerp(fg, gg, t)),
+      fogB: Math.round(lerp(fb, gb, t)),
+      fogA: lerp(a.fogAlpha, b.fogAlpha, t) + ot * 0.02,
+      alertR: Math.round(lerp(ar, br, t)),
+      alertG: Math.round(lerp(ag, bg, t)),
+      alertB: Math.round(lerp(ab, bb, t)),
+      alertA: Math.max(lerp(a.alertAlpha, b.alertAlpha, t), ot > 0 ? 0.07 + ot * 0.035 : 0),
+    };
+    this.moodTarget = target;
+  }
+
+  private wrap(v: number, m: number): number {
+    if (m <= 0) return 0;
+    return ((v % m) + m) % m;
+  }
+
+  update(scrollDelta: number, deltaSec: number): void {
+    this.elapsed += deltaSec;
+    for (const layer of this.layers) {
+      const s = layer.sprite;
+      // Modulo by the source texture height keeps UVs precise even after hours of scrolling.
+      s.tilePositionY = this.wrap(s.tilePositionY - scrollDelta * layer.def.scrollMultiplier, layer.tileH);
+      if (layer.def.driftX) s.tilePositionX = this.wrap(s.tilePositionX + layer.def.driftX * deltaSec, layer.tileW);
+    }
+    // Outgoing layers keep scrolling at their original speed while fading out.
+    for (const layer of this.fadingLayers) {
+      const s = layer.sprite;
+      s.tilePositionY = this.wrap(s.tilePositionY - scrollDelta * layer.def.scrollMultiplier, layer.tileH);
+      if (layer.def.driftX) s.tilePositionX = this.wrap(s.tilePositionX + layer.def.driftX * deltaSec, layer.tileW);
+    }
+    for (const fx of this.fadingFxLayers) {
+      const s = fx.sprite;
+      s.tilePositionY = this.wrap(s.tilePositionY - scrollDelta * fx.def.scrollMultiplier, fx.tileH);
+      const drift = fx.def.driftX ?? 0;
+      if (drift) s.tilePositionX = this.wrap(Math.sin(this.elapsed * 0.35) * 34 + drift * this.elapsed * 0.15, fx.tileW);
+    }
+    for (const fx of this.fxLayers) {
+      const s = fx.sprite;
+      s.tilePositionY = this.wrap(s.tilePositionY - scrollDelta * fx.def.scrollMultiplier, fx.tileH);
+      const drift = fx.def.driftX ?? 0;
+      if (drift) s.tilePositionX = this.wrap(Math.sin(this.elapsed * 0.35) * 34 + drift * this.elapsed * 0.15, fx.tileW);
+      if (!this.scene.tweens.isTweening(s)) {
+        const t = this.elapsed;
+        switch (fx.def.motion) {
+          case 'pulse':
+            // Radar beacons blink with a crisp 1.4s cadence
+            s.setAlpha(fx.baseAlpha * (0.38 + 0.62 * Math.pow(Math.max(0, Math.sin(t * 2.2)), 2)));
+            break;
+          case 'breathe':
+            // Lava heat / upward bridge bounce slowly breathes
+            s.setAlpha(fx.baseAlpha * (0.78 + 0.22 * Math.sin(t * 1.1)));
+            break;
+          case 'drift':
+            s.setAlpha(fx.baseAlpha * (0.76 + 0.24 * Math.sin(t * 0.42)));
+            break;
+        }
+      }
+    }
+    if (this.earth) {
+      const e = this.earth;
+      e.drift = Math.min(70, e.drift + scrollDelta * (e.def.driftY ?? 0));
+      const t = this.elapsed;
+      e.sprite.setPosition(
+        e.def.x + Math.sin(t * 0.19) * (e.def.swayX ?? 0),
+        e.def.y + e.drift + Math.sin(t * 0.25) * (e.def.swayY ?? 0),
+      );
+      e.sprite.rotation = Math.sin(t * 0.08) * 0.008;
+    }
+    this.updateMood(deltaSec);
+  }
+
+  private updateMood(deltaSec: number): void {
+    const k = 1 - Math.exp(-Math.min(0.1, deltaSec) * 0.85);
+    const c = this.moodCur;
+    const t = this.moodTarget;
+    c.r += (t.r - c.r) * k;
+    c.g += (t.g - c.g) * k;
+    c.b += (t.b - c.b) * k;
+    c.a += (t.a - c.a) * k;
+    c.fogR += (t.fogR - c.fogR) * k;
+    c.fogG += (t.fogG - c.fogG) * k;
+    c.fogB += (t.fogB - c.fogB) * k;
+    c.fogA += (t.fogA - c.fogA) * k;
+    c.alertR += (t.alertR - c.alertR) * k;
+    c.alertG += (t.alertG - c.alertG) * k;
+    c.alertB += (t.alertB - c.alertB) * k;
+    c.alertA += (t.alertA - c.alertA) * k;
+
+    if (this.moodOverlay) {
+      this.moodOverlay.setFillStyle(
+        (Math.round(c.r) << 16) | (Math.round(c.g) << 8) | Math.round(c.b),
+        Math.max(0, c.a),
+      );
+    }
+    if (this.fogOverlay) {
+      this.fogOverlay.setFillStyle(
+        (Math.round(c.fogR) << 16) | (Math.round(c.fogG) << 8) | Math.round(c.fogB),
+        Math.max(0, c.fogA),
+      );
+    }
+    if (this.alertOverlay) {
+      const pulse = 0.72 + 0.28 * Math.sin(this.elapsed * 2.6);
+      this.alertOverlay.setFillStyle(
+        (Math.round(c.alertR) << 16) | (Math.round(c.alertG) << 8) | Math.round(c.alertB),
+        Math.max(0, c.alertA) * pulse,
+      );
+    }
+    const g = this.alertGfx;
+    if (g) {
+      g.clear();
+      // Night alert sweeping searchlights (procedural triangles, no textures).
+      if (c.alertA > 0.025) {
+        const a = Math.min(1, (c.alertA - 0.02) / 0.1);
+        const t = this.elapsed;
+        const beams: [number, number, number, number][] = [
+          [GAME_WIDTH * 0.14, 0, -0.35 + Math.sin(t * 0.42) * 0.55, 0.16],
+          [GAME_WIDTH * 0.86, 0, Math.PI + 0.35 - Math.sin(t * 0.36 + 1.2) * 0.55, 0.14],
+        ];
+        for (const [x, y, ang, w] of beams) {
+          const len = 760;
+          g.fillStyle(0xffb0a0, 0.11 * a);
+          g.beginPath();
+          g.moveTo(x, y);
+          g.lineTo(x + Math.cos(ang - w) * len, y + Math.sin(ang - w) * len);
+          g.lineTo(x + Math.cos(ang + w) * len, y + Math.sin(ang + w) * len);
+          g.closePath();
+          g.fillPath();
+          g.fillStyle(0xffffff, 0.1 * a);
+          g.beginPath();
+          g.moveTo(x, y);
+          g.lineTo(x + Math.cos(ang - w * 0.3) * len, y + Math.sin(ang - w * 0.3) * len);
+          g.lineTo(x + Math.cos(ang + w * 0.3) * len, y + Math.sin(ang + w * 0.3) * len);
+          g.closePath();
+          g.fillPath();
+        }
+      }
+    }
+  }
+
+  destroy(): void {
+    for (const l of this.layers) l.sprite.destroy();
+    for (const l of this.fxLayers) l.sprite.destroy();
+    for (const l of this.fadingLayers) {
+      this.scene.tweens.killTweensOf(l.sprite);
+      l.sprite.destroy();
+    }
+    for (const l of this.fadingFxLayers) {
+      this.scene.tweens.killTweensOf(l.sprite);
+      l.sprite.destroy();
+    }
+    this.layers = [];
+    this.fxLayers = [];
+    this.fadingLayers = [];
+    this.fadingFxLayers = [];
+    if (this.earth) {
+      this.earth.sprite.destroy();
+      this.earth = null;
+    }
+    if (this.vignette) {
+      this.vignette.destroy();
+      this.vignette = null;
+    }
+    if (this.moodOverlay) {
+      this.moodOverlay.destroy();
+      this.moodOverlay = null;
+    }
+    if (this.fogOverlay) {
+      this.fogOverlay.destroy();
+      this.fogOverlay = null;
+    }
+    if (this.alertOverlay) {
+      this.alertOverlay.destroy();
+      this.alertOverlay = null;
+    }
+    if (this.alertGfx) {
+      this.alertGfx.destroy();
+      this.alertGfx = null;
+    }
+  }
+}

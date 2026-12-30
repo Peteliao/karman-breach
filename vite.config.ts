@@ -1,0 +1,52 @@
+import { defineConfig } from 'vite';
+import { VitePWA } from 'vite-plugin-pwa';
+
+export default defineConfig({
+  base: './',
+  server: {
+    host: '0.0.0.0',
+    port: 5173,
+  },
+  build: {
+    target: 'es2022',
+    chunkSizeWarningLimit: 2500,
+  },
+  plugins: [
+    VitePWA({
+      strategies: 'generateSW',
+      // Never auto-reload mid-run: the player must confirm the update prompt.
+      registerType: 'prompt',
+      injectRegister: null,
+      // Manifest icons live in public/ and are already matched by workbox.globPatterns;
+      // disabling this avoids duplicate precache entries.
+      includeManifestIcons: false,
+      manifest: {
+        name: '卡门线突围',
+        short_name: '卡门线突围',
+        description: '卡门线突围 Karman Breach — 从地表一路战至深空的纵版弹幕射击游戏',
+        lang: 'zh-CN',
+        display: 'standalone',
+        orientation: 'portrait',
+        theme_color: '#02030c',
+        background_color: '#02030c',
+        // base is './' so keep start_url / scope relative to the manifest location.
+        start_url: './',
+        scope: './',
+        icons: [
+          { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: 'pwa-192x192-maskable.png', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
+          { src: 'pwa-512x512-maskable.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      },
+      workbox: {
+        // Phaser bundle is ~1.9 MB; keep headroom above Workbox's default 2 MiB limit.
+        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+        globPatterns: ['**/*.{js,css,html,svg,png,webp,woff2,mp3,ogg,wav,json}'],
+        cleanupOutdatedCaches: true,
+        navigateFallback: 'index.html',
+      },
+      devOptions: { enabled: false },
+    }),
+  ],
+});

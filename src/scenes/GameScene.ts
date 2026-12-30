@@ -1,0 +1,3600 @@
+import Phaser from 'phaser';
+import {
+  AUTOPILOT_DURATION,
+  AUTOPILOT_MANUAL_RESUME_MS,
+  DEPTH,
+  EVENTS,
+  GAME_HEIGHT,
+  GAME_WIDTH,
+  clamp,
+  radToDeg,
+  type Difficulty,
+} from '../constants';
+import { ALL_STAGES, CAMPAIGN_STAGES, getStageById, type StageConfig, type StageEnvironmentEvent, type StageWave } from '../config/stages';
+import type { BossConfig, StageThemeConfig } from '../config/stages/types';
+import { ensureBulletTexture } from '../core/Art';
+import { ensureStageTextures } from '../core/BackgroundArt';
+import { Enemy } from '../entities/Enemy';
+import { Player } from '../entities/Player';
+import { Boss } from '../entities/Boss';
+import { MiniBoss } from '../entities/MiniBoss';
+import { BountyShip, type BountyKind } from '../entities/BountyShip';
+import { Bullet, type HomingTarget } from '../entities/Bullet';
+import { Pickup } from '../entities/Pickup';
+import { BulletPool } from '../pools/BulletPool';
+import { PickupPool } from '../pools/PickupPool';
+import { FxManager } from '../systems/FxManager';
+import { WeatherSystem } from '../systems/WeatherSystem';
+import { ParallaxBg } from '../systems/ParallaxBg';
+import { ShadowSystem } from '../systems/ShadowSystem';
+import { StageDirector } from '../systems/StageDirector';
+import { audio } from '../systems/AudioManager';
+import { storage, type GameMode } from '../systems/Storage';
+import { aiDirector, DIFFICULTY_SPECS, MEDAL_VALUES, type DifficultyMode, type EnemyDropContext } from '../systems/AIDirector';
+import { LootSystem } from '../systems/LootSystem';
+import { SupportSystem } from '../systems/SupportSystem';
+import { TacticalPilot, type PilotOutput } from '../systems/TacticalPilot';
+import { PerkSystem } from '../systems/PerkSystem';
+import {
+  clearCheckpointData,
+  formatCheckpointLabel,
+  loadCheckpointData,
+  saveCheckpointData,
+  type CheckpointData,
+  type CheckpointKind,
+} from '../systems/Checkpoint';
+import { getMiniBossDef } from '../config/miniBosses';
+import { WEAPONS } from '../config/weapons';
+import {
+  ACT_DURATION_MS,
+  getDurationPreset,
+  overtimeScoreMult,
+  resolveDurationPresetId,
+  type ActPhaseId,
+  type DurationPresetId,
+} from '../config/runModes';
+import type {
+  ActChoicePayload,
+  BossWarningPayload,
+  BannerPayload,
+  HudState,
+  PerkChoicePayload,
+  ResultData,
+  RevivePromptPayload,
+} from '../uiTypes';
+
+export interface GameStartData {
+  mode?: GameMode;
+  startStageIndex?: number;
+  difficulty?: Difficulty;
+  durationPreset?: DurationPresetId;
+  resumeCheckpoint?: boolean;
+  reviveCost?: number;
+  reviveUsed?: boolean;
+}
+
+type ArcadeArg = Parameters<Phaser.Types.Physics.Arcade.ArcadePhysicsCallback>[0];
+type ArcadePhysicsCallback = Phaser.Types.Physics.Arcade.ArcadePhysicsCallback;
+
+interface EndlessModifier {
+  id: 'double_medals' | 'fast_bullets' | 'dense' | 'treasure' | 'giant_boss' | 'swift' | 'veteran';
+  name: string;
+  desc: string;
+}
+
+const ENDLESS_MODIFIERS: EndlessModifier[] = [
+  { id: 'double_medals', name: '双倍勋章', desc: '勋章与通关奖励 ×2' },
+  { id: 'fast_bullets', name: '快速弹幕', desc: '敌方弹速 +14%' },
+  { id: 'dense', name: '钢铁洪流', desc: '敌机数量 +30%' },
+  { id: 'treasure', name: '宝藏猎人', desc: '掉落概率提升 80%' },
+  { id: 'giant_boss', name: '巨型首领', desc: 'BOSS 生命 +35%' },
+  { id: 'swift', name: '极速气流', desc: '卷轴速度 +12%' },
+  { id: 'veteran', name: '精锐部队', desc: '敌机生命 +25%' },
+];
+
+interface RunState {
+  mode: GameMode;
+  difficulty: Difficulty;
+  order: string[];
+  orderPos: number;
+  activeStageId: string;
+  inSecret: boolean;
+  loop: number;
+  score: number;
+  combo: number;
+  comboTimer: number;
+  maxCombo: number;
+  graze: number;
+  kills: number;
+  lives: number;
+  timeMs: number;
+  stagesCleared: number;
+  secretUnlocked: boolean;
+  exDoubled: boolean;
+  modifier: EndlessModifier | null;
+  prevEndlessId: string | null;
+  retryStageIndex: number;
+  gameOver: boolean;
+  finished: boolean;
+  /** Long-run stage structure */
+  durationPreset: DurationPresetId;
+  guaranteedActs: number;
+  /** Current act number (1-based); overtime acts continue counting past guaranteedActs. */
+  actNumber: number;
+  overtimeLevel: number;
+  /** Elapsed combat time within the current stage (acts + final boss). */
+  stageElapsedMs: number;
+  reviveUsed: boolean;
+}
+
+interface NextStageInfo {
+  stageId?: string;
+  orderPos?: number;
+  loop?: number;
+  inSecret?: boolean;
+  victory?: boolean;
+  modifier?: EndlessModifier | null;
+}
+
+interface LightningArc {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  age: number;
+  color: number;
+}
+
+export interface BeamHazard {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  width: number;
+  warnMs: number;
+  activeMs: number;
+  age: number;
+  color: number;
+  hit: boolean;
+  /** Dynamic source anchor (live boss muzzle / turret). Return null to cancel the beam (e.g. turret destroyed). */
+  sourceGetter?: () => { x: number; y: number } | null;
+  /** 'lava' renders an environmental emitter housing so it reads as a hazard column, not a boss laser. */
+  kind?: 'laser' | 'lava';
+}
+
+export interface BeamSpawnOptions {
+  sourceGetter?: () => { x: number; y: number } | null;
+  kind?: 'laser' | 'lava';
+}
+
+interface LavaVent {
+  x: number;
+  y: number;
+  age: number;
+  warnMs: number;
+  activeMs: number;
+  hit: boolean;
+  seed: number;
+}
+
+interface IceCrack {
+  x: number;
+  y: number;
+  age: number;
+  warnMs: number;
+  done: boolean;
+  seed: number;
+}
+
+interface EnergyRingEntity {
+  sprite: Phaser.GameObjects.Image;
+  done: boolean;
+  seed: number;
+}
+
+function pickEndlessModifier(exclude?: string | null): EndlessModifier {
+  const pool = ENDLESS_MODIFIERS.filter((m) => m.id !== exclude);
+  return pool[Math.floor(Math.random() * pool.length)] ?? ENDLESS_MODIFIERS[0];
+}
+
+function pickEndlessStage(prev: string | null): string {
+  const pool = ALL_STAGES.filter((s) => s.theme.id !== prev);
+  return pool[Math.floor(Math.random() * pool.length)].theme.id;
+}
+
+function distToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 0.0001) return Math.hypot(px - x1, py - y1);
+  let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+  t = clamp(t, 0, 1);
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+export class GameScene extends Phaser.Scene {
+  declare mode: GameMode;
+  run!: RunState;
+  stageCfg!: StageConfig;
+
+  playerBullets!: BulletPool;
+  enemyBullets!: BulletPool;
+  pickups!: PickupPool;
+  enemies!: Phaser.Physics.Arcade.Group;
+  bountyGroup!: Phaser.Physics.Arcade.Group;
+  player!: Player;
+  boss!: Boss;
+  miniBoss!: MiniBoss;
+
+  fx!: FxManager;
+  weather!: WeatherSystem;
+  bg!: ParallaxBg;
+  shadows!: ShadowSystem;
+  director!: StageDirector;
+  lootSystem!: LootSystem;
+  supportSystem!: SupportSystem;
+  readonly perks = new PerkSystem();
+  readonly aiDirector = aiDirector;
+  audio = audio;
+
+  bossSpawned = false;
+  bossReady = false;
+  bossIntroActive = false;
+  bossDying = false;
+  stageClearActive = false;
+  /** True while a perk / act-choice / revive modal is open (input is locked). */
+  modalOpen = false;
+
+  private bossDeathFinalized = false;
+  private nextInfo: NextStageInfo | null = null;
+  private lastResult: ResultData | null = null;
+  private resumeData: CheckpointData | null = null;
+  private pendingPerkChoices: PerkChoicePayload | null = null;
+  private pendingActChoice: ActChoicePayload | null = null;
+  private autoShieldTimer = 0;
+  private atmoTimer = 0;
+  private arcs: LightningArc[] = [];
+  private critPopupAt = -999;
+  private bountyGfx!: Phaser.GameObjects.Graphics;
+  private arcGfx!: Phaser.GameObjects.Graphics;
+  private miniBossWarned = false;
+  private lastDirectorPhase: ActPhaseId | '' = '';
+
+  private normalBulletKey = '';
+  private heavyBulletKey = '';
+  private outlineDark = false;
+  private currentScrollSpeedValue = 0;
+  lastHudSig = '';
+
+  private beamGraphics!: Phaser.GameObjects.Graphics;
+  private envGraphics!: Phaser.GameObjects.Graphics;
+  private hpGraphics!: Phaser.GameObjects.Graphics;
+  private hitAlertRect!: Phaser.GameObjects.Rectangle;
+  private hitAlertFrame!: Phaser.GameObjects.Graphics;
+  private autopilotGfx!: Phaser.GameObjects.Graphics;
+  private autopilotGfxDirty = false;
+
+  // AI tactical autopilot (AI_AUTOPILOT active skill) — slot persists across stages within a run.
+  private tacticalPilot = new TacticalPilot();
+  private autopilotSlot = false;
+  private autopilotActive = false;
+  private autopilotRemainingMs = 0;
+  private autopilotDurationMs = 0;
+  private autopilotManualOverride = false;
+  private autopilotManualHoldMs = 0;
+  private killSourceCopilot = false;
+
+  private beams: BeamHazard[] = [];
+  private vents: LavaVent[] = [];
+  private cracks: IceCrack[] = [];
+  private energyRings: EnergyRingEntity[] = [];
+  private lavaFrozenUntil = 0;
+
+  private bossTimeline: Phaser.Time.Timeline | null = null;
+  private introDelayTimer: Phaser.Time.TimerEvent | null = null;
+  private stageAdvanceTimer: Phaser.Time.TimerEvent | null = null;
+  private introBannerTimer: Phaser.Time.TimerEvent | null = null;
+  private bossDeathTimers: Phaser.Time.TimerEvent[] = [];
+  private bossStartMs = 0;
+
+  private startStageIndex = 0;
+
+  constructor() {
+    super({ key: 'GameScene' });
+  }
+
+  init(data: GameStartData = {}): void {
+    const params = new URLSearchParams(window.location.search);
+    const urlPreset = params.get('preset');
+    const wantResume = !!data.resumeCheckpoint || params.get('resume') === '1';
+    const resume = wantResume ? loadCheckpointData() : null;
+    this.resumeData = resume;
+
+    const mode: GameMode = resume ? resume.mode : (data.mode ?? 'campaign');
+    let order: string[] = [];
+    let startIdx = 0;
+    let activeStageId = '';
+    let modifier: EndlessModifier | null = null;
+    let prevEndless: string | null = null;
+
+    if (resume) {
+      if (mode === 'campaign') order = CAMPAIGN_STAGES.map((s) => s.theme.id);
+      else if (mode === 'bossRush') order = ALL_STAGES.map((s) => s.theme.id);
+      else order = resume.order.length > 0 ? resume.order.slice() : [];
+      startIdx = clamp(resume.orderPos, 0, Math.max(0, order.length - 1));
+      activeStageId = resume.stageId;
+      if (mode === 'endless' && resume.modifierId) {
+        modifier = ENDLESS_MODIFIERS.find((m) => m.id === resume.modifierId) ?? null;
+      }
+      prevEndless = activeStageId;
+    } else if (mode === 'campaign') {
+      order = CAMPAIGN_STAGES.map((s) => s.theme.id);
+      startIdx = clamp(Math.floor(data.startStageIndex ?? 0), 0, order.length - 1);
+      activeStageId = order[startIdx];
+    } else if (mode === 'bossRush') {
+      order = ALL_STAGES.map((s) => s.theme.id);
+      startIdx = clamp(Math.floor(data.startStageIndex ?? 0), 0, order.length - 1);
+      activeStageId = order[startIdx];
+    } else {
+      order = [];
+      startIdx = 0;
+      modifier = pickEndlessModifier(null);
+      activeStageId = pickEndlessStage(null);
+      prevEndless = activeStageId;
+    }
+
+    const urlDiff = params.get('difficulty');
+    const difficulty: DifficultyMode = resume
+      ? resume.difficulty
+      : urlDiff === 'easy' || urlDiff === 'hard' || urlDiff === 'normal'
+        ? urlDiff
+        : (data.difficulty ?? aiDirector.profile.difficulty);
+    const diffSpec = DIFFICULTY_SPECS[difficulty];
+
+    const presetId: DurationPresetId = resume
+      ? resume.durationPreset
+      : resolveDurationPresetId(data.durationPreset ?? urlPreset ?? 'min15');
+    const presetDef = getDurationPreset(presetId);
+    const guaranteedActs = mode === 'bossRush' ? 1 : (resume ? resume.guaranteedActs : presetDef.guaranteedActs);
+
+    const reviveCost = resume ? Math.max(0, Math.floor(data.reviveCost ?? 0)) : 0;
+    const baseScore = resume ? Math.max(0, resume.score - reviveCost) : 0;
+
+    this.mode = mode;
+    this.startStageIndex = startIdx;
+    this.run = {
+      mode,
+      difficulty,
+      order,
+      orderPos: startIdx,
+      activeStageId,
+      inSecret: resume ? resume.inSecret : false,
+      loop: resume ? resume.loop : 1,
+      score: baseScore,
+      combo: resume ? resume.combo : 0,
+      comboTimer: 0,
+      maxCombo: resume ? resume.maxCombo : 0,
+      graze: resume ? resume.graze : 0,
+      kills: resume ? resume.kills : 0,
+      lives: resume ? resume.lives : diffSpec.lives,
+      timeMs: resume ? resume.runTimeMs : 0,
+      stagesCleared: resume ? resume.stagesCleared : 0,
+      secretUnlocked: resume ? resume.secretUnlocked : false,
+      exDoubled: resume ? resume.exDoubled : activeStageId === 'stageEX_sky',
+      modifier,
+      prevEndlessId: prevEndless,
+      retryStageIndex: startIdx,
+      gameOver: false,
+      finished: false,
+      durationPreset: presetId,
+      guaranteedActs,
+      actNumber: resume ? resume.actNumber : 1,
+      overtimeLevel: resume ? resume.overtimeLevel : 0,
+      stageElapsedMs: resume ? resume.stageElapsedMs : 0,
+      reviveUsed: resume ? (data.reviveUsed ?? resume.reviveUsed) : !!data.reviveUsed,
+    };
+    this.bossSpawned = false;
+    this.bossReady = false;
+    this.bossIntroActive = false;
+    this.bossDying = false;
+    this.stageClearActive = false;
+    this.bossDeathFinalized = false;
+    this.modalOpen = false;
+    this.nextInfo = null;
+    this.lastResult = null;
+    this.lastHudSig = '';
+    this.pendingPerkChoices = null;
+    this.pendingActChoice = null;
+    this.autoShieldTimer = 0;
+    this.atmoTimer = 0;
+    this.miniBossWarned = false;
+    this.arcs = [];
+    // New run: clear any autopilot slot/state carried from a previous scene instance.
+    this.autopilotSlot = resume ? resume.autopilotSlot : false;
+    this.autopilotActive = false;
+    this.autopilotRemainingMs = 0;
+    this.autopilotDurationMs = 0;
+    this.autopilotManualOverride = false;
+    this.autopilotManualHoldMs = 0;
+    this.killSourceCopilot = false;
+    this.tacticalPilot.reset();
+    this.perks.reset();
+  }
+
+  create(): void {
+    const resume = this.resumeData;
+    this.fx = new FxManager(this);
+    aiDirector.beginRun(this, {
+      mode: this.run.mode,
+      difficulty: this.run.difficulty,
+      stageId: this.run.activeStageId,
+    });
+    this.weather = new WeatherSystem(this);
+    this.bg = new ParallaxBg(this);
+    this.shadows = new ShadowSystem(this);
+    this.director = new StageDirector(this);
+
+    this.playerBullets = new BulletPool(this, 240);
+    this.enemyBullets = new BulletPool(this, 560);
+    this.pickups = new PickupPool(this, 96);
+    this.enemies = new Phaser.Physics.Arcade.Group(this.physics.world, this, {
+      classType: Enemy,
+      maxSize: 76,
+    });
+    this.bountyGroup = this.physics.add.group({ classType: BountyShip, maxSize: 3 });
+
+    this.beamGraphics = this.add.graphics().setDepth(DEPTH.ENEMY_BULLET - 1).setBlendMode(Phaser.BlendModes.ADD);
+    this.envGraphics = this.add.graphics().setDepth(DEPTH.EXPLOSION + 2).setBlendMode(Phaser.BlendModes.ADD);
+    this.hpGraphics = this.add.graphics().setDepth(DEPTH.EXPLOSION + 6);
+    this.bountyGfx = this.add.graphics().setDepth(DEPTH.OVERLAY - 6);
+    this.arcGfx = this.add.graphics().setDepth(DEPTH.EXPLOSION + 3).setBlendMode(Phaser.BlendModes.ADD);
+    this.autopilotGfx = this.add.graphics().setDepth(DEPTH.OVERLAY - 4).setBlendMode(Phaser.BlendModes.ADD);
+    this.autopilotGfxDirty = false;
+
+    // High-visibility red alert overlay for body hits (alpha 0.65 -> 0 over 350ms).
+    this.hitAlertRect = this.add
+      .rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, 0xff1f3a, 1)
+      .setDepth(DEPTH.OVERLAY - 3)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0);
+    this.hitAlertFrame = this.add.graphics().setDepth(DEPTH.OVERLAY - 2).setAlpha(0);
+    for (let i = 0; i < 9; i++) {
+      const inset = i * 9;
+      this.hitAlertFrame.lineStyle(9, 0xff2a45, 0.55 * (1 - i / 9));
+      this.hitAlertFrame.strokeRect(inset + 4, inset + 4, GAME_WIDTH - (inset + 4) * 2, GAME_HEIGHT - (inset + 4) * 2);
+    }
+
+    this.player = new Player(this, GAME_WIDTH / 2, GAME_HEIGHT - 170);
+    this.boss = new Boss(this);
+    this.miniBoss = new MiniBoss(this);
+    this.supportSystem = new SupportSystem(this);
+    this.lootSystem = new LootSystem(this, this.supportSystem);
+    this.lootSystem.resetForRun();
+
+    const initialWeaponLevel = this.mode === 'bossRush' ? 3 : this.mode === 'endless' ? 2 : 1;
+    this.player.weaponType = 'red';
+    this.player.weaponLevel = initialWeaponLevel;
+    this.player.bombs = DIFFICULTY_SPECS[this.run.difficulty].bombs;
+    if (resume) {
+      this.player.weaponType = resume.weaponType;
+      this.player.weaponLevel = resume.weaponLevel;
+      this.player.awakenTier = resume.awakenTier;
+      this.player.awakenCharge = resume.awakenCharge;
+      this.player.missilePodLevel = resume.missilePodLevel;
+      this.player.bombs = resume.bombs;
+      this.player.bombCharge = resume.bombCharge;
+      this.player.shield = resume.shield;
+      this.player.updateShieldVisual();
+      this.perks.deserialize(resume.perks);
+      this.lootSystem.restoreLifeShards(resume.lifeShards);
+      aiDirector.importSnapshot(resume.ai);
+    }
+
+    this.setupOverlaps();
+
+    this.scene.launch('HUDScene', { mode: this.mode });
+
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
+    this.game.events.on(Phaser.Core.Events.BLUR, this.handleBlur, this);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    this.input.keyboard?.on('keydown-E', this.onAutopilotKey, this);
+
+    this.loadStage(this.run.activeStageId, { transitionMs: 0, keepBg: false, keepWeather: false, resume });
+
+    // first banner is emitted after HUD has been created
+    this.introBannerTimer = this.time.delayedCall(170, () => this.showStageIntro());
+  }
+
+  private setupOverlaps(): void {
+    // Phaser passes (sprite, groupChild) for sprite-vs-group overlaps and
+    // (group1Child, group2Child) for group-vs-group overlaps.
+    this.physics.add.overlap(this.playerBullets, this.enemies, this.handleBulletVsEnemy as unknown as ArcadePhysicsCallback, undefined, this);
+    this.physics.add.overlap(this.playerBullets, this.boss.partGroup, this.handleBulletVsBossPart as unknown as ArcadePhysicsCallback, undefined, this);
+    this.physics.add.overlap(this.boss, this.playerBullets, this.handleBulletVsBossCore as unknown as ArcadePhysicsCallback, undefined, this);
+    this.physics.add.overlap(this.playerBullets, this.miniBoss.partGroup, this.handleBulletVsMiniBossPart as unknown as ArcadePhysicsCallback, undefined, this);
+    this.physics.add.overlap(this.miniBoss, this.playerBullets, this.handleBulletVsMiniBossCore as unknown as ArcadePhysicsCallback, undefined, this);
+    this.physics.add.overlap(this.playerBullets, this.bountyGroup, this.handleBulletVsBounty as unknown as ArcadePhysicsCallback, undefined, this);
+    this.physics.add.overlap(this.player, this.enemyBullets, this.handleEnemyBulletVsPlayer as unknown as ArcadePhysicsCallback, undefined, this);
+    this.physics.add.overlap(
+      this.player,
+      this.enemies,
+      this.handleEnemyVsPlayer as unknown as ArcadePhysicsCallback,
+      this.processEnemyVsPlayer as unknown as ArcadePhysicsCallback,
+      this,
+    );
+    this.physics.add.overlap(this.player, this.pickups, this.handlePickupVsPlayer as unknown as ArcadePhysicsCallback, undefined, this);
+    this.physics.add.overlap(
+      this.enemyBullets,
+      this.enemies,
+      this.handleEnemyBulletVsEnemy as unknown as ArcadePhysicsCallback,
+      this.processEnemyBulletVsEnemy as unknown as ArcadePhysicsCallback,
+      this,
+    );
+  }
+
+  /* ================================================================ */
+  /*  Run / stage lifecycle                                           */
+  /* ================================================================ */
+
+  private clearCombatEntities(): void {
+    this.enemyBullets.clearAll();
+    this.playerBullets.clearAll();
+    this.pickups.clearAll();
+    const list = this.enemies.getChildren();
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i] as Enemy;
+      if (e.active) e.deactivate();
+    }
+    this.bossTimeline?.stop();
+    this.bossTimeline = null;
+    if (this.boss) this.boss.cleanup();
+    if (this.miniBoss) this.miniBoss.cleanup();
+    this.clearBounties();
+    this.clearHazardsState();
+    this.introDelayTimer?.remove(false);
+    this.introDelayTimer = null;
+    this.stageAdvanceTimer?.remove(false);
+    this.stageAdvanceTimer = null;
+    this.clearBossDeathTimers();
+  }
+
+  private clearBossDeathTimers(): void {
+    for (const t of this.bossDeathTimers) t.remove(false);
+    this.bossDeathTimers = [];
+  }
+
+  private clearHazardsState(): void {
+    this.beams = [];
+    this.vents = [];
+    this.cracks = [];
+    for (const r of this.energyRings) {
+      if (r.sprite.scene) r.sprite.destroy();
+    }
+    this.energyRings = [];
+    this.beamGraphics?.clear();
+    this.envGraphics?.clear();
+  }
+
+  private clearBounties(safeBodies = true): void {
+    // Guard: during scene shutdown the physics group may already be torn down (children Set cleared).
+    const group = this.bountyGroup as unknown as { children?: Iterable<BountyShip> } | undefined;
+    if (group?.children) {
+      for (const b of group.children) {
+        if (!b || !b.active) continue;
+        if (safeBodies && b.body) b.deactivate();
+        else b.setActive(false).setVisible(false);
+      }
+    }
+    if (this.bountyGfx && this.bountyGfx.scene) this.bountyGfx.clear();
+  }
+
+  private loadStage(stageId: string, opts: { transitionMs?: number; keepBg?: boolean; keepWeather?: boolean; resume?: CheckpointData | null }): void {
+    const cfg = getStageById(stageId);
+    this.stageCfg = cfg;
+    this.run.activeStageId = stageId;
+    this.run.exDoubled = stageId === 'stageEX_sky';
+    if (this.run.mode === 'endless') this.run.prevEndlessId = stageId;
+
+    this.modalOpen = false;
+    if (this.input) this.input.enabled = true;
+    this.pendingPerkChoices = null;
+    this.pendingActChoice = null;
+
+    this.fx.resetForStage();
+    this.supportSystem?.reset();
+    this.lootSystem?.resetForStage();
+    aiDirector.prepareStage(stageId, cfg.boss.key);
+    if (!opts.keepBg) {
+      ensureStageTextures(this, stageId);
+      this.bg.loadStage(cfg.theme, opts.transitionMs ?? 0);
+    }
+    if (!opts.keepWeather) {
+      this.weather.setStage(cfg.theme);
+    }
+
+    const accentTextures: Record<string, string> = {
+      frost: 'acc_frost',
+      energy: 'acc_energy',
+      lamp: 'acc_lamp',
+      glow: 'acc_glow',
+    };
+    this.shadows.setAccent(cfg.theme.enemyAccent ? accentTextures[cfg.theme.enemyAccent] ?? '' : '');
+
+    this.outlineDark = !!cfg.theme.enemyBulletPalette.outlineDark;
+    this.normalBulletKey = ensureBulletTexture(this, cfg.theme.enemyBulletPalette.normal, false, this.outlineDark);
+    this.heavyBulletKey = ensureBulletTexture(this, cfg.theme.enemyBulletPalette.heavy, true, this.outlineDark);
+
+    this.stageClearActive = false;
+    this.bossSpawned = false;
+    this.bossReady = false;
+    this.bossIntroActive = false;
+    this.bossDying = false;
+    this.bossDeathFinalized = false;
+    this.nextInfo = null;
+    this.lavaFrozenUntil = 0;
+    this.miniBossWarned = false;
+    this.lastDirectorPhase = '';
+
+    this.clearCombatEntities();
+    this.stopAutopilotForStageChange();
+    this.director.setup(cfg, {
+      bossRush: this.run.mode === 'bossRush',
+      density: this.density(),
+      guaranteedActs: this.run.guaranteedActs,
+    });
+
+    this.audio.startBgm(cfg.theme.bgmKey);
+    // Reset (not max-merge) invincibility: boss/stage-clear used a huge guard that must not leak across stages.
+    this.player.resetInvincible(this.time.now, 1700);
+
+    if (this.run.mode === 'bossRush') {
+      this.introDelayTimer?.remove(false);
+      this.introDelayTimer = this.time.delayedCall(900, () => {
+        if (!this.run.gameOver && !this.bossSpawned && !this.stageClearActive) this.startBossIntro();
+      });
+    } else if (opts.resume) {
+      // Re-import the AI snapshot after prepareStage() reset stage-local fields.
+      aiDirector.importSnapshot(opts.resume.ai);
+      if (opts.resume.kind === 'pre-final-boss') {
+        this.director.stopForFinalBoss();
+        this.updateActAtmosphere();
+        this.introDelayTimer?.remove(false);
+        this.introDelayTimer = this.time.delayedCall(1100, () => {
+          if (!this.run.gameOver && !this.bossSpawned && !this.stageClearActive) this.startBossIntro();
+        });
+      } else {
+        this.startAct(this.run.actNumber, this.run.overtimeLevel, { skipAiActStart: true, silentBanner: true });
+      }
+    } else {
+      this.run.actNumber = 1;
+      this.run.overtimeLevel = 0;
+      this.run.stageElapsedMs = 0;
+      aiDirector.onActStart(1, 0);
+      this.saveCheckpoint('act-start');
+      this.startAct(1, 0, { skipAiActStart: true, silentBanner: true });
+    }
+
+    this.lastHudSig = '';
+    this.emitHud(true);
+  }
+
+  private showStageIntro(): void {
+    if (this.run.gameOver || this.run.finished || this.stageClearActive) return;
+    const theme = this.stageCfg.theme;
+    if (this.run.mode === 'bossRush') {
+      this.events.emit(EVENTS.TOAST, {
+        text: `BOSS RUSH · 第 ${this.run.orderPos + 1} / ${this.run.order.length} 战 · ${theme.name}`,
+        color: '#ffc857',
+      });
+      return;
+    }
+    let tip = this.stageCfg.tip;
+    let title = `STAGE ${theme.stageNumber}`;
+    if (this.run.actNumber > 1 || this.run.overtimeLevel > 0) {
+      // Resumed from a mid-stage checkpoint: announce the current act / overtime instead of Stage 01 intro.
+      this.showActBanner();
+      return;
+    }
+    const preset = getDurationPreset(this.run.durationPreset);
+    const goal = `目标 ${preset.label} · ${this.run.guaranteedActs} 幕 × 3 分钟 · 幕末中 Boss 掉落强化三选一并自动存档`;
+    if (this.run.mode === 'endless') {
+      title = `无尽远征 · 第 ${this.run.loop} 轮`;
+      if (this.run.modifier) tip = `词缀「${this.run.modifier.name}」${this.run.modifier.desc} · ${this.stageCfg.tip}`;
+    }
+    const color = theme.stageNumber === 'EX' ? '#ffd76a' : theme.stageNumber === '08' ? '#c4b5fd' : '#5fe8ff';
+    this.events.emit(EVENTS.BANNER, {
+      title,
+      subtitle: `${theme.name} · ${theme.subtitle}`,
+      sub2: goal,
+      tip,
+      color,
+      duration: this.run.mode === 'endless' ? 3200 : 2800,
+      size: 'normal',
+    } satisfies BannerPayload);
+  }
+
+  private advanceAfterClear(): void {
+    const info = this.nextInfo;
+    if (!info || info.victory || !info.stageId) return;
+    this.stageClearActive = false;
+    this.run.orderPos = info.orderPos ?? this.run.orderPos;
+    this.run.inSecret = !!info.inSecret;
+    this.run.loop = info.loop ?? 1;
+    if (this.run.mode === 'endless' && info.modifier !== undefined) {
+      this.run.modifier = info.modifier;
+    }
+    this.run.actNumber = 1;
+    this.run.overtimeLevel = 0;
+    this.run.stageElapsedMs = 0;
+    this.run.reviveUsed = false;
+    this.loadStage(info.stageId, { keepBg: true, keepWeather: true });
+  }
+
+  /* ================================================================ */
+  /*  Long-run Acts / Mini-Boss / Perks / Checkpoints                  */
+  /* ================================================================ */
+
+  private startAct(actNumber: number, overtimeLevel: number, opts: { skipAiActStart?: boolean; silentBanner?: boolean } = {}): void {
+    this.run.actNumber = Math.max(1, actNumber);
+    this.run.overtimeLevel = Math.max(0, overtimeLevel);
+    this.miniBoss.cleanup();
+    this.miniBossWarned = false;
+    this.clearBounties();
+    this.clearHazardsState();
+    this.enemyBullets.clearAll();
+    this.playerBullets.clearAll();
+    this.autoShieldTimer = 0;
+    this.lastDirectorPhase = '';
+    if (!opts.skipAiActStart) {
+      aiDirector.onActStart(this.run.actNumber, this.run.overtimeLevel);
+    }
+    this.director.beginAct(this.run.actNumber, this.run.overtimeLevel);
+    aiDirector.setActContext(this.run.actNumber, this.run.overtimeLevel, false);
+    if (!opts.skipAiActStart) {
+      const charge = this.perks.effects.actBombCharge;
+      if (charge > 0) {
+        const got = this.player.addBombCharge(charge);
+        this.fx.popupText(this.player.x, this.player.y - 58, `炸弹超载 +${charge}%${got ? ' · BOMB +1' : ''}`, '#7ef5ff', 16);
+      }
+    }
+    this.updateActAtmosphere();
+    if (!opts.silentBanner && (this.run.actNumber > 1 || this.run.overtimeLevel > 0)) this.showActBanner();
+    this.lastHudSig = '';
+    this.emitHud(true);
+  }
+
+  private showActBanner(): void {
+    const ot = this.run.overtimeLevel;
+    const mult = overtimeScoreMult(ot);
+    if (this.run.actNumber > this.run.guaranteedActs) {
+      this.events.emit(EVENTS.BANNER, {
+        title: `OVERTIME ACT · OT-${ot}`,
+        subtitle: `延战 +3 MIN · 全局积分倍率 ×${mult.toFixed(1)}`,
+        sub2: '精英掉率与稀有强化出现率大幅上升 · 黑曜赏金舰出没',
+        tip: '击破幕末中 Boss 后可再次选择「继续深潜延战」或「迎战终极首领」',
+        color: '#ff8a6a',
+        duration: 2800,
+        size: 'normal',
+      } satisfies BannerPayload);
+    } else {
+      this.events.emit(EVENTS.BANNER, {
+        title: `ACT ${this.run.actNumber} / ${this.run.guaranteedActs}`,
+        subtitle: `${this.stageCfg.theme.name} · 3 分钟幕`,
+        sub2: `已战 ${this.formatElapsed(this.run.stageElapsedMs)} / ${this.run.guaranteedActs * 3}:00+ · 积分倍率 ×${mult.toFixed(1)}`,
+        color: '#5fe8ff',
+        duration: 2100,
+      } satisfies BannerPayload);
+    }
+  }
+
+  private formatElapsed(ms: number): string {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  }
+
+  private updateActAtmosphere(): void {
+    if (!this.stageCfg || !this.bg || !this.weather) return;
+    const g = Math.max(1, this.run.guaranteedActs);
+    const finalPhase = this.bossSpawned || this.bossIntroActive || this.stageClearActive;
+    const actProg = finalPhase ? 1 : this.director.actProgress;
+    this.bg.setDepthMood(this.stageCfg.theme.id, this.run.actNumber, g, actProg, this.run.overtimeLevel);
+    const phase = finalPhase ? 'miniboss' : this.director.phase;
+    this.weather.setDepthStage(this.run.actNumber, this.run.overtimeLevel, phase === 'elite' || phase === 'miniboss');
+  }
+
+  private buildCheckpoint(kind: CheckpointKind): CheckpointData {
+    const theme = this.stageCfg.theme;
+    return {
+      version: 1,
+      savedAt: Date.now(),
+      kind,
+      mode: this.run.mode,
+      difficulty: this.run.difficulty as DifficultyMode,
+      stageId: this.run.activeStageId,
+      stageNumber: theme.stageNumber,
+      stageName: theme.name,
+      orderPos: this.run.orderPos,
+      order: this.run.order.slice(),
+      inSecret: this.run.inSecret,
+      loop: this.run.loop,
+      modifierId: this.run.modifier?.id ?? null,
+      secretUnlocked: this.run.secretUnlocked,
+      exDoubled: this.run.exDoubled,
+      stagesCleared: this.run.stagesCleared,
+      durationPreset: this.run.durationPreset,
+      guaranteedActs: this.run.guaranteedActs,
+      actNumber: this.run.actNumber,
+      overtimeLevel: this.run.overtimeLevel,
+      stageElapsedMs: this.run.stageElapsedMs,
+      runTimeMs: this.run.timeMs,
+      score: this.run.score,
+      combo: this.run.combo,
+      maxCombo: this.run.maxCombo,
+      graze: this.run.graze,
+      kills: this.run.kills,
+      lives: this.run.lives,
+      bombs: this.player.bombs,
+      bombCharge: this.player.bombCharge,
+      shield: this.player.shield,
+      weaponType: this.player.weaponType,
+      weaponLevel: this.player.weaponLevel,
+      awakenTier: this.player.awakenTier,
+      awakenCharge: this.player.awakenCharge,
+      missilePodLevel: this.player.missilePodLevel,
+      lifeShards: this.lootSystem.lifeShards,
+      autopilotSlot: this.autopilotSlot,
+      perks: this.perks.serialize(),
+      ai: aiDirector.exportSnapshot(),
+      reviveUsed: this.run.reviveUsed,
+    };
+  }
+
+  private saveCheckpoint(kind: CheckpointKind): void {
+    if (this.run.mode !== 'campaign' || this.run.gameOver || this.run.finished) return;
+    saveCheckpointData(this.buildCheckpoint(kind));
+  }
+
+  /* ---- Mini-Boss ---- */
+
+  startMiniBoss(): void {
+    if (this.run.gameOver || this.stageClearActive || this.bossSpawned || this.miniBoss.isAlive || this.miniBossWarned) return;
+    if (this.run.mode === 'bossRush') return;
+    this.miniBossWarned = true;
+    const def = getMiniBossDef(this.stageCfg.theme.id);
+    const cfg = this.stageCfg.boss;
+    const ot = this.run.overtimeLevel;
+    const baseHp = (cfg.hp * 0.42 + 26 + (this.run.actNumber - 1) * 14) * (1 + 0.22 * ot);
+    const hp = baseHp * this.enemyHpMul();
+    this.clearRemainingEnemies();
+    this.clearEnemyBulletsToSparks();
+    this.clearHazardsState();
+    this.clearBounties();
+    this.director.markMiniBossStarted();
+    this.player.grantInvincible(this.time.now, 1800);
+    aiDirector.setActContext(this.run.actNumber, ot, true);
+    this.events.emit(EVENTS.BOSS_WARNING, {
+      name: def.name,
+      title: def.title,
+      indexLabel: `MINI-BOSS · ACT ${this.run.actNumber}`,
+    } satisfies BossWarningPayload);
+    this.audio.playSfx('warning');
+    this.fx.shake(180, 0.006);
+    this.fx.pulseRing(GAME_WIDTH / 2, 190, def.accent, 0.3, 4.0, 640, 0.8);
+    this.miniBoss.setup(def, cfg.texture, hp, ot, this.run.actNumber);
+    this.lastHudSig = '';
+    this.emitHud(true);
+  }
+
+  onMiniBossReady(_mb: MiniBoss): void {
+    this.events.emit(EVENTS.TOAST, {
+      text: '幕末中 Boss 现身 · 击破后全屏弹幕化作黄金勋章，并掉落强化三选一！',
+      color: '#ffd76a',
+    });
+    this.lastHudSig = '';
+  }
+
+  onMiniBossPartDestroyed(x: number, y: number): void {
+    aiDirector.noteKill();
+    const ctx: EnemyDropContext = {
+      isElite: false, isGround: false, bossPart: true, bossKill: false,
+      killValue: 1200, x, y,
+    };
+    this.lootSystem.decideAndSpawn(ctx);
+  }
+
+  onMiniBossDefeated(mb: MiniBoss): void {
+    if (this.run.gameOver || this.stageClearActive) return;
+    const def = mb.def ?? getMiniBossDef(this.stageCfg.theme.id);
+    this.clearRemainingEnemies();
+    this.clearHazardsState();
+    this.clearBounties();
+    this.player.grantInvincible(this.time.now, 999999);
+    this.audio.playSfx('bossExplosion');
+    this.fx.whiteFlash(0.4, 220);
+    this.fx.shake(480, 0.018);
+    this.fx.hitstop(40);
+
+    // Every enemy bullet bursts into golden medals + physical medal pickups.
+    let n = 0;
+    let spawned = 0;
+    this.enemyBullets.clearAll((b) => {
+      n += 1;
+      this.fx.medalBurst(b.x, b.y, 2);
+      if (spawned < 14 && n % 2 === 0) {
+        this.pickups.spawn('MEDAL', b.x, b.y, { value: 200, launchVy: -160, fallSpeed: 130 });
+        spawned += 1;
+      }
+    });
+    if (n > 0) {
+      this.fx.popupText(this.player.x, this.player.y - 76, `全屏弹幕化作黄金勋章 ×${n}`, '#ffd76a', 19);
+    }
+
+    // Big loot rain
+    this.lootSystem.decideAndSpawn({
+      isElite: false, isGround: false, bossPart: false, bossKill: true,
+      killValue: 4200, x: mb.x, y: mb.y,
+    });
+    this.lootSystem.spawnMedalSh(mb.x, 12, 400, -200, mb.y);
+    this.lootSystem.spawnMedalSh(clamp(mb.x - 40, 60, GAME_WIDTH - 60), 8, 300, -160, mb.y + 10);
+    for (let i = 0; i < 6; i++) {
+      this.pickups.spawn('MEDAL', clamp(mb.x + Phaser.Math.Between(-90, 90), 30, GAME_WIDTH - 30), mb.y + Phaser.Math.Between(-10, 30), {
+        value: 200, launchVy: -190, fallSpeed: 130,
+      });
+    }
+    const gain = this.addScore(3000 + this.run.actNumber * 600 + this.run.overtimeLevel * 1500, mb.x, mb.y - 30, false);
+    this.fx.popupText(mb.x, mb.y - 44, `MINI-BOSS BREAK +${gain}`, '#ffe27a', 22);
+    this.fx.pulseRing(mb.x, mb.y, def.accent, 0.3, 4.6, 720, 0.9);
+    this.miniBoss.finishDeath();
+
+    this.time.delayedCall(650, () => {
+      if (this.run.gameOver || this.run.finished || this.stageClearActive) return;
+      this.openPerkChoice();
+    });
+  }
+
+  /* ---- Roguelike perk 3-choice ---- */
+
+  private openPerkChoice(): void {
+    const choices = this.perks.rollChoices(3, { actNumber: this.run.actNumber, overtimeLevel: this.run.overtimeLevel });
+    if (choices.length === 0) {
+      this.afterPerkSelected();
+      return;
+    }
+    const payload: PerkChoicePayload = {
+      actNumber: this.run.actNumber,
+      overtimeLevel: this.run.overtimeLevel,
+      choices,
+    };
+    this.pendingPerkChoices = payload;
+    this.modalOpen = true;
+    this.input.enabled = false;
+    this.events.emit(EVENTS.PERK_CHOICES, payload);
+    this.scene.pause();
+  }
+
+  /** Called by HUDScene after resuming the scene and applying the player's card pick. */
+  onPerkPicked(id: string): void {
+    const payload = this.pendingPerkChoices;
+    if (!payload) return;
+    const choice = payload.choices.find((c) => c.id === id);
+    if (!choice) return;
+    this.pendingPerkChoices = null;
+    this.modalOpen = false;
+    this.input.enabled = true;
+    const added = this.perks.add(choice.id);
+    if (added) {
+      this.fx.pulseRing(this.player.x, this.player.y, 0xffd76a, 0.2, 2.8, 520, 0.9);
+      this.fx.popupText(this.player.x, this.player.y - 64, `强化：${choice.name}`, '#ffd76a', 19);
+      this.events.emit(EVENTS.TOAST, {
+        text: `强化卡生效 · ${choice.name}（${choice.desc}） 当前 ${this.perks.stacksOf(choice.id)}/${choice.maxStacks} 层`,
+        color: '#ffd76a',
+      });
+      this.audio.playSfx('lootCrystal');
+    }
+    this.lastHudSig = '';
+    this.afterPerkSelected();
+  }
+
+  private afterPerkSelected(): void {
+    if (this.run.actNumber >= this.run.guaranteedActs) {
+      this.openActChoice();
+      return;
+    }
+    const nextAct = this.run.actNumber + 1;
+    this.run.actNumber = nextAct;
+    aiDirector.onActStart(nextAct, this.run.overtimeLevel);
+    this.saveCheckpoint('act-start');
+    this.startAct(nextAct, this.run.overtimeLevel, { skipAiActStart: true });
+  }
+
+  /* ---- Overtime / Final Boss choice ---- */
+
+  private openActChoice(): void {
+    const preset = getDurationPreset(this.run.durationPreset);
+    const payload: ActChoicePayload = {
+      actNumber: this.run.actNumber,
+      guaranteedActs: this.run.guaranteedActs,
+      overtimeLevel: this.run.overtimeLevel,
+      nextOvertimeLevel: this.run.overtimeLevel + 1,
+      currentMult: overtimeScoreMult(this.run.overtimeLevel),
+      nextMult: overtimeScoreMult(this.run.overtimeLevel + 1),
+      stageElapsedMs: this.run.stageElapsedMs,
+      presetLabel: preset.label,
+      isInfinite: preset.infinite,
+    };
+    this.pendingActChoice = payload;
+    this.modalOpen = true;
+    this.input.enabled = false;
+    this.events.emit(EVENTS.ACT_CHOICE, payload);
+    this.scene.pause();
+  }
+
+  onActChoice(choice: 'final' | 'overtime'): void {
+    if (!this.pendingActChoice) return;
+    this.pendingActChoice = null;
+    this.modalOpen = false;
+    this.input.enabled = true;
+    if (choice === 'final') {
+      this.startFinalBossSequence();
+      return;
+    }
+    const nextOt = this.run.overtimeLevel + 1;
+    const nextAct = this.run.actNumber + 1;
+    this.run.actNumber = nextAct;
+    this.run.overtimeLevel = nextOt;
+    aiDirector.onActStart(nextAct, nextOt);
+    this.saveCheckpoint('act-start');
+    this.startAct(nextAct, nextOt, { skipAiActStart: true });
+    this.fx.pulseRing(this.player.x, this.player.y, 0xff7a6a, 0.25, 3.2, 620, 0.9);
+    this.events.emit(EVENTS.TOAST, {
+      text: `继续深潜延战 · OVERTIME ACT OT-${nextOt} · 全局积分倍率 ×${overtimeScoreMult(nextOt).toFixed(1)} · 精英与稀有强化概率大幅上升`,
+      color: '#ff9a6a',
+    });
+    this.audio.playSfx('energy');
+  }
+
+  private startFinalBossSequence(): void {
+    this.director.stopForFinalBoss();
+    this.miniBoss.cleanup();
+    this.clearBounties();
+    this.clearHazardsState();
+    this.enemyBullets.clearAll();
+    this.clearRemainingEnemies();
+    this.playerBullets.clearAll();
+    this.saveCheckpoint('pre-final-boss');
+    this.bossSpawned = false;
+    this.bossDeathFinalized = false;
+    this.startBossIntro();
+  }
+
+  /* ---- Bounty ships & supply caches ---- */
+
+  spawnBounty(kind: BountyKind = 'gold'): void {
+    if (this.run.gameOver || this.stageClearActive || this.bossSpawned || this.miniBoss.isAlive) return;
+    const children = this.bountyGroup.getChildren();
+    let activeCount = 0;
+    for (let i = 0; i < children.length; i++) if ((children[i] as BountyShip).active) activeCount += 1;
+    if (activeCount >= 2) return;
+    const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+    const y = Phaser.Math.Between(140, 360);
+    const ship = this.bountyGroup.get(-80, y) as BountyShip | null;
+    if (!ship) return;
+    const scale = this.enemyHpMul() * (1 + 0.18 * this.run.overtimeLevel);
+    ship.spawn(kind, dir, y, scale);
+    this.fx.pulseRing(ship.x, ship.y, kind === 'gold' ? 0xffd76a : 0xa78bfa, 0.2, 2.2, 480, 0.85);
+    this.events.emit(EVENTS.TOAST, {
+      text: kind === 'gold'
+        ? '高价值赏金运输机横穿空域 · 击爆爆出海量黄金勋章与稀有补给！'
+        : '黑曜赏金舰现身 · 多重稀有掉落 · 限时击破！',
+      color: kind === 'gold' ? '#ffd76a' : '#c4b5fd',
+    });
+    this.audio.playSfx('radioCall');
+  }
+
+  spawnSupplyCache(): void {
+    if (this.run.gameOver || this.stageClearActive) return;
+    const x = Phaser.Math.Between(70, GAME_WIDTH - 70);
+    const y = -26;
+    this.pickups.spawn('MEDAL', x - 22, y, { value: 200, fallSpeed: 110 });
+    this.pickups.spawn('MEDAL', x + 22, y - 16, { value: 200, fallSpeed: 115 });
+    const pool: ('BOMB_CELL' | 'SHIELD' | 'REPAIR_KIT' | 'MAGNET')[] = ['BOMB_CELL', 'SHIELD', 'REPAIR_KIT', 'MAGNET'];
+    const kind = pool[Math.floor(Math.random() * pool.length)];
+    this.lootSystem.spawnItem(kind, x, y - 34);
+    this.events.emit(EVENTS.TOAST, { text: '补给空投抵达 · 拾取勋章与补给', color: '#7ef5ff' });
+  }
+
+  triggerWeatherRage(): void {
+    if (this.run.gameOver || this.stageClearActive) return;
+    this.weather.triggerRage(26000);
+    this.events.emit(EVENTS.TOAST, { text: '天气暴走！环境事件高频段开启 · 精英敌机压制', color: '#ffb347' });
+    this.audio.playSfx('thunder');
+  }
+
+  onBountyDestroyed(ship: BountyShip): void {
+    if (this.run.gameOver) return;
+    const gold = ship.kind === 'gold';
+    const x = ship.x;
+    const y = ship.y;
+    const color = gold ? 0xffd76a : 0xa78bfa;
+    this.fx.spawnExplosion(x, y, 2.2, true, color);
+    this.fx.whiteFlash(0.22, 160);
+    this.fx.pulseRing(x, y, color, 0.25, 3.6, 640, 0.9);
+    this.audio.playSfx('bossExplosion');
+    aiDirector.noteKill();
+    const gain = this.addScore(gold ? 2600 : 6200, x, y, false);
+    this.fx.popupText(x, y - 30, `BOUNTY +${gain}`, '#ffe27a', 21);
+
+    // Huge golden medal shower
+    const medalCount = gold ? 14 : 22;
+    const medalValue = gold ? 400 : 600;
+    this.lootSystem.spawnMedalSh(x, Math.min(12, medalCount), medalValue, -210, y);
+    for (let i = 0; i < medalCount - Math.min(12, medalCount); i++) {
+      this.pickups.spawn('MEDAL', clamp(x + Phaser.Math.Between(-80, 80), 26, GAME_WIDTH - 26), y + Phaser.Math.Between(-12, 20), {
+        value: medalValue, launchVy: -180, fallSpeed: 128,
+      });
+    }
+    // Rare supplies / support beacons
+    if (gold) {
+      const drops: ('CRYSTAL_WEAPON' | 'SHIELD' | 'SUPPORT_WINGMAN' | 'SUPPORT_AIRSTRIKE' | 'BOMB_CELL' | 'MISSILE_POD')[] =
+        ['CRYSTAL_WEAPON', 'SHIELD', 'SUPPORT_WINGMAN', 'SUPPORT_AIRSTRIKE', 'BOMB_CELL', 'MISSILE_POD'];
+      const n = Math.random() < 0.5 ? 2 : 1;
+      for (let i = 0; i < n; i++) {
+        this.lootSystem.spawnItem(drops[(Math.floor(Math.random() * drops.length) + i) % drops.length], clamp(x + (i === 0 ? -26 : 26), 36, GAME_WIDTH - 36), y + 4);
+      }
+      this.events.emit(EVENTS.TOAST, { text: '赏金运输机击破 · 海量黄金勋章 + 稀有补给信标！', color: '#ffd76a' });
+    } else {
+      const drops: ('MISSILE_POD' | 'OVERDRIVE' | 'AI_COPILOT' | 'SUPPORT_ORBITAL' | 'SHIELD' | 'CRYSTAL_WEAPON' | 'ONE_UP')[] =
+        ['MISSILE_POD', 'OVERDRIVE', 'AI_COPILOT', 'SUPPORT_ORBITAL', 'SHIELD', 'CRYSTAL_WEAPON', 'ONE_UP'];
+      for (let i = 0; i < 3; i++) {
+        let kind = drops[Math.floor(Math.random() * drops.length)];
+        if (kind === 'ONE_UP' && Math.random() > 0.35) kind = 'CRYSTAL_WEAPON';
+        this.lootSystem.spawnItem(kind, clamp(x + (i - 1) * 30, 36, GAME_WIDTH - 36), y + 4 + i * 4);
+      }
+      this.events.emit(EVENTS.TOAST, { text: '黑曜赏金舰击破 · 多重稀有掉落！', color: '#c4b5fd' });
+    }
+    ship.deactivate();
+    this.lastHudSig = '';
+  }
+
+  onBountyEscaped(ship: BountyShip): void {
+    const gold = ship.kind === 'gold';
+    ship.deactivate();
+    if (!this.run.gameOver) {
+      this.events.emit(EVENTS.TOAST, {
+        text: gold ? '赏金运输机已脱离空域 · 下次把握限时击破' : '黑曜赏金舰已折跃逃离 · 下次把握限时击破',
+        color: '#8aa2bd',
+      });
+    }
+  }
+
+  /* ---- Revive from checkpoint ---- */
+
+  private triggerRevivePrompt(): void {
+    const cp = loadCheckpointData();
+    if (!cp) {
+      this.finishRun(false);
+      return;
+    }
+    const cost = Math.round(cp.score * 0.25);
+    const payload: RevivePromptPayload = {
+      cost,
+      actNumber: cp.actNumber,
+      overtimeLevel: cp.overtimeLevel,
+      stageElapsedMs: cp.stageElapsedMs,
+      stageLabel: formatCheckpointLabel(cp, (ms) => this.formatElapsed(ms)),
+      stageName: cp.stageName,
+    };
+    this.events.emit(EVENTS.REVIVE_PROMPT, payload);
+  }
+
+  onReviveChoice(accept: boolean): void {
+    if (!this.run || !this.run.gameOver) return;
+    const cp = loadCheckpointData();
+    if (!accept || !cp) {
+      this.finishRun(false);
+      return;
+    }
+    const cost = Math.round(cp.score * 0.25);
+    this.audio.clearBgm();
+    this.scene.restart({
+      mode: cp.mode,
+      startStageIndex: cp.orderPos,
+      difficulty: cp.difficulty as Difficulty,
+      resumeCheckpoint: true,
+      reviveCost: cost,
+      reviveUsed: true,
+    } satisfies GameStartData);
+  }
+
+  private computeNextInfo(): NextStageInfo {
+    const m = this.run.mode;
+    if (m === 'campaign') {
+      if (this.run.activeStageId === 'stage3_base' && this.run.secretUnlocked) {
+        return { stageId: 'stageEX_sky', orderPos: this.run.orderPos, inSecret: true, loop: 1 };
+      }
+      if (this.run.activeStageId === 'stageEX_sky') {
+        return { stageId: 'stage4_ocean', orderPos: 3, inSecret: false, loop: 1 };
+      }
+      const nextIdx = this.run.orderPos + 1;
+      if (nextIdx < this.run.order.length) {
+        return { stageId: this.run.order[nextIdx], orderPos: nextIdx, inSecret: false, loop: 1 };
+      }
+      return { victory: true };
+    }
+    if (m === 'bossRush') {
+      const nextIdx = this.run.orderPos + 1;
+      if (nextIdx < this.run.order.length) {
+        return { stageId: this.run.order[nextIdx], orderPos: nextIdx, inSecret: false, loop: 1 };
+      }
+      return { victory: true };
+    }
+    const loop = this.run.loop + 1;
+    const stageId = pickEndlessStage(this.run.prevEndlessId);
+    return {
+      stageId,
+      orderPos: loop - 1,
+      inSecret: false,
+      loop,
+      modifier: pickEndlessModifier(this.run.modifier?.id ?? null),
+    };
+  }
+
+  private prefetchNextStage(): void {
+    const info = this.computeNextInfo();
+    if (info.stageId) {
+      const cfg = getStageById(info.stageId);
+      ensureStageTextures(this, cfg.theme.id);
+    }
+  }
+
+  /* ================================================================ */
+  /*  Modifiers / difficulty                                          */
+  /* ================================================================ */
+
+  private get modId(): string {
+    return this.run.modifier?.id ?? '';
+  }
+
+  private scrollMul(): number {
+    let m = 1;
+    if (this.modId === 'swift') m *= 1.12;
+    if (this.run.mode === 'endless') m *= 1 + Math.min(0.25, (this.run.loop - 1) * 0.02);
+    return m;
+  }
+
+  private enemyBulletSpeedMul(): number {
+    let m = 1;
+    if (this.run.mode === 'endless') m += Math.min(0.42, (this.run.loop - 1) * 0.035);
+    else if (this.run.mode === 'bossRush') m += 0.04 + Math.min(0.2, this.run.orderPos * 0.015);
+    else {
+      const stageIdx = this.run.inSecret ? 3 : this.run.orderPos;
+      m += stageIdx * 0.012;
+    }
+    if (this.modId === 'fast_bullets') m += 0.14;
+    return m;
+  }
+
+  private enemyHpMul(): number {
+    let m = 1;
+    if (this.run.mode === 'endless') m += (this.run.loop - 1) * 0.08;
+    if (this.modId === 'veteran') m += 0.25;
+    return m;
+  }
+
+  private bossHpMul(): number {
+    let m = 1;
+    if (this.run.mode === 'bossRush') m = 0.9;
+    if (this.run.mode === 'endless') m += (this.run.loop - 1) * 0.2;
+    if (this.modId === 'giant_boss') m += 0.35;
+    // Overtime acts harden the final boss slightly (+12% HP per overtime level).
+    m *= 1 + 0.12 * Math.min(6, this.run.overtimeLevel);
+    return m;
+  }
+
+  private density(): number {
+    if (this.run.mode !== 'endless') return 1;
+    let d = 1 + Math.min(0.7, (this.run.loop - 1) * 0.1);
+    if (this.modId === 'dense') d += 0.3;
+    return d;
+  }
+
+  private dropMul(): number {
+    return this.modId === 'treasure' ? 1.8 : 1;
+  }
+
+  medalMul(): number {
+    return this.modId === 'double_medals' ? 2 : 1;
+  }
+
+  stageScoreMul(): number {
+    return this.run.exDoubled ? 2 : 1;
+  }
+
+  /** Global score multiplier: EX doubling × overtime (+0.5× per OT act) × Risk/Reward perk. */
+  scoreMulTotal(): number {
+    return this.stageScoreMul() * overtimeScoreMult(this.run.overtimeLevel) * (this.perks?.effects.scoreMult ?? 1);
+  }
+
+  private comboMultiplier(): number {
+    return Math.min(4, 1 + Math.floor(this.run.combo / 10) * 0.5);
+  }
+
+  currentScrollSpeed(): number {
+    return this.currentScrollSpeedValue;
+  }
+
+  isBombActive(): boolean {
+    return this.time.now < (this.bombActiveUntil ?? 0);
+  }
+
+  private bombActiveUntil = 0;
+
+  isRunOver(): boolean {
+    return !this.run || this.run.gameOver;
+  }
+
+  canPlayerShoot(): boolean {
+    return !this.run.gameOver && !this.stageClearActive && !this.player.dead;
+  }
+
+  /* ================================================================ */
+  /*  Stage Director callbacks                                        */
+  /* ================================================================ */
+
+  triggerEnvironment(ev: StageEnvironmentEvent): void {
+    switch (ev.type) {
+      case 'lavaVent': {
+        if (this.time.now < this.lavaFrozenUntil) {
+          this.fx.popupText(this.player.x, this.player.y - 56, '岩浆已冻结!', '#8fe8ff', 18);
+          this.events.emit(EVENTS.TOAST, { text: '液氮仍在生效 · 岩浆喷发被冻结', color: '#8fe8ff' });
+          return;
+        }
+        const n = ev.count ?? 1;
+        for (let i = 0; i < n; i++) {
+          const x = i === 0 && ev.x !== undefined ? ev.x : 95 + ((i + 0.5) / n) * (GAME_WIDTH - 190) + Phaser.Math.Between(-24, 24);
+          this.vents.push({
+            x: clamp(x, 44, GAME_WIDTH - 44),
+            y: Phaser.Math.Between(520, 740),
+            age: 0,
+            warnMs: 1200,
+            activeMs: 560,
+            hit: false,
+            seed: Math.random() * 10,
+          });
+        }
+        if (this.vents.length > 0) {
+          this.events.emit(EVENTS.TOAST, { text: '岩浆裂缝预警 · 1.2 秒后喷发，远离橙色光柱！', color: '#ffb347' });
+        }
+        break;
+      }
+      case 'iceCrack': {
+        const x = ev.x ?? Phaser.Math.Between(120, GAME_WIDTH - 120);
+        this.cracks.push({ x, y: 400, age: 0, warnMs: 950, done: false, seed: Math.random() * 10 });
+        this.events.emit(EVENTS.TOAST, { text: '冰面出现裂纹 · 即将钻出极地潜艇！', color: '#bfefff' });
+        break;
+      }
+      case 'energyRing': {
+        const x = clamp(ev.x ?? GAME_WIDTH / 2, 70, GAME_WIDTH - 70);
+        const sprite = this.add.image(x, -64, 'ring');
+        sprite.setDepth(DEPTH.PICKUP + 2).setBlendMode(Phaser.BlendModes.ADD).setTint(0x4ff3ff).setScale(1.12);
+        this.energyRings.push({ sprite, done: false, seed: Math.random() * 10 });
+        break;
+      }
+      case 'medalRain': {
+        const count = ev.count ?? 10;
+        for (let i = 0; i < count; i++) {
+          this.pickups.spawn('MEDAL', Phaser.Math.Between(28, GAME_WIDTH - 28), -24 - i * Phaser.Math.Between(24, 42), {
+            value: 300,
+            fallSpeed: Phaser.Math.Between(100, 175),
+            sway: 26,
+            seed: i * 1.7,
+          });
+        }
+        this.events.emit(EVENTS.TOAST, { text: '浮岛黄金潮 · 收集勋章！', color: '#ffd76a' });
+        break;
+      }
+      case 'meteorShower': {
+        const count = ev.count ?? 3;
+        for (let i = 0; i < count; i++) {
+          this.spawnEnemy('meteor', Phaser.Math.Between(50, GAME_WIDTH - 50), -46 - i * 58, {
+            speedY: Phaser.Math.Between(140, 185) + i * 10,
+            driftX: Phaser.Math.Between(-40, 40),
+          });
+        }
+        this.events.emit(EVENTS.TOAST, { text: '陨石群接近 · 可击碎掉落补给，也能挡下直线弹幕', color: '#ffc478' });
+        break;
+      }
+    }
+  }
+
+  spawnWaveEnemy(wave: StageWave, index: number, count: number, _density: number): void {
+    const kind = wave.kind;
+    const stats = this.getEnemyStatsSafe(kind);
+    const spread = wave.spread ?? 0;
+    let x = wave.x ?? GAME_WIDTH / 2;
+    const formation = wave.formation ?? 'line';
+    const defaultY = stats.air ? -56 : -70;
+    let y = wave.y ?? defaultY;
+
+    switch (formation) {
+      case 'line':
+      case 'row':
+        if (count > 1) x = x + (index / (count - 1) - 0.5) * spread;
+        break;
+      case 'column':
+        break;
+      case 'diagL':
+        x = clamp(x - index * 52, 28, GAME_WIDTH - 28);
+        break;
+      case 'diagR':
+        x = clamp(x + index * 52, 28, GAME_WIDTH - 28);
+        break;
+      case 'sides':
+        x = index % 2 === 0 ? x - spread / 2 : x + spread / 2;
+        break;
+      case 'scatter':
+        x = Phaser.Math.Between(40, GAME_WIDTH - 40);
+        break;
+    }
+
+    const opts = { ...(wave.opts ?? {}) };
+    if (kind === 'transport') {
+      // x/y supplied by the wave config
+    } else if (kind === 'trainCar') {
+      y = wave.y ?? 140;
+    } else if (kind === 'gravityNode') {
+      opts.targetY = wave.y ?? 215;
+      y = -64;
+      x = clamp(x, 76, GAME_WIDTH - 76);
+    } else if (kind === 'runwayPlane') {
+      x = wave.x ?? 126;
+      y = wave.y ?? 795;
+      opts.runwayX = x;
+      opts.y = y;
+    } else {
+      x = clamp(x, 26, GAME_WIDTH - 26);
+      if (kind === 'meteor') y = wave.y ?? -48;
+    }
+    opts.seed = (opts.seed ?? 0) + index * 1.37 + Math.random();
+    this.spawnEnemy(kind, x, y, opts);
+  }
+
+  private getEnemyStatsSafe(kind: StageWave['kind']) {
+    // Avoid importing the full stats table at the top: lookup is only used for `air`.
+    const airKinds = new Set([
+      'scout', 'interceptor', 'bomber', 'gunship', 'drone', 'transport', 'stealth', 'runwayPlane', 'meteor', 'seeker',
+    ]);
+    return { air: airKinds.has(kind) };
+  }
+
+  spawnEnemy(kind: StageWave['kind'], x: number, y: number, opts: Parameters<Enemy['configure']>[3] = {}): Enemy | null {
+    if (this.activeEnemyCount() >= 72) return null;
+    const e = this.enemies.get(-200, -200) as Enemy | null;
+    if (!e) return null;
+    const mods = aiDirector.modifiers;
+    const fx = this.perks?.effects;
+    const eliteEligible = kind !== 'commTower' && kind !== 'valve' && kind !== 'oilTank' && kind !== 'meteor';
+    const elite = eliteEligible && (aiDirector.rollElite() || Math.random() < (fx?.eliteChanceBonus ?? 0));
+    const hpScale = this.enemyHpMul() * mods.enemyHpMult * (fx?.enemyHpMult ?? 1) * (elite ? 1.45 : 1);
+    e.configure(kind, x, y, opts, hpScale, 1);
+    if (elite) {
+      e.elite = true;
+      e.setScale(1.14);
+      this.fx.pulseRing(x, y, 0xffd76a, 0.12, 0.62, 260, 0.62);
+    }
+    return e;
+  }
+
+  activeEnemyCount(): number {
+    let n = 0;
+    const list = this.enemies.getChildren();
+    for (let i = 0; i < list.length; i++) if ((list[i] as Enemy).active) n++;
+    return n;
+  }
+
+  /* ================================================================ */
+  /*  Enemy bullets & patterns                                        */
+  /* ================================================================ */
+
+  private lastEnemyMuzzleAt = -999;
+
+  /** Throttled once-per-volley muzzle flash so 20-bullet rings don't stack white flashes. */
+  private enemyMuzzleFlash(x: number, y: number, angleDeg: number, heavy: boolean): void {
+    const now = this.time.now;
+    if (now - this.lastEnemyMuzzleAt < 50) return;
+    this.lastEnemyMuzzleAt = now;
+    this.fx.spawnMuzzleFlash(x, y, angleDeg, heavy ? 0.8 : 0.55, heavy ? 0xff8a3c : 0xffb347);
+  }
+
+  /** Fair global active enemy bullet soft cap by difficulty (42 / 68 / 96). */
+  enemyBulletCap(): number {
+    return aiDirector.enemyBulletCap;
+  }
+
+  private canSpawnEnemyBullets(count: number): boolean {
+    return this.enemyBullets.countActive() + count <= aiDirector.enemyBulletCap;
+  }
+
+  /** True while a Boss encounter is on screen (used to throttle normal enemy fire). */
+  isBossEncounterActive(): boolean {
+    if (this.miniBoss && this.miniBoss.isAlive) return true;
+    if (!this.bossSpawned || !this.boss) return false;
+    return this.boss.state === 'enter' || this.boss.state === 'active' || this.boss.state === 'dying';
+  }
+
+  enemyShot(
+    x: number,
+    y: number,
+    angleDeg: number,
+    speed: number,
+    heavy = false,
+    extra?: { angVel?: number; accel?: number; radiusScale?: number },
+  ): Bullet | null {
+    if (!this.canSpawnEnemyBullets(1)) return null;
+    const a = (angleDeg * Math.PI) / 180;
+    const sp = speed * this.enemyBulletSpeedMul() * aiDirector.modifiers.bulletSpeedMult;
+    const frame = heavy ? this.heavyBulletKey : this.normalBulletKey;
+    // Arcade golden rule: hitbox is ~0.68x the solid white core radius (never includes outer glow/halo).
+    const hitRadius = (heavy ? 8.5 : 5.6) * 0.68;
+    const scale = extra?.radiusScale ?? 1;
+    const b = this.enemyBullets.spawn({
+      owner: 'enemy',
+      x,
+      y,
+      vx: Math.cos(a) * sp,
+      vy: Math.sin(a) * sp,
+      damage: 1,
+      frame,
+      radius: hitRadius,
+      scaleX: scale,
+      scaleY: scale,
+      angVel: extra?.angVel,
+      accel: extra?.accel,
+      blend: Phaser.BlendModes.NORMAL,
+      isHeavy: heavy,
+      maxLife: 11000,
+    });
+    if (b && this.lootSystem.isChronoActive()) b.setTimeScale(0.5);
+    return b;
+  }
+
+  enemyAimedFan(x: number, y: number, count: number, spreadDeg: number, speed: number, heavy = false): void {
+    if (!this.canSpawnEnemyBullets(count)) return;
+    const p = this.player;
+    const base = radToDeg(Math.atan2(p.y - y, p.x - x));
+    for (let i = 0; i < count; i++) {
+      const t = count === 1 ? 0.5 : i / (count - 1);
+      this.enemyShot(x, y, base + (t - 0.5) * spreadDeg, speed, heavy);
+    }
+    this.enemyMuzzleFlash(x, y, base, heavy);
+    this.audio.playSfx('enemyShoot');
+  }
+
+  enemyDownFan(x: number, y: number, count: number, spreadDeg: number, speed: number, heavy = false): void {
+    if (!this.canSpawnEnemyBullets(count)) return;
+    for (let i = 0; i < count; i++) {
+      const t = count === 1 ? 0.5 : i / (count - 1);
+      const isHeavy = heavy && (count === 1 || Math.abs(t - 0.5) < 0.26);
+      this.enemyShot(x, y, 90 + (t - 0.5) * spreadDeg, speed, heavy ? isHeavy : false);
+    }
+    this.enemyMuzzleFlash(x, y, 90, heavy);
+    this.audio.playSfx('enemyShoot');
+  }
+
+  enemyRing(
+    x: number,
+    y: number,
+    count: number,
+    speed: number,
+    offsetDeg = 0,
+    heavy = false,
+    gapCenter?: number,
+    gapWidth = 0,
+    extra?: { angVel?: number; accel?: number },
+  ): void {
+    // Skip the whole ring when there isn't enough headroom — never emit a partial ring that breaks gap readability.
+    if (!this.canSpawnEnemyBullets(count)) return;
+    for (let i = 0; i < count; i++) {
+      const a = offsetDeg + (i * 360) / count;
+      if (gapCenter !== undefined && gapWidth > 0) {
+        const d = ((a - gapCenter + 540) % 360) - 180;
+        if (Math.abs(d) < gapWidth / 2) continue;
+      }
+      this.enemyShot(x, y, a, speed, heavy, extra);
+    }
+    this.enemyMuzzleFlash(x, y, offsetDeg, heavy);
+    this.audio.playSfx('enemyShoot');
+  }
+
+  enemySpiral(x: number, y: number, arms: number, phaseDeg: number, speed: number, heavy = false, angVel = 0): void {
+    if (!this.canSpawnEnemyBullets(arms)) return;
+    for (let i = 0; i < arms; i++) {
+      this.enemyShot(x, y, phaseDeg + (i * 360) / arms, speed, heavy, angVel ? { angVel } : undefined);
+    }
+    this.enemyMuzzleFlash(x, y, phaseDeg, heavy);
+    this.audio.playSfx('enemyShoot');
+  }
+
+  enemyArc(x: number, y: number, startDeg: number, endDeg: number, count: number, speed: number, heavy = false): void {
+    if (!this.canSpawnEnemyBullets(count)) return;
+    for (let i = 0; i < count; i++) {
+      const t = count === 1 ? 0.5 : i / (count - 1);
+      this.enemyShot(x, y, startDeg + (endDeg - startDeg) * t, speed, heavy);
+    }
+    this.enemyMuzzleFlash(x, y, (startDeg + endDeg) / 2, heavy);
+    this.audio.playSfx('enemyShoot');
+  }
+
+  spawnEnemyBeam(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    warnMs: number,
+    activeMs: number,
+    width: number,
+    color = 0xff5a3a,
+    opts?: BeamSpawnOptions,
+  ): void {
+    if (this.beams.length >= 14) return;
+    this.beams.push({
+      x1, y1, x2, y2, width, warnMs, activeMs, age: 0, color, hit: false,
+      sourceGetter: opts?.sourceGetter,
+      kind: opts?.kind ?? 'laser',
+    });
+  }
+
+  /* ================================================================ */
+  /*  Boss                                                            */
+  /* ================================================================ */
+
+  private estimateNextBackground(): void {
+    this.prefetchNextStage();
+  }
+
+  private clearRemainingEnemies(): void {
+    const list = [...this.enemies.getChildren()] as Enemy[];
+    for (const e of list) {
+      if (e.active && !e.dying) {
+        this.fx.hitSpark(e.x, e.y, 0x9fe8ff, 2);
+        e.deactivate();
+      }
+    }
+  }
+
+  private clearEnemyBulletsToSparks(): void {
+    let n = 0;
+    this.enemyBullets.clearAll((b) => {
+      n += 1;
+      if (n % 3 === 0) this.fx.graze(b.x, b.y);
+    });
+  }
+
+  private startBossIntro(): void {
+    if (this.bossSpawned || this.run.gameOver || this.stageClearActive || this.bossDying) return;
+    this.bossSpawned = true;
+    this.bossIntroActive = true;
+    this.bossReady = false;
+    this.director.stopForFinalBoss();
+    this.miniBoss.cleanup();
+    this.clearBounties();
+    this.estimateNextBackground();
+    this.clearRemainingEnemies();
+    this.clearEnemyBulletsToSparks();
+    this.clearHazardsState();
+    this.player.grantInvincible(this.time.now, 2600);
+
+    const cfg = this.stageCfg.boss;
+    const indexLabel = this.run.mode === 'bossRush'
+      ? `${this.run.orderPos + 1} / ${this.run.order.length}`
+      : (this.run.overtimeLevel > 0 ? `FINAL · OT-${this.run.overtimeLevel} ×${overtimeScoreMult(this.run.overtimeLevel).toFixed(1)}` : undefined);
+    this.events.emit(EVENTS.BOSS_WARNING, { name: cfg.name, title: cfg.title, indexLabel } satisfies BossWarningPayload);
+    this.audio.playSfx('warning');
+    this.fx.shake(240, 0.007);
+
+    // Phaser 4 Timeline (replaces v3 tweens.timeline) drives the warning sequence.
+    const tl = this.add.timeline([
+      { at: 0, run: () => this.cameras.main.flash(160, 160, 18, 28) },
+      { at: 680, run: () => this.cameras.main.flash(120, 110, 10, 20) },
+      { at: 1380, run: () => this.cameras.main.flash(90, 130, 16, 24) },
+      {
+        at: 2280,
+        run: () => {
+          this.bossIntroActive = false;
+          this.events.emit(EVENTS.BOSS_HIDE);
+          this.spawnBossNow();
+        },
+      },
+    ]);
+    tl.play();
+    this.bossTimeline = tl;
+  }
+
+  private spawnBossNow(): void {
+    if (this.run.gameOver || this.stageClearActive) return;
+    const cfg = this.stageCfg.boss;
+    this.boss.setup(cfg, this.bossHpMul());
+    this.bossStartMs = this.run.timeMs;
+    this.bossReady = false;
+    this.fx.pulseRing(GAME_WIDTH / 2, 180, cfg.accent, 0.3, 4.5, 720, 0.85);
+    this.fx.whiteFlash(0.18, 180);
+    this.audio.playSfx('bossExplosion');
+  }
+
+  onBossReady(_boss: Boss): void {
+    this.bossReady = true;
+    this.prefetchNextStage();
+  }
+
+  onBossDefeated(boss: Boss): void {
+    if (this.run.gameOver || this.bossDeathFinalized || this.stageClearActive) return;
+    const cfg = this.stageCfg.boss;
+    this.bossDying = true;
+    this.bossTimeline?.stop();
+    this.bossTimeline = null;
+    this.clearEnemyBulletsToSparks();
+    this.clearRemainingEnemies();
+    this.playerBullets.clearAll();
+    this.clearHazardsState();
+    this.player.grantInvincible(this.time.now, 999999);
+    this.audio.playSfx('bossExplosion');
+    this.fx.whiteFlash(0.45, 240);
+    this.fx.shake(520, 0.02);
+    this.fx.hitstop(42);
+    aiDirector.onBossDefeated(cfg.key);
+    this.lootSystem.decideAndSpawn({
+      isElite: false, isGround: false, bossPart: false, bossKill: true,
+      killValue: 5000, x: boss.x, y: boss.y,
+    });
+
+    const bonusBase = 5000 + this.run.orderPos * 1000 + (cfg.cinematicDeath ? 4000 : 0);
+    const gain = this.addScore(bonusBase, boss.x, boss.y - 40, false);
+    this.fx.popupText(boss.x, boss.y - 30, `BOSS BREAK +${gain}`, '#ffe27a', 22);
+
+    const cinematic = !!cfg.cinematicDeath;
+    if (cinematic) {
+      this.fx.startSlowMotion(0.25, 760, () => this.finishBossDeath());
+    }
+
+    const waves = cinematic ? 7 : 5;
+    const span = cinematic ? 660 : 600;
+    for (let i = 0; i < waves; i++) {
+      const delay = (span / (waves - 1)) * i;
+      const t = this.time.delayedCall(delay, () => {
+        if (this.run.gameOver) return;
+        const ox = Phaser.Math.Between(-72, 72);
+        const oy = Phaser.Math.Between(-52, 52);
+        this.fx.spawnExplosion(boss.x + ox, boss.y + oy, 1.6 + Math.random() * 1.1, false, cfg.accent);
+        this.fx.pulseRing(boss.x + ox * 0.4, boss.y + oy * 0.4, cfg.accent, 0.2, 2.3, 440, 0.6);
+        if (i % 2 === 0) this.audio.playSfx('explosion');
+        if (i === waves - 1) this.audio.playSfx('bossExplosion');
+      });
+      this.bossDeathTimers.push(t);
+    }
+    if (!cinematic) {
+      this.bossDeathTimers.push(this.time.delayedCall(920, () => this.finishBossDeath()));
+    }
+  }
+
+  private finishBossDeath(): void {
+    if (this.bossDeathFinalized || this.run.gameOver) return;
+    this.bossDeathFinalized = true;
+    this.bossDying = false;
+    this.boss.finishDeath();
+    this.bossSpawned = false;
+    this.bossReady = false;
+    this.onStageCleared();
+  }
+
+  private onStageCleared(): void {
+    if (this.stageClearActive || this.run.gameOver) return;
+    aiDirector.onStageCleared(this.stageCfg.theme.id);
+    if (this.run.mode === 'campaign') clearCheckpointData();
+    this.stageClearActive = true;
+    this.miniBoss.cleanup();
+    this.clearBounties();
+    this.player.grantInvincible(this.time.now, 999999);
+    this.clearEnemyBulletsToSparks();
+    this.clearRemainingEnemies();
+    this.playerBullets.clearAll();
+    this.clearHazardsState();
+    this.events.emit(EVENTS.BOSS_HIDE);
+
+    const cfg = this.stageCfg;
+    const bonus = Math.round(
+      (3000 + this.run.orderPos * 500 + (cfg.theme.stageNumber === 'EX' ? 5000 : 0)) *
+        this.scoreMulTotal() *
+        (this.modId === 'double_medals' ? 2 : 1),
+    );
+    this.run.score += bonus;
+    this.run.stagesCleared += 1;
+    const otTag = this.run.overtimeLevel > 0 ? ` · 延战 OT-${this.run.overtimeLevel} ×${overtimeScoreMult(this.run.overtimeLevel).toFixed(1)}` : '';
+
+    if (this.run.mode === 'campaign') {
+      if (this.run.activeStageId === 'stageEX_sky') {
+        storage.markCleared('exCleared');
+      } else {
+        const mainIdx = this.run.order.indexOf(this.run.activeStageId);
+        if (mainIdx >= 0) storage.unlockStage(Math.min(7, mainIdx + 1));
+      }
+    }
+
+    this.nextInfo = this.computeNextInfo();
+    this.audio.playSfx('stageClear');
+    this.fx.whiteFlash(0.3, 210);
+
+    if (this.nextInfo.victory) {
+      const isRush = this.run.mode === 'bossRush';
+      this.events.emit(EVENTS.BANNER, {
+        title: isRush ? 'BOSS RUSH CLEAR' : 'MISSION COMPLETE',
+        subtitle: isRush ? '九大首领 · 全数击破' : '你已撕开卡门线 · 深空母舰陨落',
+        sub2: `通关奖励 +${bonus}`,
+        color: '#ffd76a',
+        duration: 3100,
+        size: 'large',
+      } satisfies BannerPayload);
+      this.stageAdvanceTimer = this.time.delayedCall(3500, () => {
+        if (!this.run.finished) this.finishRun(true);
+      });
+      this.lastHudSig = '';
+      this.emitHud(true);
+      return;
+    }
+
+    const nextCfg = this.nextInfo.stageId ? getStageById(this.nextInfo.stageId) : null;
+    const isRush = this.run.mode === 'bossRush';
+    this.events.emit(EVENTS.BANNER, {
+      title: isRush ? 'BOSS DOWN' : 'STAGE CLEAR',
+      subtitle: nextCfg ? `NEXT → ${nextCfg.theme.stageNumber === 'EX' ? 'EX' : nextCfg.theme.stageNumber} ${nextCfg.theme.name}` : '',
+      sub2: `+${bonus} 通关奖励${otTag}`,
+      color: '#5cff9d',
+      duration: 2600,
+    } satisfies BannerPayload);
+
+    if (nextCfg) {
+      ensureStageTextures(this, nextCfg.theme.id);
+      this.time.delayedCall(680, () => {
+        if (this.run.finished || this.run.gameOver) return;
+        this.bg.loadStage(nextCfg.theme, 1700);
+        this.weather.setStage(nextCfg.theme);
+        this.fx.whiteFlash(0.14, 220);
+      });
+    }
+    this.stageAdvanceTimer = this.time.delayedCall(3400, () => {
+      if (!this.run.finished && !this.run.gameOver) this.advanceAfterClear();
+    });
+    this.lastHudSig = '';
+    this.emitHud(true);
+  }
+
+  /* ================================================================ */
+  /*  Enemy death, drops, secret mechanics                            */
+  /* ================================================================ */
+
+  private kindColor(kind: string): number {
+    switch (kind) {
+      case 'scout':
+      case 'drone':
+      case 'interceptor':
+        return 0x5fe8ff;
+      case 'bomber':
+      case 'transport':
+        return 0xffb347;
+      case 'stealth':
+      case 'seeker':
+        return 0xc36bff;
+      case 'submarine':
+      case 'destroyer':
+      case 'trainCar':
+        return 0x9fdcff;
+      case 'hiddenTurret':
+      case 'energyTower':
+      case 'turret':
+        return 0xff7a4a;
+      default:
+        return 0xffc857;
+    }
+  }
+
+  /** Boss turret part destruction loot, decided by the same budgeted AI logic. */
+  onBossPartDestroyed(x: number, y: number): void {
+    aiDirector.noteKill();
+    const ctx: EnemyDropContext = {
+      isElite: false, isGround: false, bossPart: true, bossKill: false,
+      killValue: 1500, x, y,
+    };
+    this.lootSystem.decideAndSpawn(ctx);
+  }
+
+  onEnemyKilled(e: Enemy, hitX?: number, hitY?: number): void {
+    if (!e.active || this.run.gameOver) return;
+    // Copilot kills count at 0.35 telemetry weight so AI support never spikes PEAK.
+    aiDirector.noteKill(this.killSourceCopilot ? 0.35 : 1);
+    const x = e.x;
+    const y = e.y;
+    const kind = e.kind;
+    const leaveScorch = !e.isAir;
+    const gain = this.addScore(e.scoreValue, x, y, true);
+    this.run.kills += 1;
+    if (e.scoreValue >= 650) this.fx.popupText(x, y - 18, `+${gain}`, '#ffe27a', 14, );
+
+    if (kind === 'oilTank') {
+      this.fx.spawnExplosion(x, y, 2.0, true, 0xff8a3c);
+      this.audio.playSfx('bossExplosion');
+      const list = [...this.enemies.getChildren()] as Enemy[];
+      let chained = 0;
+      for (const o of list) {
+        if (o === e || !o.active || o.dying) continue;
+        const d = Phaser.Math.Distance.Between(x, y, o.x, o.y);
+        if (o.kind === 'oilTank' && d <= 128) {
+          chained += 1;
+          o.takeDamage(999, x, y);
+        }
+      }
+      for (const o of list) {
+        if (o === e || !o.active || o.dying || o.kind === 'oilTank') continue;
+        if (Phaser.Math.Distance.Between(x, y, o.x, o.y) <= 128) {
+          o.takeDamage(45, x, y);
+        }
+      }
+      if (chained > 0) this.fx.popupText(x, y - 36, `连锁殉爆 ×${chained + 1}`, '#ffb347', 18);
+    } else if (kind === 'destroyer') {
+      this.fx.spawnExplosion(x, y, 2.4, true, 0x9fdcff);
+      this.fx.shipSink(x, y);
+      this.audio.playSfx('bossExplosion');
+    } else if (kind === 'commTower') {
+      this.fx.spawnExplosion(x, y, 2.2, true, 0x4fc8ff);
+      this.fx.pulseRing(x, y, 0x4fc8ff, 0.2, 3.4, 620, 0.85);
+      this.fx.whiteFlash(0.28, 180);
+      this.audio.playSfx('secret');
+      if (!this.run.secretUnlocked) {
+        this.run.secretUnlocked = true;
+        storage.markSecretUnlocked();
+        this.fx.popupText(this.player.x, this.player.y - 64, '隐藏分支解锁 · EX', '#7ef5ff', 22);
+        this.events.emit(EVENTS.TOAST, {
+          text: '加密通信塔已摧毁 · 通关后飞入隐藏关「古代浮空圣殿」！',
+          color: '#7ef5ff',
+        });
+      }
+    } else if (kind === 'valve') {
+      this.onValveDestroyed(e);
+      this.fx.spawnExplosion(x, y, 1.5, true, 0x8fe8ff);
+      this.audio.playSfx('valve');
+    } else if (kind === 'gunship') {
+      this.fx.spawnExplosion(x, y, 1.9, false, 0xf0a45a);
+      this.audio.playSfx('explosion');
+    } else if (kind === 'meteor') {
+      this.fx.spawnExplosion(x, y, 1.45, false, 0xffb347);
+      this.audio.playSfx('explosion');
+    } else {
+      const size = kind === 'bomber' || kind === 'transport' || kind === 'trainCar' ? 1.5 : kind === 'tank' || kind === 'submarine' ? 1.25 : 0.85;
+      this.fx.spawnExplosion(x, y, size, leaveScorch, this.kindColor(kind));
+      this.audio.playSfx('explosion');
+    }
+
+    // ---- AI Director loot decision ----
+    const dropCtx: EnemyDropContext = {
+      isElite: e.elite,
+      isGround: !e.isAir,
+      bossPart: false,
+      bossKill: false,
+      killValue: e.scoreValue,
+      x,
+      y,
+    };
+    this.lootSystem.decideAndSpawn(dropCtx);
+
+    // Scripted story-critical drops remain guaranteed, augmented by the AI budget.
+    if (kind === 'destroyer') {
+      this.pickups.spawn('CRYSTAL_WEAPON', x - 20, y);
+      this.pickups.spawn('MEDAL', x + 20, y + 4, { value: 400 });
+    } else if (kind === 'valve') {
+      this.pickups.spawn('BOMB_CELL', x, y + 4, { fallSpeed: 68 });
+      this.pickups.spawn('REPAIR_KIT', x + 22, y + 12, { fallSpeed: 78 });
+    } else if (kind === 'commTower') {
+      this.pickups.spawn('CRYSTAL_WEAPON', x, y);
+      this.pickups.spawn('MEDAL', x + 22, y + 4, { value: 400 });
+    }
+
+    e.deactivate();
+    void hitX;
+    void hitY;
+  }
+
+  private onValveDestroyed(e: Enemy): void {
+    this.lavaFrozenUntil = this.time.now + 6000;
+    this.vents = [];
+    this.fx.whiteFlash(0.2, 170);
+    this.fx.pulseRing(e.x, e.y, 0x8fe8ff, 0.2, 3.8, 620, 0.85);
+    this.fx.pulseRing(this.player.x, this.player.y, 0x8fe8ff, 0.3, 2.4, 500, 0.4);
+    this.fx.popupText(this.player.x, this.player.y - 56, '岩浆冻结 6s!', '#8fe8ff', 20);
+    this.events.emit(EVENTS.TOAST, {
+      text: '液氮冷却阀启动 · 岩浆冻结 6 秒 · 掉落炸弹与维修包',
+      color: '#8fe8ff',
+    });
+  }
+
+  onEnemyExpired(e: Enemy, silent = false): void {
+    if (!e.active) return;
+    if (!silent && e.kind === 'commTower') {
+      this.events.emit(EVENTS.TOAST, { text: '加密通信塔已撤离 · 隐藏分支未解锁', color: '#8aa2bd' });
+    }
+    e.deactivate();
+  }
+
+  /* ================================================================ */
+  /*  Collision handlers                                              */
+  /* ================================================================ */
+
+  private consumePlayerBullet(b: Bullet): void {
+    if (b.pierce > 0) {
+      b.pierce -= 1;
+      if (b.pierce <= 0) b.deactivate();
+    } else {
+      b.deactivate();
+    }
+  }
+
+  /** Directional hit sparks along the projectile's rebound vector (-vx, -vy ± 45°). */
+  private hitSparksFromBullet(b: Bullet, warm: boolean, count: number): void {
+    const body = b.body as Phaser.Physics.Arcade.Body | null;
+    this.fx.spawnHitSparks(b.x, b.y, body?.velocity.x ?? 0, body?.velocity.y ?? -300, warm, count);
+  }
+
+  /** Critical Chip perk: rolls crit chance and multiplies damage. */
+  private rollDamage(base: number): { dmg: number; crit: boolean } {
+    const fx = this.perks.effects;
+    if (fx.critChance > 0 && Math.random() < fx.critChance) {
+      return { dmg: base * fx.critMult, crit: true };
+    }
+    return { dmg: base, crit: false };
+  }
+
+  private critFeedback(x: number, y: number, crit: boolean): void {
+    if (!crit) return;
+    this.fx.hitSpark(x, y, 0xffd76a, 5);
+    const now = this.time.now;
+    if (now - this.critPopupAt > 180) {
+      this.critPopupAt = now;
+      this.fx.popupText(x, y - 14, '暴击!', '#ffd76a', 14);
+    }
+  }
+
+  private addArc(x1: number, y1: number, x2: number, y2: number, color: number): void {
+    if (this.arcs.length >= 16) this.arcs.shift();
+    this.arcs.push({ x1, y1, x2, y2, age: 0, color });
+  }
+
+  /** Chain Arc perk: chance to jump lightning damage to nearby enemies / mini-boss. */
+  private tryChainArc(origin: object, x: number, y: number, baseDamage: number): void {
+    const fx = this.perks.effects;
+    if (fx.chainArcChance <= 0 || Math.random() >= fx.chainArcChance) return;
+    const chainDmg = baseDamage * fx.chainArcMult + 1.2;
+    const targets: { x: number; y: number; dist: number; hit: () => void }[] = [];
+    const list = this.enemies.getChildren();
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i] as Enemy;
+      if (!e.active || e.dying || e === origin || e.isInvulnerable()) continue;
+      const d = Math.hypot(e.x - x, e.y - y);
+      if (d <= 175) {
+        targets.push({ x: e.x, y: e.y, dist: d, hit: () => { if (e.active && !e.dying) e.takeDamage(chainDmg, e.x, e.y); } });
+      }
+    }
+    const mb = this.miniBoss;
+    if (mb && mb.isAlive && mb.state === 'active' && mb !== origin) {
+      const d = Math.hypot(mb.x - x, mb.y - y);
+      if (d <= 210) {
+        targets.push({ x: mb.x, y: mb.y, dist: d, hit: () => mb.damageCore(chainDmg) });
+      }
+    }
+    if (targets.length === 0) return;
+    targets.sort((a, b) => a.dist - b.dist);
+    let px = x;
+    let py = y;
+    const jumps = Math.min(2, targets.length);
+    for (let i = 0; i < jumps; i++) {
+      const t = targets[i];
+      this.addArc(px, py, t.x, t.y, 0x8fe8ff);
+      this.fx.hitSpark(t.x, t.y, 0x8fe8ff, 4);
+      this.fx.pulseRing(t.x, t.y, 0x8fe8ff, 0.1, 0.7, 240, 0.6);
+      t.hit();
+      px = t.x;
+      py = t.y;
+    }
+  }
+
+  /** Blast Charge perk: missiles detonate with an AoE splash scaled by blastRadiusMult. */
+  private applyMissileAoe(x: number, y: number, baseDamage: number, exclude: Enemy | null): void {
+    const fx = this.perks.effects;
+    const radius = 64 * fx.blastRadiusMult;
+    const aoe = baseDamage * 0.35;
+    this.fx.spawnExplosion(x, y, 0.7 + 0.14 * fx.blastRadiusMult, false, 0xffb347, true);
+    const list = this.enemies.getChildren();
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i] as Enemy;
+      if (!o.active || o.dying || o === exclude || o.isInvulnerable()) continue;
+      if (Math.hypot(o.x - x, o.y - y) <= radius) o.takeDamage(aoe, x, y);
+    }
+    const mb = this.miniBoss;
+    if (mb && mb.isAlive && mb.state === 'active' && Math.hypot(mb.x - x, mb.y - y) <= radius + 30) {
+      mb.damageCore(aoe);
+    }
+  }
+
+  private handleBulletVsEnemy(obj1: ArcadeArg, obj2: ArcadeArg): void {
+    const b = obj1 as unknown as Bullet;
+    const e = obj2 as unknown as Enemy;
+    if (!b.active || !e.active || e.dying) return;
+    if (b.hitTargets.has(e)) return;
+    if (e.isInvulnerable()) {
+      this.hitSparksFromBullet(b, false, 2);
+      b.deactivate();
+      return;
+    }
+    b.hitTargets.add(e);
+    const fromCopilot = b.fromCopilot === true;
+    const prevKillSource = this.killSourceCopilot;
+    this.killSourceCopilot = fromCopilot;
+    const { dmg, crit } = this.rollDamage(b.damage);
+    const applied = e.takeDamage(dmg, b.x, b.y);
+    this.killSourceCopilot = prevKillSource;
+    if (applied > 0) {
+      this.hitSparksFromBullet(b, b.isMissile || crit, b.isMissile ? 5 : crit ? 6 : 3);
+      this.critFeedback(b.x, b.y, crit);
+      this.audio.playSfx('hit');
+      this.tryChainArc(e, e.x, e.y, dmg);
+      if (b.isMissile) this.applyMissileAoe(b.x, b.y, dmg, e);
+    }
+    this.consumePlayerBullet(b);
+  }
+
+  private handleBulletVsBossCore(_bossObj: ArcadeArg, obj2: ArcadeArg): void {
+    const b = obj2 as unknown as Bullet;
+    if (!b.active) return;
+    const boss = this.boss;
+    if (!boss.active || boss.state !== 'active') return;
+    if (b.hitTargets.has(boss)) return;
+    b.hitTargets.add(boss);
+    const { dmg, crit } = this.rollDamage(b.damage);
+    const applied = boss.damageCore(dmg);
+    if (applied > 0) {
+      this.hitSparksFromBullet(b, b.isMissile || crit, b.isMissile ? 5 : crit ? 6 : 3);
+      this.critFeedback(b.x, b.y, crit);
+      this.audio.playSfx('hit');
+    }
+    this.consumePlayerBullet(b);
+  }
+
+  private handleBulletVsBossPart(obj1: ArcadeArg, obj2: ArcadeArg): void {
+    const b = obj1 as unknown as Bullet;
+    const partSprite = obj2 as unknown as Phaser.Physics.Arcade.Image;
+    if (!b.active || !partSprite.active) return;
+    const boss = this.boss;
+    if (!boss.active || boss.state !== 'active') return;
+    const idx = partSprite.getData('partIndex') as number | undefined;
+    if (idx === undefined) return;
+    if (b.hitTargets.has(partSprite)) return;
+    b.hitTargets.add(partSprite);
+    const prevKillSource = this.killSourceCopilot;
+    this.killSourceCopilot = b.fromCopilot === true;
+    const { dmg, crit } = this.rollDamage(b.damage);
+    boss.damagePart(idx, dmg, b.x, b.y);
+    this.killSourceCopilot = prevKillSource;
+    this.critFeedback(b.x, b.y, crit);
+    this.audio.playSfx('hit');
+    this.consumePlayerBullet(b);
+  }
+
+  private handleBulletVsMiniBossCore(_mbObj: ArcadeArg, obj2: ArcadeArg): void {
+    const b = obj2 as unknown as Bullet;
+    if (!b.active) return;
+    const mb = this.miniBoss;
+    if (!mb.active || mb.state !== 'active') return;
+    if (b.hitTargets.has(mb)) return;
+    b.hitTargets.add(mb);
+    const { dmg, crit } = this.rollDamage(b.damage);
+    const applied = mb.damageCore(dmg);
+    if (applied > 0) {
+      this.hitSparksFromBullet(b, b.isMissile || crit, b.isMissile ? 5 : crit ? 6 : 3);
+      this.critFeedback(b.x, b.y, crit);
+      this.audio.playSfx('hit');
+      if (b.isMissile) this.applyMissileAoe(b.x, b.y, dmg, null);
+    }
+    this.consumePlayerBullet(b);
+  }
+
+  private handleBulletVsMiniBossPart(obj1: ArcadeArg, obj2: ArcadeArg): void {
+    const b = obj1 as unknown as Bullet;
+    const partSprite = obj2 as unknown as Phaser.Physics.Arcade.Image;
+    if (!b.active || !partSprite.active) return;
+    const mb = this.miniBoss;
+    if (!mb.active || mb.state !== 'active') return;
+    const idx = partSprite.getData('partIndex') as number | undefined;
+    if (idx === undefined) return;
+    if (b.hitTargets.has(partSprite)) return;
+    b.hitTargets.add(partSprite);
+    const { dmg, crit } = this.rollDamage(b.damage);
+    mb.damagePart(idx, dmg, b.x, b.y);
+    this.critFeedback(b.x, b.y, crit);
+    this.audio.playSfx('hit');
+    this.consumePlayerBullet(b);
+  }
+
+  private handleBulletVsBounty(obj1: ArcadeArg, obj2: ArcadeArg): void {
+    const b = obj1 as unknown as Bullet;
+    const ship = obj2 as unknown as BountyShip;
+    if (!b.active || !ship.active) return;
+    if (b.hitTargets.has(ship)) return;
+    b.hitTargets.add(ship);
+    const { dmg, crit } = this.rollDamage(b.damage);
+    ship.takeDamage(dmg, b.x, b.y);
+    this.critFeedback(b.x, b.y, crit);
+    this.audio.playSfx('hit');
+    this.consumePlayerBullet(b);
+  }
+
+  private handleEnemyBulletVsPlayer(_playerObj: ArcadeArg, obj2: ArcadeArg): void {
+    const b = obj2 as unknown as Bullet;
+    if (!b.active || this.run.gameOver) return;
+    const now = this.time.now;
+    if (this.player.dead || this.player.isInvincible(now) || this.stageClearActive) return;
+    b.deactivate();
+    this.hitPlayer();
+  }
+
+  private processEnemyVsPlayer(_playerObj: ArcadeArg, obj2: ArcadeArg): boolean {
+    const e = obj2 as unknown as Enemy;
+    if (!e.active || e.dying) return false;
+    return e.isAir || e.kind === 'meteor' || e.kind === 'seeker' || e.kind === 'runwayPlane';
+  }
+
+  private handleEnemyVsPlayer(_playerObj: ArcadeArg, obj2: ArcadeArg): void {
+    const e = obj2 as unknown as Enemy;
+    if (!e.active || e.dying || this.run.gameOver) return;
+    const now = this.time.now;
+    if (this.player.dead || this.player.isInvincible(now) || this.stageClearActive) return;
+    this.hitPlayer();
+    if (e.active && !e.dying) e.takeDamage(e.kind === 'meteor' ? 999 : 14, e.x, e.y);
+  }
+
+  private processEnemyBulletVsEnemy(_obj1: ArcadeArg, obj2: ArcadeArg): boolean {
+    const e = obj2 as unknown as Enemy;
+    return e.active && !e.dying && e.kind === 'meteor';
+  }
+
+  private handleEnemyBulletVsEnemy(obj1: ArcadeArg, obj2: ArcadeArg): void {
+    const b = obj1 as unknown as Bullet;
+    const e = obj2 as unknown as Enemy;
+    if (!b.active || !e.active || e.dying || e.kind !== 'meteor') return;
+    if (e.isInvulnerable()) return;
+    b.deactivate();
+    e.takeDamage(b.damage * 0.8, b.x, b.y);
+    this.hitSparksFromBullet(b, true, 3);
+    this.audio.playSfx('hit');
+  }
+
+  private handlePickupVsPlayer(_playerObj: ArcadeArg, obj2: ArcadeArg): void {
+    const p = obj2 as unknown as Pickup;
+    if (!p.active || this.player.dead || this.run.gameOver) return;
+    this.collectPickup(p);
+  }
+
+  private collectPickup(p: Pickup): void {
+    this.lootSystem.onCollect(p);
+  }
+
+  gainLife(): boolean {
+    if (this.run.lives >= 5) return false;
+    this.run.lives += 1;
+    return true;
+  }
+
+  addScore(base: number, x?: number, y?: number, useCombo = true): number {
+    if (base <= 0) return 0;
+    // Autopilot-controlled kills settle at 0.75x (Tactical Chip perk softens the penalty); manual takeover restores full score.
+    const pilotMul = this.autopilotActive && !this.autopilotManualOverride
+      ? (this.perks?.effects.autopilotScoreFloor ?? 0.75)
+      : 1;
+    const mult = (useCombo ? this.comboMultiplier() : 1) * this.scoreMulTotal() * pilotMul;
+    const gain = Math.round(base * mult);
+    this.run.score = Math.min(999999999, this.run.score + gain);
+    if (useCombo) {
+      this.run.combo += 1;
+      this.run.comboTimer = 2600;
+      if (this.run.combo > this.run.maxCombo) this.run.maxCombo = this.run.combo;
+    }
+    void x;
+    void y;
+    return gain;
+  }
+
+  /* ================================================================ */
+  /*  Player actions                                                  */
+  /* ================================================================ */
+
+  hitPlayer(): void {
+    const now = this.time.now;
+    if (this.player.dead || this.player.isInvincible(now) || this.run.gameOver || this.stageClearActive) return;
+    // Tactical autopilot emergency save: never consumes lives or shields while AI holds control.
+    if (this.autopilotActive && !this.autopilotManualOverride) {
+      this.autopilotRemainingMs -= 3000 * (this.perks?.effects.autopilotSaveCostMult ?? 1);
+      this.player.grantInvincible(now, 450);
+      this.audio.playSfx('shieldBreak');
+      this.fx.pulseRing(this.player.x, this.player.y, 0x56f7ff, 0.2, 3.4, 440, 0.95);
+      this.fx.pulseRing(this.player.x, this.player.y, 0xffffff, 0.15, 2.2, 320, 0.7);
+      let cleared = 0;
+      this.enemyBullets.forEachActive((b) => {
+        if (Phaser.Math.Distance.Between(this.player.x, this.player.y, b.x, b.y) <= 135) {
+          this.fx.hitSpark(b.x, b.y, 0x56f7ff, 2);
+          b.deactivate();
+          cleared += 1;
+        }
+      });
+      this.fx.popupText(this.player.x, this.player.y - 54, `紧急规避 -3.0s · 清弹×${cleared}`, '#ffd76a', 18);
+      if (this.autopilotRemainingMs <= 0) {
+        this.endAutopilot('depleted', 850);
+      }
+      this.lastHudSig = '';
+      return;
+    }
+    if (this.player.consumeShield()) {
+      // Crisp glass shatter + energy dissipate, cyan burst, shock rings, light shake and 1.2s protection.
+      this.audio.playSfx('shieldBreak');
+      this.audio.playSfx('iceCrack');
+      this.fx.iceShatter(this.player.x, this.player.y);
+      this.fx.hitSpark(this.player.x, this.player.y, 0x7ef5ff, 10);
+      this.fx.pulseRing(this.player.x, this.player.y, 0x4ff3ff, 0.2, 3.0, 520, 0.95);
+      this.fx.pulseRing(this.player.x, this.player.y, 0xffffff, 0.15, 2.0, 380, 0.75);
+      this.fx.shake(140, 0.01);
+      const fx = this.perks?.effects;
+      const clearedShield = this.clearBulletsAroundPlayer(140 * (fx?.blastRadiusMult ?? 1), 0x9fe8ff);
+      this.player.grantInvincible(now, 1200 + (fx?.invulnBufferMs ?? 0));
+      this.fx.popupText(this.player.x, this.player.y - 52, '护盾破碎!', '#7ef5ff', 20);
+      this.events.emit(EVENTS.TOAST, { text: '护盾破碎 · 清除近身弹幕并获得 1.2s 保护', color: '#7ef5ff' });
+      void clearedShield;
+      this.lastHudSig = '';
+      this.emitHud(true);
+      return;
+    }
+    this.run.lives -= 1;
+    aiDirector.noteDamage(now);
+    this.lootSystem.noteDamage(now);
+    this.audio.playSfx('playerHit');
+    if (this.run.lives === 1) this.audio.playSfx('lowHp');
+    this.fx.hitstop(55);
+    this.cameras.main.flash(150, 255, 48, 62);
+    this.fx.shake(240, 0.018);
+    this.triggerHitAlertFlash();
+    this.fx.hitSpark(this.player.x, this.player.y, 0xffb347, 10);
+    this.fx.hitSpark(this.player.x, this.player.y, 0xff5a3c, 8);
+    this.fx.emitDamageSmoke(this.player.x, this.player.y, now, 'player-hit');
+    this.fx.explosion(this.player.x, this.player.y, 2.2, 0x4ff3ff);
+    this.events.emit(EVENTS.PLAYER_HIT, { lives: this.run.lives });
+
+    if (this.run.lives <= 0) {
+      this.run.lives = 0;
+      this.lastHudSig = '';
+      this.emitHud(true);
+      this.triggerGameOver();
+      return;
+    }
+
+    this.player.takeHit(now);
+    // 170px insurance pulse clears nearby bullets so one wave can't chain-kill the player.
+    const clearedHit = this.clearBulletsAroundPlayer(170, 0xffb347);
+    this.fx.pulseRing(this.player.x, this.player.y, 0xff6a5a, 0.2, 2.8, 400, 0.9);
+    this.fx.pulseRing(this.player.x, this.player.y, 0x4ff3ff, 0.18, 2.1, 340, 0.7);
+    this.fx.popupText(this.player.x, this.player.y - 50, `受击 -1 生命!`, '#ff9898', 21);
+    this.events.emit(EVENTS.TOAST, {
+      text: `受击 -1 生命 · 剩余生命 ${this.run.lives} · 武器等级下降${clearedHit > 0 ? ` · 保险清弹 ×${clearedHit}` : ''}`,
+      color: '#ff9898',
+    });
+    this.lastHudSig = '';
+    this.emitHud(true);
+  }
+
+  onPlayerBomb(): void {
+    if (this.run.gameOver) return;
+    const now = this.time.now;
+    this.bombActiveUntil = now + 380;
+    const px = this.player.x;
+    const py = this.player.y;
+    this.fx.bomb(px, py);
+    this.fx.whiteFlash(0.42, 190);
+    this.fx.shake(420, 0.017);
+    this.audio.playSfx('bomb');
+
+    let cleared = 0;
+    const mult = this.scoreMulTotal();
+    this.enemyBullets.clearAll((b) => {
+      cleared += 1;
+      this.run.score = Math.min(999999999, this.run.score + 30 * mult);
+      if (cleared % 2 === 0) this.fx.medalBurst(b.x, b.y, 1);
+      this.fx.graze(b.x, b.y);
+    });
+
+    if (cleared > 0) this.fx.popupText(px, py - 60, `全屏清弹 ×${cleared}`, '#7ef5ff', 19);
+
+    const bombMult = this.perks?.effects.bombPowerMult ?? 1;
+    const bombDmg = (130 + this.player.weaponLevel * 6) * bombMult;
+    const list = [...this.enemies.getChildren()] as Enemy[];
+    for (const e of list) {
+      if (e.active && !e.dying) e.takeDamage(bombDmg, px, py);
+    }
+    if (this.boss.isAlive && this.boss.state === 'active') {
+      this.boss.damageCore(150 * bombMult);
+    }
+    const mb = this.miniBoss;
+    if (mb && mb.isAlive && mb.state === 'active') {
+      mb.damageCore(150 * bombMult);
+      const parts = mb.partGroup.getChildren();
+      for (let i = 0; i < parts.length; i++) {
+        const p = parts[i] as Phaser.Physics.Arcade.Image;
+        if (!p.active) continue;
+        const idx = p.getData('partIndex') as number | undefined;
+        if (idx !== undefined) mb.damagePart(idx, 80 * bombMult, p.x, p.y);
+      }
+    }
+    // Bomb Overload also clears nearby bounty damage check (bomb only clears bullets; direct damage handled above).
+    this.lastHudSig = '';
+  }
+
+  tryBombFromHud(): void {
+    if (!this.run || this.run.gameOver) return;
+    this.player.tryBomb(this.time.now);
+  }
+
+  /* ================================================================ */
+  /*  AI tactical autopilot (AI_AUTOPILOT active skill)               */
+  /* ================================================================ */
+
+  getActiveEnemyBeams(): BeamHazard[] {
+    return this.beams;
+  }
+
+  /** Stores a picked AI_AUTOPILOT chip; a second chip converts to score + bomb charge. */
+  storeAutopilotChip(): 'stored' | 'converted' {
+    if (this.autopilotSlot) return 'converted';
+    this.autopilotSlot = true;
+    this.lastHudSig = '';
+    return 'stored';
+  }
+
+  private onAutopilotKey = (event: KeyboardEvent): void => {
+    if (event.repeat || event.code !== 'KeyE') return;
+    if (!this.run || this.run.gameOver || this.run.finished || this.stageClearActive) return;
+    if (this.scene.isPaused()) return;
+    this.toggleAutopilot();
+  };
+
+  tryToggleAutopilotFromHud(): void {
+    if (!this.run || this.run.gameOver || this.run.finished || this.stageClearActive) return;
+    this.toggleAutopilot();
+  }
+
+  toggleAutopilot(): void {
+    if (this.autopilotActive) {
+      this.endAutopilot('manual');
+    } else if (this.autopilotSlot) {
+      this.startAutopilot();
+    } else {
+      this.events.emit(EVENTS.TOAST, { text: '主动槽为空 · 拾取 AI 战术托管芯片后按 E 启动', color: '#8aa2bd' });
+    }
+  }
+
+  private startAutopilot(): void {
+    const durationMs = (AUTOPILOT_DURATION[this.run.difficulty] ?? 9) * 1000 * (this.perks?.effects.autopilotDurationMult ?? 1);
+    this.autopilotSlot = false;
+    this.autopilotActive = true;
+    this.autopilotRemainingMs = durationMs;
+    this.autopilotDurationMs = durationMs;
+    this.autopilotManualOverride = false;
+    this.autopilotManualHoldMs = 0;
+    this.tacticalPilot.reset();
+    this.audio.playSfx('radioCall');
+    this.audio.playSfx('energy');
+    this.events.emit(EVENTS.RADIO_BANNER, {
+      callsign: 'TACTICAL AI',
+      detail: 'TACTICAL AI ENGAGED · 战术托管中',
+      color: '#56f7ff',
+    });
+    aiDirector.noteAutopilotActivated(durationMs / 1000);
+    this.lastHudSig = '';
+  }
+
+  private endAutopilot(reason: string, grantInvincibleMs = 0): void {
+    if (!this.autopilotActive) return;
+    const now = this.time.now;
+    this.autopilotActive = false;
+    this.autopilotManualOverride = false;
+    this.autopilotManualHoldMs = 0;
+    this.autopilotRemainingMs = 0;
+    this.player.autopilotControl = false;
+    this.player.autopilotVx = 0;
+    this.player.autopilotVy = 0;
+    this.tacticalPilot.reset();
+    this.clearAutopilotGfx();
+    if (grantInvincibleMs > 0) this.player.grantInvincible(now, grantInvincibleMs);
+    aiDirector.noteAutopilotEnded(reason);
+    if (reason === 'bossLow') {
+      this.events.emit(EVENTS.RADIO_BANNER, {
+        callsign: 'TACTICAL AI',
+        detail: '目标濒危 · 请接管完成终结击杀！',
+        color: '#ffd76a',
+      });
+    } else if (reason === 'timeout' || reason === 'depleted') {
+      this.events.emit(EVENTS.TOAST, { text: '战术托管结束 · 控制权已安全交还', color: '#8dffc4' });
+    }
+    this.lastHudSig = '';
+  }
+
+  private stopAutopilotForStageChange(): void {
+    if (!this.autopilotActive) {
+      this.clearAutopilotGfx();
+      return;
+    }
+    const now = this.time.now;
+    this.autopilotActive = false;
+    this.autopilotManualOverride = false;
+    this.autopilotManualHoldMs = 0;
+    this.autopilotRemainingMs = 0;
+    this.player.autopilotControl = false;
+    this.player.autopilotVx = 0;
+    this.player.autopilotVy = 0;
+    this.tacticalPilot.reset();
+    this.clearAutopilotGfx();
+    aiDirector.noteAutopilotEnded('stage');
+    void now;
+  }
+
+  private clearAutopilotGfx(): void {
+    if (this.autopilotGfx) this.autopilotGfx.clear();
+    this.autopilotGfxDirty = false;
+  }
+
+  /** Single reused Graphics overlay: corner scan frame, dodge arrow, target reticle, pickup dashes. */
+  private drawAutopilotOverlay(out: PilotOutput, time: number): void {
+    const g = this.autopilotGfx;
+    if (!g) return;
+    g.clear();
+    this.autopilotGfxDirty = true;
+    const manual = this.autopilotManualOverride;
+    const frameColor = manual ? 0xffc857 : 0x56f7ff;
+    const pulse = 0.6 + 0.4 * Math.sin(time * 0.006);
+    const m = 14;
+    const len = 34;
+    g.lineStyle(1.6, frameColor, 0.32 + 0.12 * pulse);
+    g.beginPath();
+    g.moveTo(m, m + len);
+    g.lineTo(m, m);
+    g.lineTo(m + len, m);
+    g.moveTo(GAME_WIDTH - m - len, m);
+    g.lineTo(GAME_WIDTH - m, m);
+    g.lineTo(GAME_WIDTH - m, m + len);
+    g.moveTo(m, GAME_HEIGHT - m - len);
+    g.lineTo(m, GAME_HEIGHT - m);
+    g.lineTo(m + len, GAME_HEIGHT - m);
+    g.moveTo(GAME_WIDTH - m - len, GAME_HEIGHT - m);
+    g.lineTo(GAME_WIDTH - m, GAME_HEIGHT - m);
+    g.lineTo(GAME_WIDTH - m, GAME_HEIGHT - m - len);
+    g.strokePath();
+
+    const px = this.player.x;
+    const py = this.player.y;
+    if (out.threatLevel > 0.04 && (out.dodgeX !== 0 || out.dodgeY !== 0)) {
+      const arrowLen = 34 + out.threatLevel * 34;
+      const sx = px + out.dodgeX * 20;
+      const sy = py + out.dodgeY * 20;
+      const ex = px + out.dodgeX * arrowLen;
+      const ey = py + out.dodgeY * arrowLen;
+      g.lineStyle(2.2, 0x5cff9d, 0.4 + 0.25 * out.threatLevel);
+      g.lineBetween(sx, sy, ex, ey);
+      const ang = Math.atan2(out.dodgeY, out.dodgeX);
+      g.beginPath();
+      g.moveTo(ex, ey);
+      g.lineTo(ex - Math.cos(ang - 0.5) * 9, ey - Math.sin(ang - 0.5) * 9);
+      g.moveTo(ex, ey);
+      g.lineTo(ex - Math.cos(ang + 0.5) * 9, ey - Math.sin(ang + 0.5) * 9);
+      g.strokePath();
+    }
+    if (out.hasTarget) {
+      const tx = out.targetX;
+      const ty = out.targetY;
+      const r = 15 + Math.sin(time * 0.008) * 2;
+      g.lineStyle(1.5, frameColor, 0.38);
+      g.strokeCircle(tx, ty, r);
+      g.lineBetween(tx - r - 5, ty, tx - r + 4, ty);
+      g.lineBetween(tx + r - 4, ty, tx + r + 5, ty);
+      g.lineBetween(tx, ty - r - 5, tx, ty - r + 4);
+      g.lineBetween(tx, ty + r - 4, tx, ty + r + 5);
+    }
+    if (out.hasPickup) {
+      const dx = out.seekPickupX - px;
+      const dy = out.seekPickupY - py;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist > 12) {
+        const ux = dx / dist;
+        const uy = dy / dist;
+        g.lineStyle(1.6, 0x56f7ff, 0.3);
+        for (let s = 16; s < dist - 8; s += 16) {
+          const e = Math.min(dist - 8, s + 8);
+          g.lineBetween(px + ux * s, py + uy * s, px + ux * e, py + uy * e);
+        }
+        g.fillStyle(0xffd76a, 0.5);
+        g.fillCircle(out.seekPickupX, out.seekPickupY, 4);
+      }
+    }
+  }
+
+  equalizeLavaFrozen(): boolean {
+    return this.time.now < this.lavaFrozenUntil;
+  }
+
+  private triggerHitAlertFlash(): void {
+    if (!this.hitAlertRect || !this.hitAlertFrame) return;
+    this.tweens.killTweensOf([this.hitAlertRect, this.hitAlertFrame]);
+    this.hitAlertRect.setAlpha(0.65);
+    this.hitAlertFrame.setAlpha(0.65);
+    this.tweens.add({
+      targets: [this.hitAlertRect, this.hitAlertFrame],
+      alpha: 0,
+      duration: 350,
+      ease: 'Quad.easeOut',
+    });
+  }
+
+  private clearBulletsAroundPlayer(radius: number, sparkColor = 0x9fe8ff): number {
+    const px = this.player.x;
+    const py = this.player.y;
+    let cleared = 0;
+    this.enemyBullets.forEachActive((b) => {
+      if (Phaser.Math.Distance.Between(px, py, b.x, b.y) <= radius) {
+        this.fx.hitSpark(b.x, b.y, sparkColor, 2);
+        b.deactivate();
+        cleared += 1;
+      }
+    });
+    return cleared;
+  }
+
+  /** Boss phase transition: convert all enemy bullets into golden medal bursts (and a few pickups). */
+  clearEnemyBulletsToMedals(maxMedals = 8): void {
+    let n = 0;
+    let spawned = 0;
+    this.enemyBullets.clearAll((b) => {
+      n += 1;
+      if (n % 2 === 0) this.fx.medalBurst(b.x, b.y, 1);
+      if (spawned < maxMedals && n % 6 === 0) {
+        this.pickups.spawn('MEDAL', b.x, b.y, { value: 100, launchVy: -120, fallSpeed: 120 });
+        spawned += 1;
+      }
+    });
+    if (n > 0) {
+      this.fx.popupText(this.player.x, this.player.y - 74, '阶段转换 · 弹幕清空!', '#ffd76a', 18);
+    }
+  }
+
+  private triggerGameOver(): void {
+    if (this.run.gameOver) return;
+    this.run.gameOver = true;
+    this.lastHudSig = '';
+    this.emitHud(true);
+    this.endAutopilot('gameover');
+    this.supportSystem?.reset();
+    // Outer-loop feedback: record the boss encounter as a player failure.
+    if (this.bossSpawned && (this.boss.state === 'enter' || this.boss.state === 'active')) {
+      aiDirector.onBossFailed(this.stageCfg.boss.key);
+    }
+    this.run.retryStageIndex = this.getRetryStageIndex();
+    this.bossTimeline?.stop();
+    this.bossTimeline = null;
+    this.introDelayTimer?.remove(false);
+    this.introDelayTimer = null;
+    this.stageAdvanceTimer?.remove(false);
+    this.stageAdvanceTimer = null;
+    this.clearHazardsState();
+    this.player.markDead();
+    this.audio.clearBgm();
+    this.audio.playSfx('gameOver');
+    this.fx.explosion(this.player.x, this.player.y, 3.2, 0x4ff3ff);
+    this.fx.whiteFlash(0.36, 200);
+    this.fx.shake(520, 0.022);
+    this.events.emit(EVENTS.BOSS_HIDE);
+    // Long-run safety net: offer one checkpoint revive per stage before final settlement.
+    if (this.run.mode === 'campaign' && !this.run.reviveUsed && loadCheckpointData()) {
+      this.time.delayedCall(950, () => {
+        if (this.run.gameOver && !this.run.finished) this.triggerRevivePrompt();
+      });
+    } else {
+      this.time.delayedCall(1000, () => {
+        if (!this.run.finished) this.finishRun(false);
+      });
+    }
+  }
+
+  private getRetryStageIndex(): number {
+    if (this.run.mode === 'campaign' || this.run.mode === 'bossRush') return this.run.orderPos;
+    return 0;
+  }
+
+  private finishRun(victory: boolean): void {
+    if (this.run.finished) return;
+    aiDirector.finishRun(victory, this.stageCfg.theme.id);
+    this.run.finished = true;
+    this.run.gameOver = true;
+    this.bossTimeline?.stop();
+    this.bossTimeline = null;
+    if (victory) {
+      if (this.run.mode === 'campaign') storage.markCleared('campaignCleared');
+      if (this.run.mode === 'bossRush') storage.markCleared('bossRushCleared');
+      if (this.run.mode === 'campaign') clearCheckpointData();
+    }
+    const isRecord = storage.recordScore(this.run.mode, this.run.score, this.run.maxCombo);
+    const best = storage.best(this.run.mode);
+    const retryStageIndex = this.getRetryStageIndex();
+    let title: string;
+    let subtitle: string;
+    if (victory) {
+      if (this.run.mode === 'bossRush') {
+        title = 'BOSS RUSH CLEAR';
+        subtitle = '九大首领 · 全数击破';
+      } else {
+        title = 'MISSION COMPLETE';
+        subtitle = storage.data.exCleared
+          ? '卡门线已被撕开 · 隐藏圣殿亦已征服'
+          : '卡门线已被撕开 · 你抵达了深空尽头';
+      }
+    } else if (this.run.mode === 'endless') {
+      title = 'ENDLESS OVER';
+      subtitle = `无尽远征止步于第 ${this.run.loop} 轮 · ${this.stageCfg.theme.name}`;
+    } else {
+      title = 'MISSION FAILED';
+      subtitle = `折戟于 ${this.stageCfg.theme.stageNumber} · ${this.stageCfg.theme.name}`;
+    }
+
+    const data: ResultData = {
+      mode: this.run.mode,
+      victory,
+      score: this.run.score,
+      graze: this.run.graze,
+      maxCombo: this.run.maxCombo,
+      timeMs: this.run.timeMs,
+      kills: this.run.kills,
+      stagesCleared: this.run.stagesCleared,
+      loop: this.run.loop,
+      isNewRecord: isRecord,
+      best,
+      retryStageIndex,
+      activeStageId: this.run.activeStageId,
+      activeStageName: this.stageCfg.theme.name,
+      title,
+      subtitle,
+      exCleared: storage.data.exCleared,
+      campaignCleared: storage.data.campaignCleared,
+      bossRushCleared: storage.data.bossRushCleared,
+      finalStageLabel:
+        this.run.mode === 'endless'
+          ? `第 ${this.run.loop} 轮`
+          : this.stageCfg.theme.stageNumber === 'EX'
+            ? 'EX'
+            : `${this.run.orderPos + 1} / ${this.run.order.length}`,
+    };
+    this.lastResult = data;
+    this.events.emit(EVENTS.RESULT, data);
+  }
+
+  retryFromResult(): void {
+    const d = this.lastResult;
+    this.audio.clearBgm();
+    const startStageIndex = d ? d.retryStageIndex : 0;
+    const mode = d?.mode ?? this.mode;
+    this.scene.restart({
+      mode,
+      startStageIndex,
+      difficulty: this.run.difficulty,
+      durationPreset: this.run.durationPreset,
+    } satisfies GameStartData);
+  }
+
+  restartCurrentFromPause(): void {
+    const startStageIndex = this.getRetryStageIndex();
+    this.audio.clearBgm();
+    this.scene.restart({
+      mode: this.run.mode,
+      startStageIndex,
+      difficulty: this.run.difficulty,
+      durationPreset: this.run.durationPreset,
+    } satisfies GameStartData);
+  }
+
+  exitToTitle(): void {
+    this.audio.clearBgm();
+    this.scene.stop('HUDScene');
+    this.scene.start('TitleScene');
+  }
+
+  /* ================================================================ */
+  /*  Main loop                                                       */
+  /* ================================================================ */
+
+  getHomingTarget = (x: number, y: number): HomingTarget | null => {
+    let best: HomingTarget | null = null;
+    let bestD = Infinity;
+    const list = this.enemies.getChildren();
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i] as Enemy;
+      if (!e.active || e.dying || e.isInvulnerable() || e.y < -10) continue;
+      const d = (e.x - x) * (e.x - x) + (e.y - y) * (e.y - y);
+      if (d < bestD) {
+        bestD = d;
+        best = e;
+      }
+    }
+    const b = this.boss;
+    if (b.active && b.state === 'active' && b.isAlive) {
+      const d = (b.x - x) * (b.x - x) + (b.y + 10 - y) * (b.y + 10 - y);
+      if (d < bestD || d < 180 * 180) {
+        best = b;
+      }
+    }
+    const mb = this.miniBoss;
+    if (mb && mb.active && mb.state === 'active' && mb.isAlive) {
+      const d = (mb.x - x) * (mb.x - x) + (mb.y + 10 - y) * (mb.y + 10 - y);
+      if (d < bestD || d < 180 * 180) {
+        best = mb;
+      }
+    }
+    return best;
+  };
+
+  private handleGraze(): void {
+    if (this.player.dead || this.run.gameOver || this.stageClearActive) return;
+    const now = this.time.now;
+    if (this.player.isInvincible(now)) return;
+    const px = this.player.x;
+    const py = this.player.y;
+    const fx = this.perks?.effects;
+    const gainBase = 50 * this.scoreMulTotal();
+    const grazeRadius = 27 * (fx?.grazeRadiusMult ?? 1);
+    const charge = 8 * (fx?.grazeChargeMult ?? 1);
+    this.enemyBullets.forEachActive((b) => {
+      if (b.grazed) return;
+      const dx = b.x - px;
+      const dy = b.y - py;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= grazeRadius && dist > 11 + b.radius * 0.55) {
+        b.grazed = true;
+        this.run.graze += 1;
+        aiDirector.noteGraze();
+        this.run.score = Math.min(999999999, this.run.score + gainBase);
+        const gotBomb = this.player.addBombCharge(charge);
+        this.player.grazeUntil = now + 450;
+        this.fx.graze(px + dx * 0.55, py + dy * 0.55);
+        this.audio.playSfx('graze');
+        if (gotBomb) {
+          this.fx.popupText(px, py - 54, '炸弹充能 +1', '#7ef5ff', 17);
+          this.events.emit(EVENTS.TOAST, { text: '擦弹能量已满 · 炸弹 +1', color: '#7ef5ff' });
+        }
+      }
+    });
+  }
+
+  /** Clear emitter housing + warning chevrons for environmental lava columns (not boss lasers). */
+  private drawLavaColumnBase(g: Phaser.GameObjects.Graphics, b: BeamHazard, active: boolean, time: number): void {
+    const x = b.x1;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 0.014);
+    const bw = Math.max(58, b.width * 1.55);
+    // Ceiling vent housing
+    g.fillStyle(0x1c1412, 0.96);
+    g.fillRect(x - bw * 0.5, 0, bw, 34);
+    g.fillTriangle(x - bw * 0.5, 0, x - bw * 0.36, 0, x - bw * 0.5, 20);
+    g.fillTriangle(x + bw * 0.5, 0, x + bw * 0.36, 0, x + bw * 0.5, 20);
+    g.lineStyle(2.4, 0xffb347, active ? 0.85 : 0.45 + 0.35 * pulse);
+    g.strokeRect(x - bw * 0.5, 1, bw, 34);
+    // Hazard stripes on the housing
+    for (let k = 0; k < 5; k++) {
+      const sx = x - bw * 0.5 + 6 + k * ((bw - 12) / 5);
+      g.fillStyle(k % 2 === 0 ? 0xffc857 : 0x2a1c12, 0.8);
+      g.fillRect(sx, 4, 6, 8);
+    }
+    // Nozzle mouth
+    g.fillStyle(b.color, active ? 0.9 : 0.3 + 0.35 * pulse);
+    g.fillRect(x - b.width * 0.34, 24, b.width * 0.68, 12);
+    g.fillStyle(0xfff2d0, active ? 0.9 : 0.25 + 0.4 * pulse);
+    g.fillRect(x - b.width * 0.14, 26, b.width * 0.28, 8);
+    g.fillStyle(0xffd76a, active ? 0.75 : 0.35 + 0.35 * pulse);
+    g.fillCircle(x, 34, 5 + (active ? 3 : 2 * pulse));
+    if (!active) {
+      // Downward warning chevrons under the vent
+      g.lineStyle(3, 0xffd76a, 0.45 + 0.4 * pulse);
+      for (let k = 0; k < 2; k++) {
+        const cy = 48 + k * 12;
+        g.beginPath();
+        g.moveTo(x - 12, cy);
+        g.lineTo(x, cy + 8);
+        g.lineTo(x + 12, cy);
+        g.strokePath();
+      }
+    }
+  }
+
+  private updateBeamsAndEnvironment(time: number, deltaMs: number): void {
+    const dt = Math.min(0.05, deltaMs / 1000);
+    const scroll = this.currentScrollSpeedValue;
+    const g = this.beamGraphics;
+    g.clear();
+
+    // --- beam hazards ---
+    for (let i = this.beams.length - 1; i >= 0; i--) {
+      const b = this.beams[i];
+      b.age += deltaMs;
+      // Dynamic muzzle anchor: follows moving Boss / live turret every frame; cancels if turret dies.
+      if (b.sourceGetter) {
+        const src = b.sourceGetter();
+        if (!src) {
+          this.beams.splice(i, 1);
+          continue;
+        }
+        b.x1 = src.x;
+        b.y1 = src.y;
+      }
+      if (b.age >= b.warnMs + b.activeMs) {
+        this.beams.splice(i, 1);
+        continue;
+      }
+      const active = b.age >= b.warnMs;
+      if (active && !b.hit) {
+        // Hit test uses the exact same live (x1,y1)-(x2,y2) segment that is rendered below.
+        const d = distToSegment(this.player.x, this.player.y, b.x1, b.y1, b.x2, b.y2);
+        if (d < b.width / 2 + 5) {
+          if (!this.player.dead && !this.player.isInvincible(this.time.now) && !this.run.gameOver && !this.stageClearActive) {
+            b.hit = true;
+            this.hitPlayer();
+          }
+        }
+      }
+      const color = b.color;
+      if (b.kind === 'lava') this.drawLavaColumnBase(g, b, active, time);
+      if (!active) {
+        const t = b.age / b.warnMs;
+        const pulse = 0.45 + 0.35 * Math.sin(time * 0.03);
+        g.lineStyle(b.width * 0.32, color, 0.16 + 0.1 * t);
+        g.beginPath();
+        g.moveTo(b.x1, b.y1);
+        g.lineTo(b.x2, b.y2);
+        g.strokePath();
+        // dashed warning
+        const len = Phaser.Math.Distance.Between(b.x1, b.y1, b.x2, b.y2);
+        const ux = (b.x2 - b.x1) / Math.max(1, len);
+        const uy = (b.y2 - b.y1) / Math.max(1, len);
+        const dash = 24;
+        const gap = 16;
+        const offset = (time * 0.12) % (dash + gap);
+        g.lineStyle(Math.max(3, b.width * 0.28), color, 0.42 + 0.3 * pulse + 0.18 * t);
+        for (let s = -offset; s < len; s += dash + gap) {
+          const a = Math.max(0, s);
+          const e = Math.min(len, s + dash);
+          if (e <= 0) continue;
+          g.beginPath();
+          g.moveTo(b.x1 + ux * a, b.y1 + uy * a);
+          g.lineTo(b.x1 + ux * e, b.y1 + uy * e);
+          g.strokePath();
+        }
+        // endpoint markers
+        g.fillStyle(color, 0.6 + 0.3 * pulse);
+        g.fillCircle(b.x1, b.y1, b.width * 0.4 + 3 + 3 * pulse);
+      } else {
+        const wt = (b.age - b.warnMs) / b.activeMs;
+        const fade = 1 - Math.pow(wt, 3);
+        const flick = 0.88 + 0.12 * Math.sin(time * 0.06);
+        g.lineStyle(b.width * 1.15, color, 0.22 * fade);
+        g.beginPath();
+        g.moveTo(b.x1, b.y1);
+        g.lineTo(b.x2, b.y2);
+        g.strokePath();
+        g.lineStyle(b.width * 0.65, color, 0.88 * fade * flick);
+        g.beginPath();
+        g.moveTo(b.x1, b.y1);
+        g.lineTo(b.x2, b.y2);
+        g.strokePath();
+        g.lineStyle(Math.max(2, b.width * 0.26), 0xffffff, 0.95 * fade);
+        g.beginPath();
+        g.moveTo(b.x1, b.y1);
+        g.lineTo(b.x2, b.y2);
+        g.strokePath();
+        g.fillStyle(0xffffff, 0.9 * fade);
+        g.fillCircle(b.x1, b.y1, b.width * 0.45);
+        if (b.kind === 'lava') {
+          // Ground impact splash at the bottom end of the environmental lava column.
+          g.fillStyle(color, 0.45 * fade);
+          g.fillEllipse(b.x2, GAME_HEIGHT - 4, b.width * 1.9, 20);
+          g.fillStyle(0xffd76a, 0.65 * fade);
+          g.fillEllipse(b.x2, GAME_HEIGHT - 4, b.width * 0.9, 10);
+        }
+      }
+    }
+
+    // --- lava vents / ice cracks ---
+    const e = this.envGraphics;
+    e.clear();
+
+    for (let i = this.vents.length - 1; i >= 0; i--) {
+      const v = this.vents[i];
+      v.age += deltaMs;
+      v.y += scroll * 0.62 * dt;
+      if (v.age >= v.warnMs + v.activeMs || v.y < -100) {
+        this.vents.splice(i, 1);
+        continue;
+      }
+      if (v.age >= v.warnMs && !v.hit) {
+        if (Math.abs(this.player.x - v.x) < 32 && this.player.y > v.y - 760 && this.player.y < v.y + 40) {
+          v.hit = true;
+          this.hitPlayer();
+        }
+      }
+      const top = v.y - 760;
+      if (v.age < v.warnMs) {
+        const t = v.age / v.warnMs;
+        const pulse = 0.5 + 0.5 * Math.sin(time * 0.028 + v.seed);
+        // warning column
+        e.fillStyle(0xff7a2a, 0.05 + 0.06 * t + 0.02 * pulse);
+        e.fillRect(v.x - 27, top, 54, 760);
+        e.fillStyle(0xffb347, 0.22 + 0.22 * t);
+        e.fillRect(v.x - 6, top, 12, 760);
+        e.lineStyle(2, 0xffb347, 0.35 + 0.35 * t);
+        e.strokeRect(v.x - 27, top, 54, 760);
+        // bubbling crack at base
+        const rx = 30 + 10 * pulse + 8 * t;
+        e.fillStyle(0xff7a2a, 0.3 + 0.3 * t);
+        e.fillEllipse(v.x, v.y, rx * 2, rx * 0.8);
+        e.lineStyle(3, 0xffd76a, 0.65 + 0.25 * pulse);
+        e.strokeEllipse(v.x, v.y, rx * 2, rx * 0.8);
+        for (let k = 0; k < 5; k++) {
+          const bx = v.x + Math.sin(time * 0.006 + k * 2.1 + v.seed) * (rx * 0.65);
+          const by = v.y - ((time * 0.03 + k * 37 + v.seed * 20) % 46);
+          e.fillStyle(0xffd76a, 0.7);
+          e.fillCircle(bx, by, 2.5 + (k % 2) * 1.5);
+        }
+      } else {
+        const wt = (v.age - v.warnMs) / v.activeMs;
+        const fade = 1 - wt * wt;
+        const grow = Math.min(1, wt * 6);
+        const w = 66 * grow;
+        e.fillStyle(0xff4d1a, 0.28 * fade);
+        e.fillRect(v.x - w * 0.62, top, w * 1.24, 760);
+        e.fillStyle(0xff8a2a, 0.65 * fade);
+        e.fillRect(v.x - w * 0.38, top, w * 0.76, 760);
+        e.fillStyle(0xffd76a, 0.85 * fade);
+        e.fillRect(v.x - w * 0.2, top, w * 0.4, 760);
+        e.fillStyle(0xfff6d8, 0.95 * fade);
+        e.fillRect(v.x - w * 0.08, top, w * 0.16, 760);
+        e.fillStyle(0xffd76a, 0.8 * fade);
+        e.fillEllipse(v.x, v.y, w * 1.6, w * 0.65);
+        e.fillStyle(0xfff3c4, 0.9 * fade);
+        e.fillEllipse(v.x, v.y, w * 0.7, w * 0.3);
+      }
+    }
+
+    for (let i = this.cracks.length - 1; i >= 0; i--) {
+      const c = this.cracks[i];
+      c.age += deltaMs;
+      c.y += scroll * 0.55 * dt;
+      if (c.age >= c.warnMs) {
+        if (!c.done) {
+          c.done = true;
+          this.fx.iceShatter(c.x, c.y);
+          this.audio.playSfx('iceCrack');
+          this.spawnEnemy('submarine', c.x, clamp(c.y, 180, 640), { fromIce: true });
+        }
+        this.cracks.splice(i, 1);
+        continue;
+      }
+      const t = c.age / c.warnMs;
+      const pulse = 0.5 + 0.5 * Math.sin(time * 0.03 + c.seed);
+      const rad = 18 + 38 * t;
+      e.lineStyle(3, 0xaef2ff, 0.5 + 0.4 * pulse);
+      e.strokeEllipse(c.x, c.y, rad * 2, rad * 1.3);
+      e.lineStyle(2.4, 0x86d8f5, 0.75 + 0.2 * pulse);
+      for (let k = 0; k < 5; k++) {
+        const a = k * 1.26 + c.seed;
+        e.beginPath();
+        e.moveTo(c.x, c.y);
+        e.lineTo(c.x + Math.cos(a) * rad * 0.55, c.y + Math.sin(a) * rad * 0.4);
+        e.lineTo(c.x + Math.cos(a + 0.25) * rad, c.y + Math.sin(a + 0.25) * rad * 0.7);
+        e.lineTo(c.x + Math.cos(a - 0.3) * rad * 1.1, c.y + Math.sin(a - 0.3) * rad * 0.78);
+        e.strokePath();
+      }
+      e.fillStyle(0xe6fbff, 0.35 + 0.4 * t);
+      e.fillCircle(c.x, c.y, 4 + 4 * pulse);
+    }
+
+    // --- energy rings (positive pickups) ---
+    for (let i = this.energyRings.length - 1; i >= 0; i--) {
+      const r = this.energyRings[i];
+      if (!r.sprite.scene) {
+        this.energyRings.splice(i, 1);
+        continue;
+      }
+      if (r.done) continue;
+      r.sprite.y += scroll * 0.95 * dt;
+      r.sprite.rotation += dt * 1.2;
+      const sc = 1.12 + Math.sin(time * 0.008 + r.seed) * 0.06;
+      r.sprite.setScale(sc);
+      const dist = Phaser.Math.Distance.Between(r.sprite.x, r.sprite.y, this.player.x, this.player.y);
+      if (dist < 52 && !this.player.dead) {
+        r.done = true;
+        const gotBomb = this.player.energyBoost(time);
+        this.fx.pulseRing(this.player.x, this.player.y, 0x4ff3ff, 0.2, 2.2, 520, 0.9);
+        this.fx.pulseRing(r.sprite.x, r.sprite.y, 0xa78bfa, 0.3, 1.8, 450, 0.8);
+        this.fx.popupText(this.player.x, this.player.y - 56, '能量过载 · 8s', '#7ef5ff', 20);
+        if (gotBomb) this.fx.popupText(this.player.x, this.player.y - 82, '炸弹 +1', '#ffe27a', 17);
+        this.audio.playSfx('energy');
+        this.addScore(300, this.player.x, this.player.y, false);
+        this.events.emit(EVENTS.TOAST, {
+          text: `能量环充能 · 武器过载 8 秒${gotBomb ? ' · 炸弹 +1' : ''}`,
+          color: '#7ef5ff',
+        });
+        const sprite = r.sprite;
+        this.tweens.add({
+          targets: sprite,
+          scale: 2.1,
+          alpha: 0,
+          duration: 260,
+          ease: 'Cubic.easeOut',
+          onComplete: () => sprite.destroy(),
+        });
+        this.energyRings.splice(i, 1);
+        continue;
+      }
+      if (r.sprite.y > GAME_HEIGHT + 90) {
+        r.sprite.destroy();
+        this.energyRings.splice(i, 1);
+      }
+    }
+  }
+
+  private drawEnemyHpBars(): void {
+    const g = this.hpGraphics;
+    g.clear();
+    const list = this.enemies.getChildren();
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i] as Enemy;
+      if (!e.active || e.dying || e.hp >= e.maxHp) continue;
+      if (e.y < 10 || e.y > GAME_HEIGHT - 20) continue;
+      const w = e.width > 60 ? 44 : 30;
+      const x = e.x - w / 2;
+      const y = e.y - e.height / 2 - 9;
+      const ratio = clamp(e.hp / e.maxHp, 0, 1);
+      g.fillStyle(0x040814, 0.7);
+      g.fillRect(x - 1, y - 1, w + 2, 5);
+      g.fillStyle(ratio > 0.5 ? 0x5cff9d : ratio > 0.25 ? 0xffc857 : 0xff5a5a, 0.95);
+      g.fillRect(x, y, w * ratio, 3);
+    }
+  }
+
+  /** Rough current DPS estimate (weapon + awakening + perks + missiles) for dynamic boss timing. */
+  estimatePlayerDps(): number {
+    const w = this.player.weapon;
+    const lv = clamp(this.player.weaponLevel, 1, 6);
+    const spec = w.levels[lv - 1];
+    const fx = this.perks.effects;
+    let dmg = spec.damage;
+    if (spec.beams) dmg = spec.beams.reduce((s, b) => s + b.damage, 0);
+    else dmg *= (spec.count + (this.player.awakenTier >= 2 ? 1 : 0) + fx.sideShots * 0.65);
+    const interval = (w.interval / 1000) * fx.fireIntervalMult * (1 - 0.06 * this.player.awakenTier);
+    let dps = (dmg * fx.weaponDamageMult * (1 + 0.12 * this.player.awakenTier)) / Math.max(0.05, interval);
+    if (this.player.weaponLevel >= 3 || this.player.overdriveActive(this.time.now)) {
+      dps += (2.3 * 2 / 0.72) * fx.missileCooldownMult * 0.9;
+    }
+    if (this.player.missilePodLevel > 0) {
+      dps += (this.player.missilePodLevel * 1.5 / 0.72) * fx.missileCooldownMult;
+    }
+    return Math.max(1, dps);
+  }
+
+  /** Dynamic expected kill time for Boss / Mini-Boss from actual maxHp and current player DPS. */
+  expectedBossMsFor(maxHp: number): number {
+    if (maxHp <= 0) return 42000;
+    const dps = this.estimatePlayerDps();
+    // Armored parts reduce core damage to ~45-50% while alive; assume ~65% effective DPS.
+    const ms = (maxHp / (dps * 0.65)) * 1000;
+    return clamp(ms, 12000, 240000);
+  }
+
+  private tickBounties(delta: number, _time: number): void {
+    const g = this.bountyGfx;
+    if (g) g.clear();
+    const children = this.bountyGroup.getChildren();
+    for (let i = 0; i < children.length; i++) {
+      const ship = children[i] as BountyShip;
+      if (!ship.active) continue;
+      if (!ship.tick(delta)) continue;
+      // Escape countdown bar above the ship
+      const w = 64;
+      const x = clamp(ship.x - w / 2, 8, GAME_WIDTH - w - 8);
+      const y = ship.y - 48;
+      const frac = clamp(ship.escapeMs / Math.max(1, ship.maxEscapeMs), 0, 1);
+      if (g) {
+        g.fillStyle(0x050814, 0.84);
+        g.fillRoundedRect(x - 2, y - 2, w + 4, 13, 4);
+        g.fillStyle(ship.kind === 'gold' ? 0xffd76a : 0xa78bfa, 0.95);
+        g.fillRect(x, y, w * frac, 4);
+        g.lineStyle(1, 0xffffff, 0.4);
+        g.strokeRoundedRect(x - 2, y - 2, w + 4, 13, 4);
+        g.fillStyle(0xffe9ec, 0.92);
+        g.fillCircle(x + 4, y + 6, 1.8);
+        g.fillStyle(ship.kind === 'gold' ? 0xffd76a : 0xc4b5fd, 0.95);
+        g.fillRect(x + 8, y + 5.2, Math.max(2, (w - 12) * frac), 2);
+      }
+    }
+    // Chain-arc lightning lines
+    const ag = this.arcGfx;
+    if (ag) {
+      ag.clear();
+      for (let i = this.arcs.length - 1; i >= 0; i--) {
+        const a = this.arcs[i];
+        a.age += delta;
+        if (a.age > 180) {
+          this.arcs.splice(i, 1);
+          continue;
+        }
+        const alpha = 1 - a.age / 180;
+        ag.lineStyle(3.4, a.color, 0.35 * alpha);
+        ag.lineBetween(a.x1, a.y1, a.x2, a.y2);
+        ag.lineStyle(1.4, 0xffffff, 0.9 * alpha);
+        ag.lineBetween(a.x1, a.y1, a.x2, a.y2);
+      }
+    }
+  }
+
+  update(time: number, delta: number): void {
+    if (!this.run || !this.player) return;
+    const dt = Math.min(0.05, delta / 1000);
+
+    if (this.run.gameOver) {
+      const drift = (this.stageCfg?.theme.baseScrollSpeed ?? 120) * 0.3 * dt;
+      this.bg.update(drift, dt);
+      this.weather.update(time, delta);
+      this.shadows.sync(time);
+      this.beamGraphics.clear();
+      this.tickBounties(delta, time);
+      return;
+    }
+
+    this.run.timeMs += delta;
+    this.run.stageElapsedMs += delta;
+    if (this.run.combo > 0) {
+      this.run.comboTimer -= delta;
+      if (this.run.comboTimer <= 0) this.run.combo = 0;
+    }
+
+    // ---- scroll speed & background ----
+    const base = this.stageCfg.theme.baseScrollSpeed * this.scrollMul();
+    let speed = base;
+    const bossOnScreen = this.bossSpawned && (this.boss.state === 'enter' || this.boss.state === 'active' || this.boss.state === 'dying');
+    const miniOnScreen = this.miniBoss.isAlive;
+    if (this.stageClearActive) speed = base * 2.05;
+    else if (bossOnScreen) speed = base * 0.4;
+    else if (miniOnScreen) speed = base * 0.72;
+    this.currentScrollSpeedValue = speed;
+    const scrollDelta = speed * dt;
+
+    this.bg.update(scrollDelta, dt);
+    this.fx.update(scrollDelta);
+    this.weather.update(time, delta);
+    this.director.update(scrollDelta, delta);
+
+    // ---- act phase transitions → AI Director pressure + player feedback ----
+    const dPhase = this.director.phase;
+    if (dPhase !== this.lastDirectorPhase) {
+      const prev = this.lastDirectorPhase;
+      this.lastDirectorPhase = dPhase;
+      aiDirector.setActContext(this.run.actNumber, this.run.overtimeLevel, dPhase === 'elite' || dPhase === 'miniboss');
+      if (dPhase === 'melee' && prev === 'scout') {
+        this.events.emit(EVENTS.TOAST, { text: `ACT ${this.run.actNumber} 战术混战 · 动态波次组合展开`, color: '#8fe8ff' });
+      } else if (dPhase === 'elite' && prev !== 'miniboss') {
+        this.events.emit(EVENTS.TOAST, { text: `ACT ${this.run.actNumber} 精英压制 · 天气暴走与环境事件高频开启！`, color: '#ffb347' });
+      }
+    }
+
+    // Act atmosphere evolves smoothly with act count (color temp / darkening / fog / alert red).
+    this.atmoTimer -= delta;
+    if (this.atmoTimer <= 0) {
+      this.atmoTimer = 200;
+      this.updateActAtmosphere();
+    }
+
+    // ---- auto shield module perk ----
+    const autoCd = this.perks.effects.autoShieldCooldownMs;
+    if (autoCd > 0 && !this.player.dead) {
+      this.autoShieldTimer += delta;
+      if (this.autoShieldTimer >= autoCd) {
+        this.autoShieldTimer = 0;
+        if (this.player.shield < 2) {
+          this.player.shield += 1;
+          this.player.updateShieldVisual();
+          this.fx.pulseRing(this.player.x, this.player.y, 0x4ff3ff, 0.2, 1.8, 420, 0.9);
+          this.fx.popupText(this.player.x, this.player.y - 54, '自动护盾 +1', '#7ef5ff', 17);
+          this.audio.playSfx('lootSustain');
+          this.lastHudSig = '';
+        }
+      }
+    }
+
+    // ---- entities ----
+    this.lootSystem.update(delta);
+    const chrono = this.lootSystem.isChronoActive();
+    const enemyDelta = chrono ? delta * 0.5 : delta;
+
+    // ---- AI tactical autopilot (highest manual control priority) ----
+    if (this.autopilotActive) {
+      const manualNow = this.player.isManualInputDown();
+      if (manualNow) {
+        this.autopilotManualOverride = true;
+        this.autopilotManualHoldMs = 0;
+      } else if (this.autopilotManualOverride) {
+        this.autopilotManualHoldMs += delta;
+        if (this.autopilotManualHoldMs >= AUTOPILOT_MANUAL_RESUME_MS) {
+          this.autopilotManualOverride = false;
+          this.autopilotManualHoldMs = 0;
+        }
+      }
+      this.autopilotRemainingMs -= delta;
+      const out = this.tacticalPilot.compute(this, this.player.x, this.player.y, 'autopilot', dt);
+      this.player.autopilotControl = !this.autopilotManualOverride;
+      this.player.autopilotVx = out.vx;
+      this.player.autopilotVy = out.vy;
+      this.drawAutopilotOverlay(out, time);
+      const boss = this.boss;
+      if (boss.active && boss.state === 'active' && boss.isAlive && boss.maxHp > 0 && boss.hp / boss.maxHp <= 0.10) {
+        this.endAutopilot('bossLow', 900);
+      } else if (this.autopilotRemainingMs <= 0) {
+        this.endAutopilot('timeout', 850);
+      }
+    } else {
+      this.player.autopilotControl = false;
+      if (this.autopilotGfxDirty) this.clearAutopilotGfx();
+    }
+
+    this.player.tick(time, delta);
+    this.playerBullets.forEachActive((b) => b.tick(time, delta));
+    this.enemyBullets.forEachActive((b) => b.tick(time, enemyDelta));
+
+    const enemies = this.enemies.getChildren();
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i] as Enemy;
+      if (e.active) e.tick(time, enemyDelta);
+    }
+    this.boss.tick(time, enemyDelta);
+    this.miniBoss.tick(time, enemyDelta);
+    this.tickBounties(delta, time);
+    this.pickups.forEachActive((p) => p.tick(time, delta));
+    this.supportSystem.update(time, delta);
+
+    const mbActive = this.miniBoss.isAlive && this.miniBoss.state === 'active';
+    const bActive = this.boss.state === 'active' && this.boss.isAlive;
+    const teleMaxHp = bActive ? this.boss.maxHp : mbActive ? this.miniBoss.maxHp : 0;
+    const teleHpRatio = bActive && this.boss.maxHp > 0
+      ? this.boss.hp / this.boss.maxHp
+      : mbActive && this.miniBoss.maxHp > 0
+        ? this.miniBoss.hp / this.miniBoss.maxHp
+        : 1;
+    const expectedBossMs = this.expectedBossMsFor(teleMaxHp);
+    aiDirector.syncTelemetry(
+      time,
+      this.run.lives,
+      this.player.bombs,
+      this.player.bombCharge,
+      this.player.weaponLevel,
+      this.player.weaponType,
+      this.player.powerBoosted,
+      this.run.combo,
+      this.run.comboTimer > 0,
+      bActive || mbActive,
+      teleHpRatio,
+      bActive ? this.run.timeMs - this.bossStartMs : 0,
+      expectedBossMs,
+      this.autopilotActive,
+      this.supportSystem.copilotActive,
+    );
+    this.shadows.sync(time);
+    this.handleGraze();
+    this.updateBeamsAndEnvironment(time, delta);
+    this.drawEnemyHpBars();
+    this.emitHud();
+  }
+
+  /* ================================================================ */
+  /*  HUD sync                                                        */
+  /* ================================================================ */
+
+  forceHudRefresh(): void {
+    if (!this.run || !this.player) return;
+    this.lastHudSig = '';
+    this.emitHud(true);
+  }
+
+  getHudState(): HudState {
+    const theme = this.stageCfg.theme;
+    const b = this.boss;
+    const bossOn = this.bossSpawned && !!b.config && (b.state === 'enter' || b.state === 'active' || b.state === 'dying');
+    const bossState =
+      bossOn && b.config
+        ? {
+            name: b.config.name,
+            title: b.config.title,
+            hp: Math.max(0, b.hp),
+            maxHp: b.maxHp,
+            phase: b.phaseIndex + 1,
+            phases: b.phases.length,
+            phaseName: b.phase?.name ?? '',
+          }
+        : null;
+    const mb = this.miniBoss;
+    const miniOn = !!mb && mb.active && !!mb.def && (mb.state === 'enter' || mb.state === 'active' || mb.state === 'dying');
+    const miniState =
+      miniOn && mb.def
+        ? {
+            name: mb.def.name,
+            title: mb.def.title,
+            hp: Math.max(0, mb.hp),
+            maxHp: mb.maxHp,
+            phase: mb.phaseIndex + 1,
+            phases: 2,
+            phaseName: mb.phaseIndex === 1 ? '狂暴' : '装甲',
+            partsAlive: mb.alivePartCount,
+            partsTotal: mb.totalPartCount,
+            isMini: true,
+          }
+        : null;
+
+    let label = '';
+    let progress = 0;
+    const orderLen = this.run.order.length || 9;
+    if (this.run.mode === 'bossRush') {
+      label = `BOSS RUSH · ${this.run.orderPos + 1} / ${this.run.order.length}`;
+      const bossFrac = bossOn && b.maxHp > 0 ? 1 - clamp(b.hp / b.maxHp, 0, 1) : 0;
+      progress = clamp((this.run.orderPos + (bossOn ? bossFrac : 0)) / orderLen, 0, 1);
+    } else if (this.run.mode === 'endless') {
+      label = `无尽远征 · 第 ${this.run.loop} 轮`;
+      progress = bossOn ? 1 : clamp(this.director.progress, 0, 1);
+    } else {
+      label = theme.stageNumber === 'EX' ? 'STAGE EX · HIDDEN' : `STAGE ${theme.stageNumber} / 08`;
+      progress = bossOn ? 1 : clamp(this.director.progress, 0, 1);
+    }
+
+    const ot = this.run.overtimeLevel;
+    const isOvertimeAct = this.run.actNumber > this.run.guaranteedActs;
+    const actLabel = this.run.mode === 'bossRush'
+      ? 'BOSS RUSH'
+      : isOvertimeAct ? `OT-${Math.max(1, ot)} / 延战` : `ACT ${this.run.actNumber} / ${this.run.guaranteedActs}`;
+
+    return {
+      mode: this.run.mode,
+      score: this.run.score,
+      combo: this.run.combo,
+      multiplier: this.comboMultiplier(),
+      graze: this.run.graze,
+      lives: this.run.lives,
+      bombs: this.player.bombs,
+      weaponType: this.player.weaponType,
+      weaponLevel: this.player.weaponLevel,
+      bombCharge: this.player.bombCharge,
+      powerBoost: this.player.powerBoosted,
+      stageLabel: label,
+      stageName: theme.name,
+      stageSubtitle: theme.subtitle,
+      progress,
+      boss: bossState,
+      miniBoss: miniState,
+      act: {
+        number: this.run.actNumber,
+        guaranteedActs: this.run.guaranteedActs,
+        label: actLabel,
+        isOvertime: ot > 0,
+        overtimeLevel: ot,
+        overtimeMult: overtimeScoreMult(ot),
+        phase: this.director.phase,
+        phaseLabel: this.director.phaseLabel,
+        phaseProgress: this.director.phaseProgress,
+        actProgress: this.director.actProgress,
+        actTimeMs: this.director.actTimeMs,
+        stageElapsedMs: this.run.stageElapsedMs,
+        guaranteedMs: this.run.guaranteedActs * ACT_DURATION_MS,
+        durationLabel: `${this.run.guaranteedActs * 3}:00+`,
+        waiting: this.modalOpen,
+      },
+      perks: {
+        count: this.perks.distinctCount,
+        stacks: this.perks.totalStacks,
+      },
+      awaken: {
+        tier: this.player.awakenTier,
+        charge: this.player.awakenCharge,
+        need: this.player.awakenNeed,
+        label: this.player.awakenLabel,
+      },
+      loop: this.run.loop,
+      modifier: this.run.modifier?.name ?? '',
+      secretUnlocked: this.run.secretUnlocked,
+      exDoubled: this.run.exDoubled,
+      timeMs: this.run.timeMs,
+      speedBoost: this.stageClearActive,
+      aiPhase: aiDirector.currentPhase,
+      aiGen: aiDirector.profile.generation,
+      loot: {
+        shield: this.player.shield,
+        overdriveSec: Math.max(0, (this.player.overdriveUntil - this.time.now) / 1000),
+        wingmanSec: this.supportSystem.wingmanRemainingSec,
+        magnetSec: Math.max(0, (this.lootSystem.magnetUntil - this.time.now) / 1000),
+        chronoSec: Math.max(0, (this.lootSystem.chronoUntil - this.time.now) / 1000),
+        lifeShards: this.lootSystem.lifeShards,
+        medalChain: this.lootSystem.medalChain,
+        medalValue: MEDAL_VALUES[Math.min(4, this.lootSystem.medalChain)],
+        missilePodLevel: this.player.missilePodLevel,
+        copilotSec: this.supportSystem.copilotRemainingSec,
+        copilotMaxSec: this.supportSystem.copilotMaxSec,
+        autopilotSlot: this.autopilotSlot,
+        autopilotActive: this.autopilotActive,
+        autopilotSec: Math.max(0, this.autopilotRemainingMs / 1000),
+        autopilotMaxSec: this.autopilotDurationMs / 1000,
+        autopilotManual: this.autopilotManualOverride,
+        autopilotQuotaLeft: aiDirector.autopilotQuotaLeft,
+        autopilotQuotaTotal: aiDirector.autopilotQuotaTotal,
+      },
+    };
+  }
+
+  private emitHud(force = false): void {
+    const state = this.getHudState();
+    const sig = `${state.score}|${state.combo}|${state.multiplier}|${state.graze}|${state.lives}|${state.bombs}|${state.weaponType}${state.weaponLevel}:${state.awaken.tier}:${state.awaken.charge}|${Math.round(state.bombCharge)}|${state.powerBoost ? 1 : 0}|${state.progress.toFixed(3)}|${state.boss ? `${Math.round(state.boss.hp)}/${state.boss.phase}` : 'n'}|${state.miniBoss ? `${Math.round(state.miniBoss.hp)}/${state.miniBoss.partsAlive}` : 'n'}|${state.secretUnlocked ? 1 : 0}|${state.exDoubled ? 1 : 0}|${state.stageLabel}|${state.modifier}|${Math.floor(state.timeMs / 1000)}|${state.speedBoost ? 1 : 0}|${state.aiPhase}|${state.act.label}|${state.act.phase}|${Math.round(state.act.phaseProgress * 200)}|${Math.floor(state.act.stageElapsedMs / 1000)}|${state.perks.count}/${state.perks.stacks}|${state.act.waiting ? 1 : 0}|${state.loot.shield}|${state.loot.lifeShards}|${state.loot.medalChain}|${state.loot.missilePodLevel}|${Math.ceil(state.loot.overdriveSec)}|${Math.ceil(state.loot.wingmanSec)}|${Math.ceil(state.loot.magnetSec)}|${Math.ceil(state.loot.chronoSec)}|${Math.ceil(state.loot.copilotSec)}|${state.loot.autopilotSlot ? 1 : 0}${state.loot.autopilotActive ? 1 : 0}${state.loot.autopilotManual ? 1 : 0}|${Math.ceil(state.loot.autopilotSec)}|${state.loot.autopilotQuotaLeft}`;
+    if (!force && sig === this.lastHudSig) return;
+    this.lastHudSig = sig;
+    this.events.emit(EVENTS.HUD_UPDATE, state);
+  }
+
+  /* ================================================================ */
+  /*  Pause on blur & cleanup                                         */
+  /* ================================================================ */
+
+  private autoPause(): void {
+    if (!this.scene || !this.scene.isActive() || !this.run) return;
+    if (this.run.gameOver || this.run.finished) return;
+    this.events.emit(EVENTS.AUTO_PAUSE, { auto: true });
+    this.scene.pause();
+  }
+
+  private handleBlur = (): void => {
+    this.autoPause();
+  };
+
+  private handleVisibilityChange = (): void => {
+    if (document.hidden) this.autoPause();
+  };
+
+  private handleShutdown(): void {
+    this.game.events.off(Phaser.Core.Events.BLUR, this.handleBlur, this);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.input.keyboard?.off('keydown-E', this.onAutopilotKey, this);
+    this.stopAutopilotForStageChange();
+    this.clearBounties(false);
+    if (this.autopilotGfx?.scene) this.autopilotGfx.destroy();
+    if (this.bountyGfx?.scene) this.bountyGfx.destroy();
+    if (this.arcGfx?.scene) this.arcGfx.destroy();
+    this.bossTimeline?.stop();
+    this.bossTimeline = null;
+    this.clearBossDeathTimers();
+    this.clearHazardsState();
+    this.arcs = [];
+    aiDirector.endRun();
+    this.lootSystem?.destroy();
+    this.supportSystem?.destroy();
+    this.fx?.destroy();
+    this.weather?.destroy();
+    this.bg?.destroy();
+    this.shadows?.destroy();
+    if (this.physics?.world) this.physics.world.timeScale = 1;
+    if (this.time) this.time.timeScale = 1;
+    if (this.tweens) this.tweens.timeScale = 1;
+  }
+}

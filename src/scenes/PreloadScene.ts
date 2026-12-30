@@ -1,0 +1,118 @@
+import Phaser from 'phaser';
+import { FONT, GAME_HEIGHT, GAME_WIDTH, MONO } from '../constants';
+import { generateBasics, generateBosses, generateEnemies, generateShips } from '../core/Art';
+import { ensureStageTextures, ensureTitleTextures } from '../core/BackgroundArt';
+import { audio } from '../systems/AudioManager';
+
+const LOADING_TIPS = [
+  '正在锻造战机与九大首领…',
+  '正在铺设荒漠、雨林与深空战场…',
+  '正在校准小判定点与擦弹火花…',
+  '正在为隐藏圣殿点亮金色光柱…',
+];
+
+export class PreloadScene extends Phaser.Scene {
+  private fill!: Phaser.GameObjects.Rectangle;
+  private pctText!: Phaser.GameObjects.Text;
+  private stepText!: Phaser.GameObjects.Text;
+  private tipText!: Phaser.GameObjects.Text;
+
+  constructor() {
+    super({ key: 'PreloadScene' });
+  }
+
+  create(): void {
+    const W = GAME_WIDTH;
+    const H = GAME_HEIGHT;
+
+    this.add.rectangle(0, 0, W, H, 0x03050f).setOrigin(0, 0);
+    // decorative gradient bands
+    const g = this.add.graphics();
+    g.fillStyle(0x0d1c42, 0.7);
+    g.fillRect(0, 250, W, 2);
+    g.fillStyle(0x5fe8ff, 0.18);
+    g.fillRect(0, 250, W, 1);
+    g.fillStyle(0x3b1f6e, 0.28);
+    g.fillRect(0, 520, W, 220);
+    for (let i = 0; i < 40; i++) {
+      const x = (i * 197 + 53) % W;
+      const y = (i * 331 + 47) % 480;
+      g.fillStyle(i % 3 === 0 ? 0x7ee8ff : 0xffffff, 0.18 + (i % 4) * 0.12);
+      g.fillCircle(x, y, i % 5 === 0 ? 1.8 : 0.9);
+    }
+    g.lineStyle(1, 0x5fe8ff, 0.2);
+    g.strokeCircle(270, 360, 120);
+    g.lineStyle(1, 0xa78bfa, 0.25);
+    g.strokeCircle(270, 360, 142);
+
+    const brand = this.add.text(270, 292, 'KARMAN BREACH', {
+      fontFamily: MONO, fontSize: '15px', fontStyle: 'bold', color: '#5fe8ff',
+    }).setOrigin(0.5);
+    brand.setLetterSpacing(6);
+    this.add.text(270, 348, '卡门线突围', {
+      fontFamily: FONT, fontSize: '58px', fontStyle: 'bold', color: '#f2fbff', stroke: '#071330', strokeThickness: 8,
+    }).setOrigin(0.5);
+    this.add.text(270, 398, '从地表一路战至深空', {
+      fontFamily: FONT, fontSize: '14px', color: '#90a9c7',
+    }).setOrigin(0.5);
+
+    // progress bar
+    this.add.rectangle(270, 570, 364, 10, 0x0b1428, 0.95).setOrigin(0.5).setStrokeStyle(1, 0x2b4a72, 0.9);
+    this.fill = this.add.rectangle(90, 570, 360, 6, 0x5fe8ff, 1).setOrigin(0, 0.5);
+    this.fill.setScale(0.001, 1);
+    this.pctText = this.add.text(270, 594, '0%', {
+      fontFamily: MONO, fontSize: '14px', fontStyle: 'bold', color: '#ffd76a',
+    }).setOrigin(0.5);
+    this.stepText = this.add.text(270, 536, 'INITIALIZING', {
+      fontFamily: MONO, fontSize: '10px', color: '#6f8db0',
+    }).setOrigin(0.5);
+    this.stepText.setLetterSpacing(3);
+    this.tipText = this.add.text(270, 634, LOADING_TIPS[0], {
+      fontFamily: FONT, fontSize: '12px', color: '#8aa2bd',
+    }).setOrigin(0.5);
+    this.add.text(270, 900, 'PHASER 4 · 程序化美术与合成音频 · 无外部素材', {
+      fontFamily: FONT, fontSize: '10px', color: '#536b8c',
+    }).setOrigin(0.5);
+
+    // prepare audio state without starting playback: the first user gesture on Title unlocks it
+    void audio;
+
+    const tasks: { label: string; tip: string; run: () => void }[] = [
+      { label: 'CORE / PARTICLES & BULLETS', tip: LOADING_TIPS[2], run: () => generateBasics(this) },
+      { label: 'HANGAR / PLAYER FIGHTER', tip: LOADING_TIPS[0], run: () => generateShips(this) },
+      { label: 'FACTORY / ENEMY UNITS', tip: LOADING_TIPS[0], run: () => generateEnemies(this) },
+      { label: 'THREAT / 9 BOSSES', tip: LOADING_TIPS[0], run: () => generateBosses(this) },
+      { label: 'ORBIT / TITLE SCENE', tip: LOADING_TIPS[1], run: () => ensureTitleTextures(this) },
+      { label: 'DESERT / STAGE 01', tip: LOADING_TIPS[1], run: () => ensureStageTextures(this, 'stage1_desert') },
+    ];
+
+    let index = 0;
+    const total = tasks.length + 1;
+    const runNext = () => {
+      if (index >= tasks.length) {
+        this.fill.setScale(1, 1);
+        this.pctText.setText('100%');
+        this.stepText.setText('READY');
+        this.tipText.setText('准备就绪 · 即将进入主菜单');
+        this.time.delayedCall(260, () => {
+          this.cameras.main.fadeOut(260, 3, 5, 15);
+          this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+            this.scene.start('TitleScene');
+          });
+        });
+        return;
+      }
+      const task = tasks[index];
+      this.stepText.setText(task.label);
+      this.tipText.setText(task.tip);
+      this.pctText.setText(`${Math.round((index / total) * 100)}%`);
+      this.fill.setScale(Math.max(0.001, index / total), 1);
+      this.time.delayedCall(40, () => {
+        task.run();
+        index += 1;
+        runNext();
+      });
+    };
+    this.time.delayedCall(120, runNext);
+  }
+}
