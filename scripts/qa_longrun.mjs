@@ -690,7 +690,7 @@ async function main() {
   const lateSpread = Math.max(...lateSnaps.map((s) => s.displayList)) - Math.min(...lateSnaps.map((s) => s.displayList));
   const lastRunning = runningSnaps[runningSnaps.length - 1];
   check('压测 6 幕（含 1 幕延战）+ 最终 Boss 通关推进', stress.stagesCleared === 1 && stress.stage === 'stage2_jungle', JSON.stringify({ stage: stress.stage, cleared: stress.stagesCleared }));
-  check('全程敌弹不超公平上限（普通 68，含停火高压幕）', stress.capViolations === 0 && stress.maxBullets <= stress.cap && stress.maxBullets >= 10, `max=${stress.maxBullets}/${stress.cap} samples=${stress.samples}`);
+  check('全程敌弹不超公平上限（普通 96，含停火高压幕）', stress.capViolations === 0 && stress.maxBullets <= stress.cap && stress.maxBullets >= 10, `max=${stress.maxBullets}/${stress.cap} samples=${stress.samples}`);
   check('对象池/焦痕/浮字/节点数量受控无持续上涨（后期饱和稳定）', maxEnemiesChildren <= 76 && maxBulletPool <= 560 && maxFx <= 40 && maxPopups <= 40 && maxScorch <= 24 && lateSpread <= 12, JSON.stringify({ maxEnemiesChildren, maxBulletPool, maxFx, maxPopups, maxScorch, steadyDisplaySpread: displaySpread, lateSpread, lastDisplay: lastRunning.displayList }));
   check('无幽灵碰撞圈（失活对象 body 均禁用且无调试圈残留）', maxGhost === 0, `maxGhost=${maxGhost}`);
   check('压测全程无控制台错误/未捕获异常', errors.length === 0, errors.slice(0, 4).join(' || '));

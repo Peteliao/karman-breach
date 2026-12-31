@@ -206,8 +206,9 @@ export class StageDirector {
     const add = (at: number, type: EntryType, extra: Partial<ActEntry> = {}) => {
       entries.push({ at, type, ...extra });
     };
-    // V2: Stage 01 act 1 opens gently so hard mode cannot melt the player at 33s.
-    const gentleOpen = act === 1 && this.config.theme.id === 'stage1_desert';
+    // V2: Stage 01 act 1 gentle open is Easy/Normal only; Hard starts with the full-density opening.
+    const gentleOpen = act === 1 && this.config.theme.id === 'stage1_desert'
+      && this.scene.aiDirector.spec.id !== 'hard';
 
     // ---- 0:00~0:35 侦察铺垫: warmup formations + ground gadget reveal + supply/medal rhythm ----
     if (gentleOpen) {
@@ -216,9 +217,7 @@ export class StageDirector {
         wave: { at: 0, kind: 'oilTank', count: 2, x: 240, spread: 180, formation: 'line', interval: 360 },
       });
       add(21500, 'wave', { wave: this.buildScoutAir(2, true) });
-      if (this.scene.aiDirector.spec.id !== 'hard') {
-        add(30000, 'wave', { wave: this.buildScoutAir(3) });
-      }
+      add(30000, 'wave', { wave: this.buildScoutAir(3) });
     } else {
       add(2200, 'wave', { wave: this.buildScoutAir(3) });
       add(9500, 'wave', { wave: this.buildGroundWave(1) });
@@ -381,10 +380,10 @@ export class StageDirector {
     const phase = this.scene.aiDirector.currentPhase;
     let ms: number;
     switch (phase) {
-      case 'PEAK': ms = this.randInt(7200, 9200); break;
+      case 'PEAK': ms = this.randInt(5800, 7600); break;
       case 'RELAX': ms = this.randInt(10200, 12600); break;
       case 'RESCUE': ms = this.randInt(11800, 14000); break;
-      default: ms = this.randInt(8400, 10800); break;
+      default: ms = this.randInt(7200, 9200); break;
     }
     const spawnRate = Math.max(0.75, Math.min(1.45, this.scene.aiDirector.modifiers.spawnRateMult));
     return Math.round((ms / spawnRate) * (1 - 0.30 * this.scene.aiDirector.stompUrgency));
@@ -516,8 +515,23 @@ export class StageDirector {
       case 'flankRaid': {
         const air = this.pool.lightAir.filter((k) => k !== 'runwayPlane' && k !== 'meteor');
         const k1 = this.pick(air.length > 0 ? air : this.pool.lightAir);
-        this.triggerWave({ at: 0, kind: k1, count: this.randInt(2, 3), x: 270, spread: 250, formation: 'sides', interval: 250 });
-        this.triggerWave({ at: 0, kind: 'drone', count: this.randInt(3, 4), x: 270, spread: 240, formation: 'line', interval: 130 });
+        const flankUpgrade = this.scene.aiDirector.counterTactic === 'FLANK_RAID';
+        if (flankUpgrade) {
+          // FLANK_RAID：普通侧翼波升级为高速俯冲交错（左右交替切入 + 更短间隔）
+          this.triggerWave({
+            at: 0, kind: k1, count: this.randInt(3, 4), x: 270, spread: 260,
+            formation: 'sides', interval: this.randInt(95, 125),
+            opts: { speedY: k1 === 'interceptor' ? 260 : 225 },
+          });
+          this.triggerWave({
+            at: 0, kind: 'drone', count: this.randInt(3, 4), x: 270, spread: 240,
+            formation: 'sides', interval: this.randInt(80, 110),
+            opts: { speedY: 250 },
+          });
+        } else {
+          this.triggerWave({ at: 0, kind: k1, count: this.randInt(2, 3), x: 270, spread: 250, formation: 'sides', interval: 250 });
+          this.triggerWave({ at: 0, kind: 'drone', count: this.randInt(3, 4), x: 270, spread: 240, formation: 'line', interval: 130 });
+        }
         break;
       }
       case 'weatherSynergy': {
@@ -572,6 +586,19 @@ export class StageDirector {
     }
     if (kind === 'meteor') {
       return { at: 0, kind, count: Math.min(4, n), x: 270, spread: 280, formation: 'line', interval: 280, opts: { driftX: this.randInt(-22, 22) } };
+    }
+    if (sides && this.scene.aiDirector.counterTactic === 'FLANK_RAID') {
+      // FLANK_RAID：侧翼波升级为高速俯冲交错（sides 左右交替 + 压缩间隔 + 俯冲加速）
+      return {
+        at: 0,
+        kind,
+        count: n,
+        x: 270,
+        spread: this.randInt(240, 300),
+        formation: 'sides',
+        interval: this.randInt(85, 120),
+        opts: { speedY: kind === 'interceptor' ? 255 : 215 },
+      };
     }
     const formations: NonNullable<StageWave['formation']>[] = sides ? ['sides', 'diagL', 'diagR'] : ['line', 'sides', 'diagL', 'diagR'];
     const formation = this.pick(formations);

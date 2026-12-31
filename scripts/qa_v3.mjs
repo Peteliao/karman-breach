@@ -14,7 +14,7 @@ import fs from 'node:fs';
  *  D. 空屏快进: < 2 enemies for > 1.0s fast-forwards the next wave (no boss skip).
  *  E. 掉落/预算: OVERDRIVE weight NOT doubled while dominating (0.35×),
  *     noteKill budget intake capped per second, RELAX shower gated by real pressure.
- *  F. 公平底线: enemy bullet soft cap 42/68/96 enforced; t3Active cap dynamic.
+ *  F. 公平底线: enemy bullet soft cap 48/96/140 enforced; t3Active cap dynamic.
  *  G. F9 debug card shows the V3 closed-loop lines.
  */
 
@@ -139,7 +139,7 @@ async function main() {
     lowSpec.offBlocked > 0 && lowSpec.ttlMin > 40,
     `blocked=${lowSpec.offBlocked} minTtlMs=${Math.round(lowSpec.ttlMin)}`,
   );
-  check('全局敌弹软上限保持 42/68/96（normal=68）', lowSpec.bulletCap === 68, `cap=${lowSpec.bulletCap}`);
+  check('全局敌弹软上限保持 48/96/140（normal=96）', lowSpec.bulletCap === 96, `cap=${lowSpec.bulletCap}`);
 
   // ---- 动态战术反制: camp center-bottom with red Lv.1 → FLANK_RAID ----
   // Pre-fill the observation window deterministically (the real sampler runs on
@@ -372,7 +372,7 @@ async function main() {
   );
   check('PI 闭环：TTK 过慢（挣扎）→ 积分项平滑回调（负向）', pi.piSoft < pi.hpPi, `pi ${pi.hpPi.toFixed(2)} → ${pi.piSoft.toFixed(2)}`);
 
-  // ---- bossHpMult 联动 playerPower^0.68 ----
+  // ---- bossHpMult 联动 playerPower^0.78 ----
   const bossLink = await pageB.evaluate(() => {
     const gs = window.__karmanGame.scene.getScene('GameScene');
     const ai = gs.aiDirector;
@@ -385,7 +385,7 @@ async function main() {
     return { godBoss, weakBoss, ratio: godBoss / Math.max(0.01, weakBoss) };
   });
   check(
-    'BOSS 肉度联动 playerPower^0.68（神装 Boss 明显更史诗，低配 Boss 不刮痧）',
+    'BOSS 肉度联动 playerPower^0.78（神装 Boss 明显更史诗，低配 Boss 不刮痧）',
     bossLink.godBoss > bossLink.weakBoss * 2 && bossLink.godBoss >= 2.5,
     `god=×${bossLink.godBoss.toFixed(2)} weak=×${bossLink.weakBoss.toFixed(2)} ratio=${bossLink.ratio.toFixed(1)}`,
   );
@@ -441,7 +441,7 @@ async function main() {
     for (let i = 0; i < 220; i++) gs.enemyShot(270, 300, 60 + (i % 60), 200, i % 5 === 0);
     return { cap: gs.enemyBulletCap(), active: gs.enemyBullets.countActive() };
   });
-  check('公平底线：敌弹活跃数严守软上限（normal=68，零幽灵弹）', bulletCap.cap === 68 && bulletCap.active <= 68, JSON.stringify(bulletCap));
+  check('公平底线：敌弹活跃数严守软上限（normal=96，零幽灵弹）', bulletCap.cap === 96 && bulletCap.active <= 96, JSON.stringify(bulletCap));
   await pageB.evaluate(() => { const gs = window.__karmanGame.scene.getScene('GameScene'); gs.enemyBullets.clearAll(); });
 
   // ---- t3Active 动态上限 ----
@@ -505,6 +505,10 @@ async function main() {
     const ai = gs.aiDirector;
     // restore real auto-fire (the REWARD_WAVE test disabled it for a clean read)
     delete gs.canPlayerShoot;
+    // isolate the measurement lane: clear leftover enemies from the REWARD_WAVE test
+    // so their long TTL is never folded into the god-build TTK window.
+    for (const e of gs.enemies.getChildren()) if (e.active) e.deactivate();
+    gs.enemyBullets.clearAll();
     // isolate the measurement lane: only QA top-edge scouts exist, so every
     // TTL sample belongs to an off-screen-born diver that must respect the
     // entry armour + 350ms 亮相缓冲 (in-screen-born tiny units excluded).
@@ -1029,6 +1033,218 @@ async function main() {
       && d10.bulletDx > 0 && d10.combinedDx < 0
       && d10.bulletDodgeX > 0 && d10.combinedDodgeX < -0.5,
     JSON.stringify(d10),
+  );
+
+  /* ================================================================ */
+  /*  增压调优确定性回归（难度规格 / 阶段 / Boss / 配额 / 关卡）        */
+  /* ================================================================ */
+  const tune = await pageC.evaluate(() => {
+    const gs = window.__karmanGame.scene.getScene('GameScene');
+    const SD = gs.director.constructor;
+    const seq = (arr) => {
+      let i = 0;
+      return () => arr[Math.min(i++, arr.length - 1)];
+    };
+
+    // 1) Difficulty specs + caps
+    const specOf = (diff) => {
+      const { ai } = window.__qaFreshAI(diff);
+      const s = ai.spec;
+      ai.importSnapshot({ liveSkill: 0.95, phase: 'PEAK', actNumber: 3, phaseRemainingMs: 10000 });
+      ai.setActContext(3, 0, true);
+      ai.intensity = ai.computeIntensity();
+      ai.recomputeModifiers();
+      return {
+        clampMin: s.clampMin, clampMax: s.clampMax, baseAggression: s.baseAggression,
+        rescueCooldownMs: s.rescueCooldownMs, upgradePityMs: s.upgradePityMs, sustainPityMs: s.sustainPityMs,
+        hpClamp: s.hpClamp, bossHpClamp: s.bossHpClamp, bulletCap: ai.enemyBulletCap,
+        fire: ai.modifiers.fireRateMult, bullet: ai.modifiers.bulletSpeedMult, spawn: ai.modifiers.spawnRateMult,
+      };
+    };
+    const specs = { easy: specOf('easy'), normal: specOf('normal'), hard: specOf('hard') };
+
+    // 2) Phase durations + intensity slope
+    const ph = window.__qaFreshAI('normal');
+    ph.ai.setRng(seq([0.5, 0.5, 0.5]));
+    ph.ai.prepareStage('stage1_desert', 'boss', false);
+    const normalOpenMs = ph.ai.phaseRemainingMs;
+    const phHard = window.__qaFreshAI('hard');
+    phHard.ai.prepareStage('stage1_desert', 'boss', false);
+    const hardOpenMs = phHard.ai.phaseRemainingMs;
+    ph.ai.phase = 'BUILD_UP';
+    ph.ai.phaseRemainingMs = 0;
+    ph.ai.updateFlowPhase(10000, 0);
+    const peakMs = ph.ai.phaseRemainingMs;
+    ph.ai.phaseRemainingMs = 0;
+    ph.ai.updateFlowPhase(10000, 0);
+    const relaxMs = ph.ai.phaseRemainingMs;
+    ph.ai.phaseRemainingMs = 0;
+    ph.ai.updateFlowPhase(10000, 0);
+    const buildMs = ph.ai.phaseRemainingMs;
+
+    const intAi = window.__qaFreshAI('normal').ai;
+    intAi.stompScore = 0;
+    intAi.liveSkill = 0.5;
+    const int5 = intAi.computeIntensity();
+    intAi.liveSkill = 0.8;
+    const int8 = intAi.computeIntensity();
+    intAi.liveSkill = 0.5;
+    intAi.stompScore = 0.5;
+    const intS = intAi.computeIntensity();
+
+    // 3) Boss HP formula + clamps
+    const bossOf = (diff, basePower) => {
+      const { ai } = window.__qaFreshAI(diff);
+      ai.importSnapshot({ liveSkill: 0.5, phase: 'BUILD_UP', actNumber: 1, phaseRemainingMs: 10000 });
+      const hp1 = ai.artillery.bossHpMult;
+      if (basePower > 0) {
+        ai.syncTelemetry(10000, 3, 3, 0, 1, 'red', false, 0, false, false, 1, 0, 42000,
+          false, false, basePower, 0, 0, 270, 800, 0, basePower);
+        ai.recomputeModifiers();
+      }
+      return { hp1, hpHigh: ai.artillery.bossHpMult, clamp: ai.spec.bossHpClamp };
+    };
+    const bossN = bossOf('normal', 24);
+    const bossH = bossOf('hard', 24);
+    const bossE = bossOf('easy', 24);
+
+    // 4) Shield TTL + category caps
+    const shieldTtl = (diff) => {
+      const { ai } = window.__qaFreshAI(diff);
+      const ttl = ai.playerShieldTtlMs();
+      ai.resetCategoryCaps();
+      const caps = {
+        sustain: ai.categories.sustain.actBudgetMax,
+        bomb: ai.categories.bomb.actBudgetMax,
+        shard: ai.categories.shard.actBudgetMax,
+        support: ai.categories.support.actBudgetMax,
+        aiTacticalCd: ai.categories.aiTactical.cooldownMs,
+      };
+      return { ttl, caps };
+    };
+    const shieldEasy = shieldTtl('easy');
+    const shieldNormal = shieldTtl('normal');
+    const shieldHard = shieldTtl('hard');
+
+    // 5) StageDirector: Hard opening + melee intervals + FLANK_RAID upgrade
+    const cfg = {
+      theme: { id: 'stage1_desert' },
+      waves: [{ at: 0, kind: 'scout', count: 1 }],
+      environment: [],
+    };
+    const mkScene = (diff, phase, counter) => ({
+      aiDirector: {
+        spec: { id: diff }, currentPhase: phase, counterTactic: counter,
+        modifiers: { eliteChance: 0, spawnRateMult: 1 }, stompUrgency: 0,
+        blitzPlannedThisAct: 0, logDecision: () => {},
+      },
+      isBossEncounterActive: () => false, stageClearActive: false, run: { gameOver: false },
+      triggerEnvironment: () => {}, spawnSupplyCache: () => {}, spawnBounty: () => {},
+      triggerWeatherRage: () => {}, triggerBlitzSquad: () => {}, startMiniBoss: () => {},
+      spawnWaveEnemy: () => {}, activeEnemyCount: () => 0,
+    });
+    const sdNormal = new SD(mkScene('normal', 'BUILD_UP', 'NONE'));
+    sdNormal.setRng(window.__qaSeed(11));
+    sdNormal.setup(cfg, { bossRush: false, density: 1 });
+    sdNormal.beginAct(1, 0);
+    const firstNormal = sdNormal.entries[0];
+    const sdHard = new SD(mkScene('hard', 'BUILD_UP', 'NONE'));
+    sdHard.setRng(window.__qaSeed(11));
+    sdHard.setup(cfg, { bossRush: false, density: 1 });
+    sdHard.beginAct(1, 0);
+    const firstHard = sdHard.entries[0];
+
+    const sdMelee = new SD(mkScene('normal', 'PEAK', 'NONE'));
+    sdMelee.setRng(() => 0.5);
+    const peakInterval = sdMelee.meleeIntervalMs();
+    sdMelee.scene.aiDirector.currentPhase = 'BUILD_UP';
+    const buildInterval = sdMelee.meleeIntervalMs();
+
+    const sdFlank = new SD(mkScene('normal', 'BUILD_UP', 'FLANK_RAID'));
+    sdFlank.setRng(window.__qaSeed(7));
+    sdFlank.setup(cfg, { bossRush: false, density: 1 });
+    const flankWave = sdFlank.buildScoutAir(3, true);
+
+    // 6) Blitz probabilities
+    const nAi = window.__qaFreshAI('normal').ai;
+    const blitzCase = (ai, arr) => {
+      ai.actBiasChoice = 'maintain';
+      ai.overtimeLevel = 0;
+      ai.setRng(seq(arr));
+      ai.planBlitz();
+      return ai.blitzPlannedThisAct;
+    };
+    const normalBlitz = [blitzCase(nAi, [0.89, 0.99]), blitzCase(nAi, [0.89, 0.49])];
+    const hAi = window.__qaFreshAI('hard').ai;
+    const hardBlitz = [blitzCase(hAi, [0.99, 0.99]), blitzCase(hAi, [0.99, 0.74])];
+
+    return {
+      specs, normalOpenMs, hardOpenMs, peakMs, relaxMs, buildMs,
+      intDeltaSkill: int8 - int5, intDeltaStomp: intS - int5,
+      bossN, bossH, bossE,
+      shieldEasy, shieldNormal, shieldHard,
+      openNormalAt: firstNormal?.at, openNormalCount: firstNormal?.wave?.count,
+      openHardAt: firstHard?.at, openHardCount: firstHard?.wave?.count,
+      peakInterval, buildInterval,
+      flankWave: { formation: flankWave.formation, interval: flankWave.interval, speedY: flankWave.opts?.speedY },
+      normalBlitz, hardBlitz,
+    };
+  });
+
+  const sp = tune.specs;
+  check(
+    '增压1：难度规格/弹幕上限/射速弹速天花板全面提升（Normal 96 弹、1.30 射速、1.18 弹速；Hard 140/1.45/1.30）',
+    sp.easy.clampMax === 1.20 && sp.easy.baseAggression === 0.88 && sp.easy.bulletCap === 48
+      && sp.easy.hpClamp[1] === 5.0 && sp.easy.bossHpClamp[0] === 0.75 && sp.easy.bossHpClamp[1] === 3.6
+      && sp.normal.clampMin === 0.85 && sp.normal.clampMax === 1.65 && sp.normal.baseAggression === 1.06
+      && sp.normal.bulletCap === 96 && sp.normal.hpClamp[1] === 11.0
+      && sp.normal.bossHpClamp[0] === 1.0 && sp.normal.bossHpClamp[1] === 6.8
+      && sp.easy.fire <= 1.05 && sp.easy.fire >= 1.049 && sp.easy.bullet <= 0.98 && sp.easy.bullet >= 0.979
+      && sp.normal.fire <= 1.30 && sp.normal.fire >= 1.29
+      && sp.normal.bullet <= 1.18 && sp.normal.bullet >= 1.17
+      && sp.hard.clampMin === 1.12 && sp.hard.clampMax === 2.10 && sp.hard.baseAggression === 1.26
+      && sp.hard.bulletCap === 140 && sp.hard.hpClamp[1] === 18.0 && sp.hard.bossHpClamp[1] === 9.8
+      && sp.hard.fire <= 1.45 && sp.hard.fire >= 1.44 && sp.hard.bullet > 1.25 && sp.hard.bullet <= 1.30,
+    JSON.stringify(sp),
+  );
+
+  check(
+    '增压2：阶段时长压缩（Hard 开局 9s，PEAK 11~17s / RELAX 4~6s / BUILD_UP 9~14s）+ 技巧/碾压斜率 0.56/0.16',
+    tune.normalOpenMs === 14000 && tune.hardOpenMs === 9000
+      && tune.peakMs >= 11000 && tune.peakMs <= 17000
+      && tune.relaxMs >= 4000 && tune.relaxMs <= 6000
+      && tune.buildMs >= 9000 && tune.buildMs <= 14000
+      && Math.abs(tune.intDeltaSkill - 0.168) < 1e-6
+      && Math.abs(tune.intDeltaStomp - 0.08) < 1e-6,
+    JSON.stringify({ normalOpenMs: tune.normalOpenMs, hardOpenMs: tune.hardOpenMs, peakMs: tune.peakMs, relaxMs: tune.relaxMs, buildMs: tune.buildMs, ds: tune.intDeltaSkill, dt: tune.intDeltaStomp }),
+  );
+
+  check(
+    '增压3：Boss 血量新公式（0.90/1.02/1.16 × 0.90+0.24·skill × power^0.78）修复开局倒挂并封顶 3.6/6.8/9.8',
+    Math.abs(tune.bossE.hp1 - 0.918) < 1e-6 && Math.abs(tune.bossN.hp1 - 1.0404) < 1e-6 && Math.abs(tune.bossH.hp1 - 1.1832) < 1e-6
+      && Math.abs(tune.bossE.hpHigh - 3.6) < 1e-6 && Math.abs(tune.bossN.hpHigh - 6.8) < 1e-6 && Math.abs(tune.bossH.hpHigh - 9.8) < 1e-6,
+    JSON.stringify({ e: tune.bossE, n: tune.bossN, h: tune.bossH }),
+  );
+
+  check(
+    '增压4：己方护盾基础时长 24s/18s/13s + 单幕补给配额收紧（Normal sustain/bomb/support 4/4/3；Hard 3/3/2/2，AI 托管冷却 90s）',
+    tune.shieldEasy.ttl === 24000 && tune.shieldNormal.ttl === 18000 && tune.shieldHard.ttl === 13000
+      && tune.shieldNormal.caps.sustain === 4 && tune.shieldNormal.caps.bomb === 4 && tune.shieldNormal.caps.support === 3
+      && tune.shieldHard.caps.sustain === 3 && tune.shieldHard.caps.bomb === 3 && tune.shieldHard.caps.shard === 2
+      && tune.shieldHard.caps.support === 2 && tune.shieldHard.caps.aiTacticalCd === 90000,
+    JSON.stringify(tune),
+  );
+
+  check(
+    '增压5：StageDirector 同步接压（Hard 常规高密度开局 2.2s×3 / Normal 保留 3.2s×2 + 波间 5.8~7.6s / 7.2~9.2s + FLANK_RAID 高速侧翼俯冲 + 突袭概率 Hard 100%/75%、Normal 90%/50%）',
+    tune.openNormalAt === 3200 && tune.openNormalCount === 2
+      && tune.openHardAt === 2200 && tune.openHardCount === 3
+      && tune.peakInterval >= 5800 && tune.peakInterval <= 7600
+      && tune.buildInterval >= 7200 && tune.buildInterval <= 9200
+      && tune.flankWave.formation === 'sides' && tune.flankWave.interval <= 120 && tune.flankWave.speedY > 0
+      && tune.normalBlitz[0] === 1 && tune.normalBlitz[1] === 2
+      && tune.hardBlitz[0] === 1 && tune.hardBlitz[1] === 2,
+    JSON.stringify({ openN: [tune.openNormalAt, tune.openNormalCount], openH: [tune.openHardAt, tune.openHardCount], peakInterval: tune.peakInterval, buildInterval: tune.buildInterval, flankWave: tune.flankWave, normalBlitz: tune.normalBlitz, hardBlitz: tune.hardBlitz }),
   );
 
   check('Page C 全程无控制台错误', !errors.some((e) => e.startsWith('C')), errors.filter((e) => e.startsWith('C')).slice(0, 3).join(' || '));

@@ -51,24 +51,24 @@ export interface DifficultySpec {
 export const DIFFICULTY_SPECS: Record<DifficultyMode, DifficultySpec> = {
   easy: {
     id: 'easy', label: '游侠', en: 'EASY',
-    lives: 5, bombs: 4, clampMin: 0.65, clampMax: 1.15,
-    baseAggression: 0.86, rescueMaxPerStage: 3, rescueCooldownMs: 32000,
+    lives: 5, bombs: 4, clampMin: 0.65, clampMax: 1.20,
+    baseAggression: 0.88, rescueMaxPerStage: 3, rescueCooldownMs: 32000,
     upgradePityMs: 18000, sustainPityMs: 26000,
-    hpClamp: [0.70, 4.5], bossHpClamp: [0.72, 3.0],
+    hpClamp: [0.70, 5.0], bossHpClamp: [0.75, 3.6],
   },
   normal: {
     id: 'normal', label: '王牌', en: 'NORMAL',
-    lives: 3, bombs: 3, clampMin: 0.80, clampMax: 1.45,
-    baseAggression: 1.0, rescueMaxPerStage: 2, rescueCooldownMs: 48000,
-    upgradePityMs: 24000, sustainPityMs: 36000,
-    hpClamp: [0.85, 8.0], bossHpClamp: [0.82, 4.4],
+    lives: 3, bombs: 3, clampMin: 0.85, clampMax: 1.65,
+    baseAggression: 1.06, rescueMaxPerStage: 2, rescueCooldownMs: 52000,
+    upgradePityMs: 26000, sustainPityMs: 42000,
+    hpClamp: [0.95, 11.0], bossHpClamp: [1.00, 6.8],
   },
   hard: {
     id: 'hard', label: '噩梦', en: 'HARD',
-    lives: 2, bombs: 2, clampMin: 1.05, clampMax: 1.90,
-    baseAggression: 1.16, rescueMaxPerStage: 1, rescueCooldownMs: 70000,
-    upgradePityMs: 30000, sustainPityMs: 48000,
-    hpClamp: [1.0, 14.0], bossHpClamp: [0.95, 6.0],
+    lives: 2, bombs: 2, clampMin: 1.12, clampMax: 2.10,
+    baseAggression: 1.26, rescueMaxPerStage: 1, rescueCooldownMs: 85000,
+    upgradePityMs: 34000, sustainPityMs: 58000,
+    hpClamp: [1.15, 18.0], bossHpClamp: [1.18, 9.8],
   },
 };
 
@@ -306,9 +306,9 @@ export interface DirectorSnapshot {
 
 /** Fair global active enemy bullet soft caps by difficulty. */
 export const ENEMY_BULLET_CAP: Record<DifficultyMode, number> = {
-  easy: 42,
-  normal: 68,
-  hard: 96,
+  easy: 48,
+  normal: 96,
+  hard: 140,
 };
 
 /* ================================================================ */
@@ -370,8 +370,8 @@ export const COUNTER_TACTIC_LABEL: Record<CounterTactic, string> = {
  * a turn rate capped at ENEMY_MISSILE_MAX_TURN every missile can always be
  * thrown off by pure movement (never a guaranteed hit).
  */
-export const ENEMY_MISSILE_MAX_TURN = 1.6;
-export const ENEMY_MISSILE_MAX_SPEED = 235;
+export const ENEMY_MISSILE_MAX_TURN = 2.05;
+export const ENEMY_MISSILE_MAX_SPEED = 265;
 export const ENEMY_MISSILE_MAX_LIFE_MS = 5600;
 
 /**
@@ -399,14 +399,14 @@ export interface BossArtilleryParams {
 
 /** Hard ceilings for high-pressure modifiers so PEAK stays readable. */
 const FIRE_RATE_CAP: Record<DifficultyMode, number> = {
-  easy: 1.0,
-  normal: 1.14,
-  hard: 1.22,
+  easy: 1.05,
+  normal: 1.30,
+  hard: 1.45,
 };
 const BULLET_SPEED_CAP: Record<DifficultyMode, number> = {
-  easy: 0.95,
-  normal: 1.06,
-  hard: 1.15,
+  easy: 0.98,
+  normal: 1.18,
+  hard: 1.30,
 };
 
 /** Single source of truth for medal chain values (chain index 0..4). */
@@ -464,9 +464,9 @@ interface PhaseSpec {
 }
 
 const PHASE_SPECS: Record<Exclude<FlowPhase, 'RESCUE'>, PhaseSpec> = {
-  BUILD_UP: { spawnRate: 1.0, bulletSpeed: 1.0, fireRate: 1.0, enemyHp: 1.0, eliteChance: 0.06, reward: 1.0, minMs: 12000, maxMs: 20000 },
-  PEAK:     { spawnRate: 1.28, bulletSpeed: 1.10, fireRate: 1.22, enemyHp: 1.12, eliteChance: 0.24, reward: 1.05, minMs: 8000, maxMs: 14000 },
-  RELAX:    { spawnRate: 0.82, bulletSpeed: 0.90, fireRate: 0.78, enemyHp: 0.95, eliteChance: 0.04, reward: 1.85, minMs: 5000, maxMs: 8000 },
+  BUILD_UP: { spawnRate: 1.06, bulletSpeed: 1.02, fireRate: 1.05, enemyHp: 1.02, eliteChance: 0.10, reward: 1.0, minMs: 9000, maxMs: 14000 },
+  PEAK:     { spawnRate: 1.36, bulletSpeed: 1.14, fireRate: 1.30, enemyHp: 1.18, eliteChance: 0.30, reward: 1.05, minMs: 11000, maxMs: 17000 },
+  RELAX:    { spawnRate: 0.88, bulletSpeed: 0.94, fireRate: 0.84, enemyHp: 0.96, eliteChance: 0.06, reward: 1.75, minMs: 4000, maxMs: 6000 },
 };
 
 const RESCUE_SPEC: PhaseSpec = {
@@ -503,23 +503,23 @@ const CATEGORY_CAPS: Record<DifficultyMode, CategoryCaps> = {
   },
   normal: {
     weapon: { cooldownMs: 15000, actBudget: 7, minuteBudget: 3 },
-    sustain: { cooldownMs: 21000, actBudget: 6, minuteBudget: 2 },
+    sustain: { cooldownMs: 21000, actBudget: 4, minuteBudget: 2 },
     shard: { cooldownMs: 24000, actBudget: 3, minuteBudget: 2 },
     oneUp: { cooldownMs: 120000, actBudget: 1, minuteBudget: 1 },
-    bomb: { cooldownMs: 14000, actBudget: 6, minuteBudget: 2 },
-    support: { cooldownMs: 40000, actBudget: 4, minuteBudget: 2 },
+    bomb: { cooldownMs: 14000, actBudget: 4, minuteBudget: 2 },
+    support: { cooldownMs: 40000, actBudget: 3, minuteBudget: 2 },
     score: { cooldownMs: 5000, actBudget: 15, minuteBudget: 7 },
     aiTactical: { cooldownMs: 45000, actBudget: 1, minuteBudget: 1 },
   },
   hard: {
     weapon: { cooldownMs: 19000, actBudget: 6, minuteBudget: 3 },
-    sustain: { cooldownMs: 27000, actBudget: 5, minuteBudget: 2 },
-    shard: { cooldownMs: 28000, actBudget: 3, minuteBudget: 2 },
+    sustain: { cooldownMs: 27000, actBudget: 3, minuteBudget: 2 },
+    shard: { cooldownMs: 28000, actBudget: 2, minuteBudget: 2 },
     oneUp: { cooldownMs: 150000, actBudget: 1, minuteBudget: 1 },
-    bomb: { cooldownMs: 18000, actBudget: 5, minuteBudget: 2 },
-    support: { cooldownMs: 52000, actBudget: 3, minuteBudget: 1 },
+    bomb: { cooldownMs: 18000, actBudget: 3, minuteBudget: 2 },
+    support: { cooldownMs: 52000, actBudget: 2, minuteBudget: 1 },
     score: { cooldownMs: 6000, actBudget: 14, minuteBudget: 6 },
-    aiTactical: { cooldownMs: 60000, actBudget: 1, minuteBudget: 1 },
+    aiTactical: { cooldownMs: 90000, actBudget: 1, minuteBudget: 1 },
   },
 };
 
@@ -1018,12 +1018,12 @@ export class AIDirector {
       this.phase = this.phaseBeforeRescue;
     } else {
       this.phase = 'BUILD_UP';
-      this.phaseRemainingMs = 14000;
+      // Hard 直接 9s 进节奏；其余难度保留 14s 开场缓冲
+      this.phaseRemainingMs = this.spec.id === 'hard' ? PHASE_SPECS.BUILD_UP.minMs : 14000;
     }
-    // Stage 01 opening cushion: keep the first PEAK out of the 0~35s scouting window
-    // so hard mode cannot be melted inside the first 33 seconds.
-    if (stageId === 'stage1_desert') {
-      this.phaseRemainingMs = Math.max(this.phaseRemainingMs, 24000);
+    // Stage 01 opening cushion only for Easy/Normal (Hard is 9s fast start)
+    if (stageId === 'stage1_desert' && this.spec.id !== 'hard') {
+      this.phaseRemainingMs = Math.max(this.phaseRemainingMs, 14000);
     }
     // Also plan blitz squads here so resumed checkpoints still get raids this act.
     this.planBlitz();
@@ -1708,10 +1708,10 @@ export class AIDirector {
       ? 0
       : clamp(p.clearStreak * 0.015 - p.failStreak * 0.025, -0.09, 0.06);
     const bossTerm = this.profile.lockedCurve ? 0 : -this.bossCaution * 0.07;
-    const skillTerm = (this.liveSkill - 0.5) * 0.36;
+    const skillTerm = (this.liveSkill - 0.5) * 0.56;
     // V3: high-control / stomp read (waves wiped far below target TTK) actively
     // raises pressure and StageDirector shrinks breathing gaps with it.
-    const stompTerm = this.stompScore * 0.10;
+    const stompTerm = this.stompScore * 0.16;
     const raw = spec.baseAggression + historyTerm + biasTerm + prefTerm + skillTerm + streakTerm + bossTerm + stompTerm;
     return clamp(raw, spec.clampMin, spec.clampMax);
   }
@@ -1747,17 +1747,20 @@ export class AIDirector {
     if (this.phase === 'BUILD_UP') {
       this.phase = 'PEAK';
       const scale = this.stageDangerWarned ? 0.85 : 1;
-      this.phaseRemainingMs = (8000 + this.rng() * 6000) * scale;
+      const peakSpec = PHASE_SPECS.PEAK;
+      this.phaseRemainingMs = (peakSpec.minMs + this.rng() * (peakSpec.maxMs - peakSpec.minMs)) * scale;
       this.pushLog('[蓄势完成 -> 切入 PEAK 精英压制]');
     } else if (this.phase === 'PEAK') {
       this.phase = 'RELAX';
-      this.phaseRemainingMs = 5000 + this.rng() * 3000;
+      const relaxSpec = PHASE_SPECS.RELAX;
+      this.phaseRemainingMs = relaxSpec.minMs + this.rng() * (relaxSpec.maxMs - relaxSpec.minMs);
       this.budgetOverflow = Math.min(60, this.budgetOverflow + 36);
       this.budget = Math.min(this.budgetMax + this.budgetOverflow, this.budget + 36);
       this.pushLog('[PEAK 结束 -> 切入 RELAX 赏金期]');
     } else {
       this.phase = 'BUILD_UP';
-      this.phaseRemainingMs = 12000 + this.rng() * 8000;
+      const buildSpec = PHASE_SPECS.BUILD_UP;
+      this.phaseRemainingMs = buildSpec.minMs + this.rng() * (buildSpec.maxMs - buildSpec.minMs);
       this.relaxShowerPending = false;
       this.pushLog('[赏金期结束 -> 恢复 BUILD_UP 施压]');
     }
@@ -1772,15 +1775,15 @@ export class AIDirector {
     // V2 #8: explicit per-act stance from the manual preference window.
     const biasStrength = this.actBiasChoice === 'lower' ? 0.85 : this.actBiasChoice === 'raise' ? 1.07 : 1;
     m.spawnRateMult = clamp(
-      base.spawnRate * (0.72 + 0.28 * this.intensity) * (1 + 0.03 * ot) * biasStrength,
-      Math.max(0.65, spec.clampMin * 0.8),
-      Math.min(1.75, spec.clampMax * 1.05),
+      base.spawnRate * (0.60 + 0.40 * this.intensity) * (1 + 0.04 * ot) * biasStrength,
+      Math.max(0.70, spec.clampMin * 0.85),
+      Math.min(1.90, spec.clampMax * 1.05),
     );
     // Bullet speed / fire rate hard caps are NEVER raised by act pressure or overtime (fairness).
-    m.bulletSpeedMult = clamp(base.bulletSpeed * (0.88 + 0.12 * this.intensity), 0.82, BULLET_SPEED_CAP[spec.id]);
+    m.bulletSpeedMult = clamp(base.bulletSpeed * (0.78 + 0.22 * this.intensity), 0.85, BULLET_SPEED_CAP[spec.id]);
     m.fireRateMult = clamp(
-      base.fireRate * (0.78 + 0.22 * this.intensity) * (this.actBiasChoice === 'lower' ? 0.92 : 1),
-      0.68,
+      base.fireRate * (0.68 + 0.32 * this.intensity) * (this.actBiasChoice === 'lower' ? 0.90 : 1),
+      0.72,
       FIRE_RATE_CAP[spec.id],
     );
     // V3 closed loop: base phase HP × player-power feed-forward (power^0.72 —
@@ -1815,17 +1818,24 @@ export class AIDirector {
     m.buffDurationMult = clamp((1 + 0.26 * frustratedK - 0.18 * dominatingK) * biasDur, 0.78, 1.30);
 
     if (this.phase === 'RESCUE' || spec.id === 'easy' || inLowLife) {
+      // Easy / 救场：8°~14° 散偏，导弹转向 0.65~0.90×
       const k = clamp(this.liveSkill / 0.55, 0, 1);
-      m.enemyMissileTurnRateMult = 0.55 + 0.22 * k;
-      m.aimScatterDeg = 18 - 7 * k;
+      m.enemyMissileTurnRateMult = 0.65 + 0.25 * k;
+      m.aimScatterDeg = 14 - 6 * k;
     } else {
       const k = clamp((this.liveSkill - 0.35) / 0.65, 0, 1);
-      const peakBoost = this.phase === 'PEAK' || spec.id === 'hard' ? 0.14 : 0;
-      m.enemyMissileTurnRateMult = clamp(0.72 + 0.50 * k + peakBoost, 0.55, 1.35);
-      m.aimScatterDeg = clamp(12 - 10 * k - (this.phase === 'PEAK' ? 1 : 0), 2, 18);
+      const peakOrHard = this.phase === 'PEAK' || spec.id === 'hard';
+      m.enemyMissileTurnRateMult = clamp(0.85 + 0.60 * k + (peakOrHard ? 0.05 : 0), 0.65, 1.50);
+      if (peakOrHard) {
+        // Hard / PEAK 高手：0.5°~2.5° 精准压位
+        m.aimScatterDeg = clamp(2.5 - 2.0 * k, 0.5, 2.5);
+      } else {
+        // Normal：2.5°~6°
+        m.aimScatterDeg = clamp(6 - 3.5 * k, 2.5, 6);
+      }
     }
-    if (this.actBiasChoice === 'raise') m.aimScatterDeg = clamp(m.aimScatterDeg - 1, 2, 18);
-    else if (this.actBiasChoice === 'lower') m.aimScatterDeg = clamp(m.aimScatterDeg + 2, 2, 18);
+    if (this.actBiasChoice === 'raise') m.aimScatterDeg = clamp(m.aimScatterDeg - 1, 0.5, 18);
+    else if (this.actBiasChoice === 'lower') m.aimScatterDeg = clamp(m.aimScatterDeg + 2, 0.5, 18);
 
     this.computeArtillery();
     this.budgetMax = 120 * m.rewardMult;
@@ -1846,10 +1856,10 @@ export class AIDirector {
     const raise = this.actBiasChoice === 'raise';
     const lower = this.actBiasChoice === 'lower';
 
-    // 使用不含临时 OVERDRIVE/临时支援的稳态基线功率
-    const powerBoss = Math.pow(clamp(this.basePlayerPowerEstimate, 0.35, 24), 0.68);
-    const hpBase = (specId === 'easy' ? 0.86 : specId === 'hard' ? 1.0 : 0.92)
-      * (0.82 + 0.18 * skill) * powerBoss;
+    // 使用不含临时 OVERDRIVE/临时支援的稳态基线功率；0.78 指数防后期秒杀
+    const powerBoss = Math.pow(clamp(this.basePlayerPowerEstimate, 0.35, 24), 0.78);
+    const hpBase = (specId === 'easy' ? 0.90 : specId === 'hard' ? 1.16 : 1.02)
+      * (0.90 + 0.24 * skill) * powerBoss;
     let hp = hpBase * (raise ? 1.1 : lower ? 0.87 : 1);
     if (struggling) hp *= 0.85;
     art.bossHpMult = clamp(hp, this.spec.bossHpClamp[0], this.spec.bossHpClamp[1]);
@@ -1860,7 +1870,7 @@ export class AIDirector {
 
     let pace = clamp(1.14 - 0.22 * skill, 0.85, 1.18) * (raise ? 0.9 : lower ? 1.1 : 1);
     if (struggling) pace = Math.min(1.2, pace * 1.12);
-    art.phasePaceMult = clamp(pace, 0.82, 1.24);
+    art.phasePaceMult = clamp(pace, 0.72, 1.24);
 
     const stanceAmp = raise ? 1.1 : lower ? 0.86 : 1;
     art.sineAmpMult = clamp((0.9 + 0.28 * skill) * stanceAmp, 0.7, 1.4);
@@ -1939,8 +1949,8 @@ export class AIDirector {
   private planBlitz(): void {
     const d = this.spec.id;
     const ot = this.overtimeLevel > 0;
-    let first = d === 'hard' ? 0.95 : d === 'easy' ? 0.6 : 0.82;
-    let second = d === 'hard' ? 0.55 : d === 'easy' ? 0.2 : 0.38;
+    let first = d === 'hard' ? 1.0 : d === 'easy' ? 0.6 : 0.90;
+    let second = d === 'hard' ? 0.75 : d === 'easy' ? 0.2 : 0.50;
     if (ot) {
       first += 0.1;
       second += 0.15;
@@ -1953,8 +1963,8 @@ export class AIDirector {
       second -= 0.25;
     }
     let n = 0;
-    if (this.rng() < clamp(first, 0.15, 0.98)) n += 1;
-    if (n > 0 && this.rng() < clamp(second, 0.05, 0.9)) n += 1;
+    if (this.rng() < clamp(first, 0.15, 1)) n += 1;
+    if (n > 0 && this.rng() < clamp(second, 0.05, 0.95)) n += 1;
     this.blitzPlanned = n;
     this.blitzTriggered = 0;
   }
@@ -2030,13 +2040,14 @@ export class AIDirector {
   /** Shield lifetime; frustrated players face shorter enemy shields (破盾抢输出 is easier). */
   enemyShieldTtlMs(): number {
     const base = this.spec.id === 'easy' ? 11500 : this.spec.id === 'hard' ? 8000 : 9500;
-    const frustrated = this.phase === 'RESCUE' || this.telemetry.lives <= 1;
+    const frustrated = this.phase === 'RESCUE' || this.isLowLife();
     return Math.round(base * (frustrated ? 0.85 : 1) * (this.actBiasChoice === 'raise' ? 1.15 : 1));
   }
 
-  /** Player shield TTL: longer while frustrated (buffDurationMult already encodes it). */
+  /** Player shield TTL: 按难度收紧基础时长（Easy 24s / Normal 18s / Hard 13s），受挫时由 buffDurationMult 延长。 */
   playerShieldTtlMs(): number {
-    return Math.round(26000 * this.modifiers.buffDurationMult);
+    const baseMs = this.spec.id === 'easy' ? 24000 : this.spec.id === 'hard' ? 13000 : 18000;
+    return Math.round(baseMs * this.modifiers.buffDurationMult);
   }
 
   /** Chance for a spawned elite to carry a hex shield. */

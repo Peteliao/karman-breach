@@ -177,11 +177,11 @@ async function main() {
     return { turn: m.enemyMissileTurnRateMult, scatter: m.aimScatterDeg };
   });
   check(
-    '敌方导弹转弯受 AI 调控且硬上限 ≤1.6 rad/s（必可通过走位甩掉）',
-    !missile.none && missile.turn <= 1.6001 && missile.turn > 0.4 && missile.maxLife <= 5600,
+    '敌方导弹转弯受 AI 调控且硬上限 ≤2.05 rad/s（必可通过走位甩掉）',
+    !missile.none && missile.turn <= 2.0501 && missile.turn > 0.4 && missile.maxLife <= 5600,
     JSON.stringify({ missile, ...maxTurnCap }),
   );
-  check('AI 散偏在 ±2°~18° 合理区间', maxTurnCap.scatter >= 2 && maxTurnCap.scatter <= 18, JSON.stringify(maxTurnCap));
+  check('AI 散偏在 ±0.5°~18° 合理区间', maxTurnCap.scatter >= 0.5 && maxTurnCap.scatter <= 18, JSON.stringify(maxTurnCap));
 
   // ---- Enemy weapon tier: clamp + emblem visuals ----
   const tierLow = await page.evaluate(() => {

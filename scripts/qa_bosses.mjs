@@ -284,6 +284,10 @@ async function main() {
     gs.director.active = true;
     gs.director.miniBossStarted = false;
     gs.startMiniBoss();
+    // Weapon-sweep isolation: clear random supply pickups / support so an
+    // incidental orbital/airstrike can never erase the bullets under test.
+    gs.supportSystem.reset();
+    gs.pickups.clearAll();
   });
   const mbReady = await waitFor(page, () => {
     const gs = window.__karmanGame.scene.getScene('GameScene');
@@ -372,7 +376,7 @@ async function main() {
   });
   check('中 Boss 激光/弹道锚点实时随本体移动，误差 ≤ 2px', mbAnchor.maxErr <= 2, JSON.stringify(mbAnchor));
 
-  // cluster split under an artificially low cap (easy: 42) while many bullets alive
+  // cluster split under an artificially low cap (easy: 48) while many bullets alive
   await page.evaluate(() => {
     const gs = window.__karmanGame.scene.getScene('GameScene');
     window.__prevDiff = gs.aiDirector.profile.difficulty;
@@ -419,7 +423,8 @@ async function main() {
     ai.importSnapshot({ liveSkill: 0.95, phase: 'PEAK', actNumber: 3, phaseRemainingMs: 8000 });
     ai.setActContext(3, 0, true);
     const high = sample();
-    const inClamps = (s) => s.hp >= 0.7 && s.hp <= 1.5 && s.pace >= 0.8 && s.pace <= 1.25
+    const clamp = gs.aiDirector.spec.bossHpClamp;
+    const inClamps = (s) => s.hp >= clamp[0] - 1e-6 && s.hp <= clamp[1] + 1e-6 && s.pace >= 0.72 && s.pace <= 1.25
       && s.sineAmp >= 0.65 && s.sineAmp <= 1.45 && s.sweep >= 0.6 && s.sweep <= 1.45;
     return { low, high, inClamps: inClamps(low) && inClamps(high), reacts: high.hp > low.hp && high.sweep > low.sweep && high.regen > low.regen };
   });
