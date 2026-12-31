@@ -116,15 +116,15 @@ function computeEffects(stacks: Record<string, number>): PerkEffects {
 }
 
 /** Tier draw weights; overtime acts heavily boost rare / epic appearance. */
-function tierWeight(tier: PerkTier, overtimeLevel: number): number {
+function tierWeight(tier: PerkTier, overtimeLevel: number, biasRare = 1): number {
   const ot = Math.max(0, overtimeLevel);
   switch (tier) {
     case 'common':
       return 60;
     case 'rare':
-      return 28 + 10 * ot;
+      return (28 + 10 * ot) * biasRare;
     case 'epic':
-      return 12 + 9 * ot;
+      return (12 + 9 * ot) * biasRare;
   }
 }
 
@@ -214,21 +214,23 @@ export class PerkSystem {
   /**
    * Rolls `count` distinct perk cards. Overtime boosts rare/epic weights;
    * from Act 3 onward at least one rare+ card is guaranteed when available.
+   * V2 #8: the manual "提高挑战" stance multiplies rare/epic weights further.
    */
-  rollChoices(count = 3, ctx: { actNumber?: number; overtimeLevel?: number } = {}): PerkChoice[] {
+  rollChoices(count = 3, ctx: { actNumber?: number; overtimeLevel?: number; biasRare?: number } = {}): PerkChoice[] {
     const ot = Math.max(0, ctx.overtimeLevel ?? 0);
     const act = Math.max(1, ctx.actNumber ?? 1);
+    const biasRare = Math.max(0.2, ctx.biasRare ?? 1);
     let pool = PERKS.filter((p) => this.stacksOf(p.id) < p.maxStacks);
     if (pool.length < count) pool = PERKS.slice();
     const picked: PerkDef[] = [];
     const available = pool.slice();
     while (picked.length < count && available.length > 0) {
       let total = 0;
-      for (const p of available) total += tierWeight(p.tier, ot);
+      for (const p of available) total += tierWeight(p.tier, ot, biasRare);
       let roll = Math.random() * total;
       let idx = available.length - 1;
       for (let i = 0; i < available.length; i++) {
-        roll -= tierWeight(available[i].tier, ot);
+        roll -= tierWeight(available[i].tier, ot, biasRare);
         if (roll <= 0) {
           idx = i;
           break;

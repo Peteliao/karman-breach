@@ -78,9 +78,10 @@ export const stage5Arctic: StageConfig = {
       [34, 72],
     ],
     coreOffset: [0, 4],
+    deathColor: 0x9fe8ff,
     phases: [
-      { name: '极地冰壁', attacks: ['ringGap', 'iceLances', 'fan5'], attackInterval: 2000, moveSpeed: 40, moveRange: 125 },
-      { name: '霜牙裂谷', attacks: ['crossRings', 'spiral', 'iceLances', 'ringGap'], attackInterval: 1650, moveSpeed: 62, moveRange: 165 },
+      { name: '极地冰壁', attacks: ['ringGap', 'lanceVolley', 'iceLances', 'fan5'], attackInterval: 2000, moveSpeed: 40, moveRange: 125 },
+      { name: '霜牙裂谷', attacks: ['crossRings', 'clusterSplit', 'lanceVolley', 'ringGap'], attackInterval: 1650, moveSpeed: 62, moveRange: 165 },
     ],
   },
 };

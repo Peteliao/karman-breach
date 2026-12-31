@@ -198,26 +198,27 @@ export class LootSystem {
       }
       case 'OVERDRIVE': {
         const fx = scene.perks?.effects;
-        player.overdriveUntil = Math.max(player.overdriveUntil, now) + 10000 * (fx?.overdriveDurationMult ?? 1);
+        // V2 #5: AI-regulated buff persistence (frustrated 1.15~1.30× / dominating 0.78~0.90×).
+        const buffMult = (fx?.overdriveDurationMult ?? 1) * scene.aiDirector.modifiers.buffDurationMult;
+        player.overdriveUntil = Math.max(player.overdriveUntil, now) + 10000 * buffMult;
         scene.fx.pulseRing(px, py, 0xffd76a, 0.2, 2.2, 560, 0.95);
-        popup(`OVERDRIVE ${(10 * (fx?.overdriveDurationMult ?? 1)).toFixed(0)}s`, '#ffd76a');
+        popup(`OVERDRIVE ${(10 * buffMult).toFixed(0)}s`, '#ffd76a');
         toast('超载核心启动 · 满级火力 +30% 射速 · 金色流光', '#ffd76a');
         scene.audio.playSfx('lootCrystal');
         break;
       }
       case 'SHIELD': {
-        player.shield = Math.min(2, player.shield + 1);
-        player.updateShieldVisual();
+        // V2 #9: hex shield with AI-regulated TTL.
+        player.grantShield(now);
         scene.fx.pulseRing(px, py, 0x4ff3ff, 0.2, 1.5, 420, 0.9);
-        popup('能量护盾 +1', '#7ef5ff');
+        popup(`能量护盾 +1 · ${Math.round(scene.aiDirector.playerShieldTtlMs() / 1000)}s`, '#7ef5ff');
         toast('六边形能量罩就绪 · 抵消 1 次致命伤害并清除近身弹幕', '#7ef5ff');
         scene.audio.playSfx('lootSustain');
         break;
       }
       case 'REPAIR_KIT': {
         if (player.shield < 1) {
-          player.shield += 1;
-          player.updateShieldVisual();
+          player.grantShield(now);
           popup('护盾修复 +1', '#8dffc4');
           toast('装甲维修包 · 护盾 +1', '#8dffc4');
         } else if (scene.run.lives < 5) {

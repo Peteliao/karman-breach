@@ -1,5 +1,38 @@
 export const GAME_WIDTH = 540;
-export const GAME_HEIGHT = 960;
+/**
+ * Design-space height every scene is laid out against. The live viewport height
+ * (`GAME_HEIGHT`) is computed from the container aspect ratio at boot and on
+ * resize, so tall phones (e.g. 390x844 -> 540x1170) extend the battlefield
+ * instead of leaving letterbox bands, while desktop keeps the classic 540x960.
+ */
+export const BASE_HEIGHT = 960;
+/** Live viewport height in game units (ESM live binding, mutated by setViewMetrics). */
+export let GAME_HEIGHT = BASE_HEIGHT;
+/** Safe-area insets (notch / home indicator) converted into game-space pixels. */
+export let SAFE_TOP = 0;
+export let SAFE_BOTTOM = 0;
+
+/**
+ * Update the live view metrics (called at boot and on viewport resize).
+ */
+export function setViewMetrics(height: number, safeTop = 0, safeBottom = 0): void {
+  GAME_HEIGHT = Math.max(840, Math.min(1600, Math.round(height)));
+  SAFE_TOP = Math.max(0, safeTop);
+  SAFE_BOTTOM = Math.max(0, safeBottom);
+}
+
+/** Emitted on game.events whenever the dynamic view height / safe insets change. */
+export const VIEW_RESIZE_EVENT = 'kb:view-resize';
+
+/**
+ * Text texture resolution for every canvas-rendered Phaser text. Phaser 4 has no
+ * global `resolution` config, so each Text renders at 2~3x to stay crisp on
+ * high-DPR screens (DPR=2/3 phones) once the canvas is CSS-upscaled.
+ */
+export const TEXT_RESOLUTION = Math.min(
+  Math.max(typeof window !== 'undefined' ? Math.round(window.devicePixelRatio || 1) : 1, 2),
+  3,
+);
 /** Base manual flight speed (px/s); AI pilots may exceed it by up to 15%. */
 export const PLAYER_SPEED = 370;
 
@@ -64,6 +97,8 @@ export const EVENTS = {
   PERK_CHOICES: 'kb:perk-choices',
   ACT_CHOICE: 'kb:act-choice',
   REVIVE_PROMPT: 'kb:revive-prompt',
+  /** V2 #8: per-act manual difficulty stance prompt. */
+  PREFERENCE_PROMPT: 'kb:preference-prompt',
 } as const;
 
 export const STORAGE_KEY = 'karman-breach-save-v1';
@@ -104,6 +139,14 @@ export function resolveDifficulty(value?: string | null): Difficulty {
 
 export const FONT = '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif';
 export const MONO = '"JetBrains Mono", "Cascadia Code", "Consolas", "Courier New", monospace';
+
+/** Apply TEXT_RESOLUTION to every Text already added to a scene (call once after building UI). */
+export function applyTextResolution(scene: { children: { list: unknown[] } }): void {
+  for (const child of scene.children.list) {
+    const t = child as { type?: string; setResolution?: (r: number) => unknown };
+    if (t.type === 'Text' && typeof t.setResolution === 'function') t.setResolution(TEXT_RESOLUTION);
+  }
+}
 
 export const DEPTHS = DEPTH;
 

@@ -22,6 +22,20 @@
     <meta name="apple-mobile-web-app-title" content="卡门线突围" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <title>卡门线突围 · KARMAN BREACH | 官方网站</title>
+    <!-- Critical anti-white-screen paint (#11): never flash a white default background. -->
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #02030c;
+      }
+      #game-root,
+      #app,
+      #stage-frame,
+      #game-container {
+        background: #02030c !important;
+      }
+    </style>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23070b1c'/%3E%3Cpath d='M32 8 46 44 32 37 18 44Z' fill='%234ff3ff'/%3E%3Cpath d='M32 8 32 37 18 44Z' fill='%23a78bfa'/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>

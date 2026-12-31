@@ -6,6 +6,9 @@ import {
   EVENTS,
   GAME_HEIGHT,
   GAME_WIDTH,
+  SAFE_BOTTOM,
+  SAFE_TOP,
+  VIEW_RESIZE_EVENT,
   clamp,
   radToDeg,
   type Difficulty,
@@ -19,7 +22,7 @@ import { Player } from '../entities/Player';
 import { Boss } from '../entities/Boss';
 import { MiniBoss } from '../entities/MiniBoss';
 import { BountyShip, type BountyKind } from '../entities/BountyShip';
-import { Bullet, type HomingTarget } from '../entities/Bullet';
+import { Bullet, type BulletClusterSpec, type HomingTarget } from '../entities/Bullet';
 import { Pickup } from '../entities/Pickup';
 import { BulletPool } from '../pools/BulletPool';
 import { PickupPool } from '../pools/PickupPool';
@@ -30,7 +33,7 @@ import { ShadowSystem } from '../systems/ShadowSystem';
 import { StageDirector } from '../systems/StageDirector';
 import { audio } from '../systems/AudioManager';
 import { storage, type GameMode } from '../systems/Storage';
-import { aiDirector, DIFFICULTY_SPECS, MEDAL_VALUES, type DifficultyMode, type EnemyDropContext } from '../systems/AIDirector';
+import { aiDirector, DIFFICULTY_SPECS, ENEMY_MISSILE_MAX_LIFE_MS, ENEMY_MISSILE_MAX_SPEED, ENEMY_MISSILE_MAX_TURN, MEDAL_VALUES, type DifficultyMode, type EnemyDropContext } from '../systems/AIDirector';
 import { LootSystem } from '../systems/LootSystem';
 import { SupportSystem } from '../systems/SupportSystem';
 import { TacticalPilot, type PilotOutput } from '../systems/TacticalPilot';
@@ -59,6 +62,7 @@ import type {
   BannerPayload,
   HudState,
   PerkChoicePayload,
+  PreferencePromptPayload,
   ResultData,
   RevivePromptPayload,
 } from '../uiTypes';
@@ -160,11 +164,19 @@ export interface BeamHazard {
   sourceGetter?: () => { x: number; y: number } | null;
   /** 'lava' renders an environmental emitter housing so it reads as a hazard column, not a boss laser. */
   kind?: 'laser' | 'lava';
+  /**
+   * 扫射激光 Sweeping laser: after the warning the beam oscillates slowly
+   * ±ampDeg around baseDeg (deg/s). x2/y2 are recomputed every frame from the
+   * live source, so the hit segment always matches the rendered beam and the
+   * swing stays slow enough (25..40° arc) to leave walkable gaps everywhere.
+   */
+  sweep?: { baseDeg: number; ampDeg: number; speedDegPerSec: number; len: number };
 }
 
 export interface BeamSpawnOptions {
   sourceGetter?: () => { x: number; y: number } | null;
   kind?: 'laser' | 'lava';
+  sweep?: { baseDeg: number; ampDeg: number; speedDegPerSec: number; len: number };
 }
 
 interface LavaVent {
@@ -251,6 +263,8 @@ export class GameScene extends Phaser.Scene {
   private resumeData: CheckpointData | null = null;
   private pendingPerkChoices: PerkChoicePayload | null = null;
   private pendingActChoice: ActChoicePayload | null = null;
+  /** V2 #8: legacy QA harness gate (?debug=1 / ?pref=skip auto-picks AI 维持). */
+  private skipPreferencePrompt = false;
   private autoShieldTimer = 0;
   private atmoTimer = 0;
   private arcs: LightningArc[] = [];
@@ -259,6 +273,12 @@ export class GameScene extends Phaser.Scene {
   private arcGfx!: Phaser.GameObjects.Graphics;
   private miniBossWarned = false;
   private lastDirectorPhase: ActPhaseId | '' = '';
+
+  // ---- V2 #7 blitz squad state ----
+  private blitzGfx!: Phaser.GameObjects.Graphics;
+  private blitzWarnUntil = 0;
+  private blitzWarnSide: -1 | 0 | 1 = 0;
+  private blitzSquad: { left: number; deadline: number; rewardPending: boolean } | null = null;
 
   private normalBulletKey = '';
   private heavyBulletKey = '';
@@ -306,6 +326,9 @@ export class GameScene extends Phaser.Scene {
   init(data: GameStartData = {}): void {
     const params = new URLSearchParams(window.location.search);
     const urlPreset = params.get('preset');
+    // V2 #8: automated QA harnesses (?debug=1 / ?pref=skip) bypass the stance
+    // window (and do NOT record a stance) so legacy flows stay deterministic.
+    this.skipPreferencePrompt = params.has('debug') || params.get('pref') === 'skip';
     const wantResume = !!data.resumeCheckpoint || params.get('resume') === '1';
     const resume = wantResume ? loadCheckpointData() : null;
     this.resumeData = resume;
@@ -450,6 +473,11 @@ export class GameScene extends Phaser.Scene {
     this.arcGfx = this.add.graphics().setDepth(DEPTH.EXPLOSION + 3).setBlendMode(Phaser.BlendModes.ADD);
     this.autopilotGfx = this.add.graphics().setDepth(DEPTH.OVERLAY - 4).setBlendMode(Phaser.BlendModes.ADD);
     this.autopilotGfxDirty = false;
+    // V2 #7: red edge-arrow overlay for blitz squad radio warnings.
+    this.blitzGfx = this.add.graphics().setDepth(DEPTH.OVERLAY - 5).setBlendMode(Phaser.BlendModes.ADD);
+    this.blitzWarnUntil = 0;
+    this.blitzWarnSide = 0;
+    this.blitzSquad = null;
 
     // High-visibility red alert overlay for body hits (alpha 0.65 -> 0 over 350ms).
     this.hitAlertRect = this.add
@@ -484,6 +512,7 @@ export class GameScene extends Phaser.Scene {
       this.player.bombs = resume.bombs;
       this.player.bombCharge = resume.bombCharge;
       this.player.shield = resume.shield;
+      this.player.refreshShieldTtl(this.time.now);
       this.player.updateShieldVisual();
       this.perks.deserialize(resume.perks);
       this.lootSystem.restoreLifeShards(resume.lifeShards);
@@ -496,6 +525,7 @@ export class GameScene extends Phaser.Scene {
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
     this.game.events.on(Phaser.Core.Events.BLUR, this.handleBlur, this);
+    this.game.events.on(VIEW_RESIZE_EVENT, this.onViewResize, this);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
     this.input.keyboard?.on('keydown-E', this.onAutopilotKey, this);
 
@@ -551,11 +581,20 @@ export class GameScene extends Phaser.Scene {
     if (this.miniBoss) this.miniBoss.cleanup();
     this.clearBounties();
     this.clearHazardsState();
+    this.clearBlitzState();
     this.introDelayTimer?.remove(false);
     this.introDelayTimer = null;
     this.stageAdvanceTimer?.remove(false);
     this.stageAdvanceTimer = null;
     this.clearBossDeathTimers();
+  }
+
+  /** V2 #7: full blitz squad / warning reset (stage change, act change, clear). */
+  private clearBlitzState(): void {
+    this.blitzWarnUntil = 0;
+    this.blitzWarnSide = 0;
+    this.blitzSquad = null;
+    if (this.blitzGfx) this.blitzGfx.clear();
   }
 
   private clearBossDeathTimers(): void {
@@ -864,7 +903,9 @@ export class GameScene extends Phaser.Scene {
     const cfg = this.stageCfg.boss;
     const ot = this.run.overtimeLevel;
     const baseHp = (cfg.hp * 0.42 + 26 + (this.run.actNumber - 1) * 14) * (1 + 0.22 * ot);
-    const hp = baseHp * this.enemyHpMul();
+    // AI artillery: mini-boss persistence is dynamically regulated
+    // (liveSkill × flow phase × difficulty × per-act stance).
+    const hp = baseHp * this.enemyHpMul() * aiDirector.artillery.bossHpMult;
     this.clearRemainingEnemies();
     this.clearEnemyBulletsToSparks();
     this.clearHazardsState();
@@ -880,7 +921,7 @@ export class GameScene extends Phaser.Scene {
     this.audio.playSfx('warning');
     this.fx.shake(180, 0.006);
     this.fx.pulseRing(GAME_WIDTH / 2, 190, def.accent, 0.3, 4.0, 640, 0.8);
-    this.miniBoss.setup(def, cfg.texture, hp, ot, this.run.actNumber);
+    this.miniBoss.setup(def, hp, ot, this.run.actNumber);
     this.lastHudSig = '';
     this.emitHud(true);
   }
@@ -955,7 +996,12 @@ export class GameScene extends Phaser.Scene {
   /* ---- Roguelike perk 3-choice ---- */
 
   private openPerkChoice(): void {
-    const choices = this.perks.rollChoices(3, { actNumber: this.run.actNumber, overtimeLevel: this.run.overtimeLevel });
+    const choices = this.perks.rollChoices(3, {
+      actNumber: this.run.actNumber,
+      overtimeLevel: this.run.overtimeLevel,
+      // V2 #8: "提高挑战" stance significantly raises rare/epic card weights.
+      biasRare: aiDirector.perkRareWeightMult(),
+    });
     if (choices.length === 0) {
       this.afterPerkSelected();
       return;
@@ -995,7 +1041,41 @@ export class GameScene extends Phaser.Scene {
     this.afterPerkSelected();
   }
 
-  private afterPerkSelected(): void {
+  /**
+   * V2 #8: after every act mini-boss + perk pick the player states a difficulty
+   * stance; the choice feeds the AI director's per-act modifiers and is persisted
+   * into DirectorProfile.playerPreferenceBias (localStorage) across runs.
+   */
+  private openPreferencePrompt(): void {
+    if (this.skipPreferencePrompt) {
+      // QA / debug: keep legacy deterministic flows, without recording a stance.
+      this.continueAfterPreference();
+      return;
+    }
+    const payload: PreferencePromptPayload = {
+      actNumber: this.run.actNumber,
+      overtimeLevel: this.run.overtimeLevel,
+      mults: { lower: 0.85, maintain: 1.0, raise: 1.35 },
+    };
+    this.modalOpen = true;
+    this.input.enabled = false;
+    this.events.emit(EVENTS.PREFERENCE_PROMPT, payload);
+    this.scene.pause();
+  }
+
+  /** Called by HUDScene after the player picked a stance card. */
+  onPreferencePicked(choice: 'lower' | 'maintain' | 'raise'): void {
+    aiDirector.notePreference(choice);
+    const toastText = choice === 'lower'
+      ? `AI 已收到：下一幕敌方强度 −15% · 补给提升 · 积分倍率 ×0.85（已写入导演档案）`
+      : choice === 'raise'
+        ? `勇敢者的选择：下一幕突袭更频繁 · 强化阶梯上探 · 稀有卡/觉醒充能提升 · 积分倍率 ×1.35（已写入导演档案）`
+        : 'AI 导演继续递归调控 · 积分倍率 ×1.0（已写入导演档案）';
+    this.events.emit(EVENTS.TOAST, { text: toastText, color: choice === 'raise' ? '#ff8a6a' : choice === 'lower' ? '#5cff9d' : '#7ef5ff' });
+    this.continueAfterPreference();
+  }
+
+  private continueAfterPreference(): void {
     if (this.run.actNumber >= this.run.guaranteedActs) {
       this.openActChoice();
       return;
@@ -1005,6 +1085,10 @@ export class GameScene extends Phaser.Scene {
     aiDirector.onActStart(nextAct, this.run.overtimeLevel);
     this.saveCheckpoint('act-start');
     this.startAct(nextAct, this.run.overtimeLevel, { skipAiActStart: true });
+  }
+
+  private afterPerkSelected(): void {
+    this.openPreferencePrompt();
   }
 
   /* ---- Overtime / Final Boss choice ---- */
@@ -1310,9 +1394,12 @@ export class GameScene extends Phaser.Scene {
     return this.run.exDoubled ? 2 : 1;
   }
 
-  /** Global score multiplier: EX doubling × overtime (+0.5× per OT act) × Risk/Reward perk. */
+  /** Global score multiplier: EX doubling × overtime (+0.5× per OT act) × Risk/Reward perk × V2 stance bias. */
   scoreMulTotal(): number {
-    return this.stageScoreMul() * overtimeScoreMult(this.run.overtimeLevel) * (this.perks?.effects.scoreMult ?? 1);
+    return this.stageScoreMul()
+      * overtimeScoreMult(this.run.overtimeLevel)
+      * (this.perks?.effects.scoreMult ?? 1)
+      * aiDirector.actScoreBiasMult();
   }
 
   private comboMultiplier(): number {
@@ -1451,6 +1538,16 @@ export class GameScene extends Phaser.Scene {
       y = wave.y ?? 795;
       opts.runwayX = x;
       opts.y = y;
+    } else if (kind === 'fortress') {
+      // V2 ground fortress: anchors at the altitude the director scheduled.
+      y = wave.y ?? -96;
+      if (opts.targetY === undefined) opts.targetY = 170 + Math.floor(Math.random() * 90);
+      x = clamp(x, 80, GAME_WIDTH - 80);
+    } else if (kind === 'laserEmitter') {
+      y = wave.y ?? -76;
+      x = clamp(x, 60, GAME_WIDTH - 60);
+    } else if (kind === 'blitz') {
+      y = wave.y ?? -60;
     } else {
       x = clamp(x, 26, GAME_WIDTH - 26);
       if (kind === 'meteor') y = wave.y ?? -48;
@@ -1462,7 +1559,7 @@ export class GameScene extends Phaser.Scene {
   private getEnemyStatsSafe(kind: StageWave['kind']) {
     // Avoid importing the full stats table at the top: lookup is only used for `air`.
     const airKinds = new Set([
-      'scout', 'interceptor', 'bomber', 'gunship', 'drone', 'transport', 'stealth', 'runwayPlane', 'meteor', 'seeker',
+      'scout', 'interceptor', 'bomber', 'gunship', 'drone', 'transport', 'stealth', 'runwayPlane', 'meteor', 'seeker', 'blitz',
     ]);
     return { air: airKinds.has(kind) };
   }
@@ -1473,7 +1570,9 @@ export class GameScene extends Phaser.Scene {
     if (!e) return null;
     const mods = aiDirector.modifiers;
     const fx = this.perks?.effects;
-    const eliteEligible = kind !== 'commTower' && kind !== 'valve' && kind !== 'oilTank' && kind !== 'meteor';
+    const eliteEligible = kind !== 'commTower' && kind !== 'valve' && kind !== 'oilTank' && kind !== 'meteor'
+      // V2 ground arms & blitz raiders carry their own identity instead of the generic elite roll.
+      && kind !== 'fortress' && kind !== 'missileTruck' && kind !== 'laserEmitter' && kind !== 'blitz';
     const elite = eliteEligible && (aiDirector.rollElite() || Math.random() < (fx?.eliteChanceBonus ?? 0));
     const hpScale = this.enemyHpMul() * mods.enemyHpMult * (fx?.enemyHpMult ?? 1) * (elite ? 1.45 : 1);
     e.configure(kind, x, y, opts, hpScale, 1);
@@ -1482,7 +1581,124 @@ export class GameScene extends Phaser.Scene {
       e.setScale(1.14);
       this.fx.pulseRing(x, y, 0xffd76a, 0.12, 0.62, 260, 0.62);
     }
+    // ---- V2 #6: AI-assigned weapon reinforcement tier for enemy fighters ----
+    if (kind === 'scout' || kind === 'interceptor' || kind === 'bomber' || kind === 'gunship' || kind === 'stealth') {
+      const tier = aiDirector.assignEnemyTier();
+      if (tier > 1) e.applyWeaponTier(tier);
+    } else if (kind === 'blitz' && opts.blitzLeader) {
+      e.applyWeaponTier(aiDirector.assignEnemyTier(2));
+    }
+    // ---- V2 #9: AI-regulated hex shields (fortress always; elites by chance; blitz leader) ----
+    if (kind === 'fortress') {
+      e.attachShield(aiDirector.enemyShieldHp('fortress'), aiDirector.enemyShieldTtlMs(), 0xffc857);
+    } else if (kind === 'blitz' && opts.blitzLeader) {
+      e.attachShield(aiDirector.enemyShieldHp('blitz'), aiDirector.enemyShieldTtlMs(), 0xff4fd8);
+    } else if (elite && Math.random() < aiDirector.enemyEliteShieldChance()) {
+      e.attachShield(aiDirector.enemyShieldHp('elite'), aiDirector.enemyShieldTtlMs(), 0xffc857);
+    }
     return e;
+  }
+
+  /**
+   * V2 opening soft-start: during the first 20s of act 1 every enemy fire
+   * cadence is stretched so hard mode can no longer melt the player at 33s.
+   */
+  softFireRateMul(): number {
+    if (this.run.mode === 'bossRush') return 1;
+    if (this.run.actNumber === 1 && !this.bossSpawned) {
+      const t = this.director.actTimeMs;
+      if (t < 20000) return 0.74 + 0.26 * (t / 20000);
+    }
+    return 1;
+  }
+
+  /** Homing target provider for ENEMY projectiles: only the player (never enemies/bosses). */
+  readonly playerHomingTarget = (): { x: number; y: number } | null => {
+    if (this.player.dead || this.run.gameOver) return null;
+    return { x: this.player.x, y: this.player.y };
+  };
+
+  /**
+   * V2 per-stage laser accent so the laser emitter reads differently on every map.
+   */
+  private laserColor(): number {
+    switch (this.stageCfg.theme.id) {
+      case 'stage1_desert': return 0xff8a3c;
+      case 'stage2_jungle': return 0x8dff6a;
+      case 'stage3_base': return 0xffd24a;
+      case 'stage4_ocean': return 0x5fd0ff;
+      case 'stage5_arctic': return 0xbfefff;
+      case 'stage6_volcano': return 0xff5a2a;
+      case 'stage7_city': return 0xff4fd8;
+      case 'stage8_space': return 0xc06bff;
+      case 'stageEX_sky': return 0xffd76a;
+      default: return 0xff5a3a;
+    }
+  }
+
+  /** V2 ground laser emitter: 0.9s thin warning line, then a muzzle-anchored beam. */
+  spawnEnemyLaser(src: Enemy, warnMs = 900, activeMs = 620, width = 10): void {
+    if (this.beams.length >= 14) return;
+    this.spawnEnemyBeam(src.x, src.y + 16, src.x, GAME_HEIGHT, warnMs, activeMs, width, this.laserColor(), {
+      sourceGetter: () => (src.active && !src.dying ? { x: src.x, y: src.y + 16 } : null),
+      kind: 'laser',
+    });
+    this.audio.playSfx('enemyShoot');
+  }
+
+  /**
+   * V2 #5: slow AI-regulated homing missile launched by the missile truck.
+   * Turn rate = base × enemyMissileTurnRateMult, hard-capped by
+   * ENEMY_MISSILE_MAX_TURN and always under player speed → dodgeable by movement.
+   */
+  enemyHomingMissile(x: number, y: number): void {
+    this.enemyHomingShot(x, y, 90 + (Math.random() - 0.5) * 34, 150, {
+      turnBase: 0.85,
+      accel: 14,
+      maxLife: ENEMY_MISSILE_MAX_LIFE_MS,
+      radius: 6.5,
+      frame: 'eb_missile',
+      muzzle: 0xffb347,
+    });
+  }
+
+  /** Generic enemy homing projectile (T2 micro-tracking shots + missile-truck salvoes). */
+  enemyHomingShot(
+    x: number,
+    y: number,
+    angleDeg: number,
+    speed: number,
+    style: { turnBase?: number; accel?: number; maxLife?: number; radius?: number; frame?: string; muzzle?: number; delayMs?: number; driftAngVel?: number } = {},
+  ): void {
+    if (!this.canSpawnEnemyBullets(1)) return;
+    const a = (angleDeg * Math.PI) / 180;
+    const cappedSpeed = Math.min(speed, ENEMY_MISSILE_MAX_SPEED);
+    const turn = Math.min(ENEMY_MISSILE_MAX_TURN, (style.turnBase ?? 0.8) * aiDirector.modifiers.enemyMissileTurnRateMult);
+    const b = this.enemyBullets.spawn({
+      owner: 'enemy',
+      x,
+      y,
+      vx: Math.cos(a) * cappedSpeed,
+      vy: Math.sin(a) * cappedSpeed,
+      damage: 1,
+      frame: style.frame ?? 'eb_missile',
+      radius: style.radius ?? 6.5,
+      homing: true,
+      turnRate: turn,
+      targetGetter: this.playerHomingTarget,
+      isMissile: true,
+      alignToVelocity: true,
+      accel: style.accel ?? 14,
+      maxLife: style.maxLife ?? ENEMY_MISSILE_MAX_LIFE_MS,
+      blend: Phaser.BlendModes.NORMAL,
+      // 延迟锁定: flung outward unarmed (blinking red), then slow tracking.
+      homingDelayMs: style.delayMs ?? 0,
+      angVel: style.driftAngVel ?? 0,
+    });
+    if (b) {
+      this.fx.spawnMuzzleFlash(x, y, angleDeg, 0.7, style.muzzle ?? 0xffb347);
+      this.audio.playSfx('missile');
+    }
   }
 
   activeEnemyCount(): number {
@@ -1528,15 +1744,38 @@ export class GameScene extends Phaser.Scene {
     angleDeg: number,
     speed: number,
     heavy = false,
-    extra?: { angVel?: number; accel?: number; radiusScale?: number },
+    extra?: {
+      angVel?: number;
+      accel?: number;
+      radiusScale?: number;
+      homing?: boolean;
+      turnRate?: number;
+      maxLife?: number;
+      /** Boss-arsenal extensions (texture override + weapon behaviours). */
+      frame?: string;
+      spin?: number;
+      tint?: number;
+      alignToVelocity?: boolean;
+      isMissile?: boolean;
+      sine?: { amp: number; freq: number; phase: number };
+      homingDelayMs?: number;
+      boomerangAtAge?: number;
+      trailColor?: number;
+      trailMs?: number;
+      cluster?: BulletClusterSpec;
+    },
   ): Bullet | null {
     if (!this.canSpawnEnemyBullets(1)) return null;
     const a = (angleDeg * Math.PI) / 180;
     const sp = speed * this.enemyBulletSpeedMul() * aiDirector.modifiers.bulletSpeedMult;
-    const frame = heavy ? this.heavyBulletKey : this.normalBulletKey;
+    const frame = extra?.frame ?? (heavy ? this.heavyBulletKey : this.normalBulletKey);
     // Arcade golden rule: hitbox is ~0.68x the solid white core radius (never includes outer glow/halo).
-    const hitRadius = (heavy ? 8.5 : 5.6) * 0.68;
+    const hitRadius = (heavy ? 8.5 : 5.6) * 0.68 * (extra?.radiusScale ?? 1);
     const scale = extra?.radiusScale ?? 1;
+    const homing = extra?.homing === true;
+    const turn = homing
+      ? Math.min(ENEMY_MISSILE_MAX_TURN, (extra?.turnRate ?? 0.8) * aiDirector.modifiers.enemyMissileTurnRateMult)
+      : 0;
     const b = this.enemyBullets.spawn({
       owner: 'enemy',
       x,
@@ -1550,9 +1789,22 @@ export class GameScene extends Phaser.Scene {
       scaleY: scale,
       angVel: extra?.angVel,
       accel: extra?.accel,
+      homing,
+      turnRate: turn,
+      targetGetter: homing ? this.playerHomingTarget : undefined,
       blend: Phaser.BlendModes.NORMAL,
       isHeavy: heavy,
-      maxLife: 11000,
+      maxLife: extra?.maxLife ?? 11000,
+      spin: extra?.spin,
+      tint: extra?.tint,
+      alignToVelocity: extra?.alignToVelocity,
+      isMissile: extra?.isMissile,
+      sine: extra?.sine,
+      homingDelayMs: extra?.homingDelayMs,
+      boomerangAtAge: extra?.boomerangAtAge,
+      trailColor: extra?.trailColor,
+      trailMs: extra?.trailMs,
+      cluster: extra?.cluster,
     });
     if (b && this.lootSystem.isChronoActive()) b.setTimeScale(0.5);
     return b;
@@ -1561,7 +1813,11 @@ export class GameScene extends Phaser.Scene {
   enemyAimedFan(x: number, y: number, count: number, spreadDeg: number, speed: number, heavy = false): void {
     if (!this.canSpawnEnemyBullets(count)) return;
     const p = this.player;
-    const base = radToDeg(Math.atan2(p.y - y, p.x - x));
+    // V2 #5: AI-regulated aim scatter — struggling players see ±10~18° wild spray
+    // (near misses instead of guaranteed hits), dominators face ±2~5° precision.
+    const scatter = aiDirector.modifiers.aimScatterDeg;
+    const jitter = (Math.random() - 0.5) * 2 * scatter;
+    const base = radToDeg(Math.atan2(p.y - y, p.x - x)) + jitter;
     for (let i = 0; i < count; i++) {
       const t = count === 1 ? 0.5 : i / (count - 1);
       this.enemyShot(x, y, base + (t - 0.5) * spreadDeg, speed, heavy);
@@ -1625,6 +1881,115 @@ export class GameScene extends Phaser.Scene {
     this.audio.playSfx('enemyShoot');
   }
 
+  /* ---------------------------------------------------------------- */
+  /*  Boss-arsenal weapon library (5 distinct dodge experiences)       */
+  /* ---------------------------------------------------------------- */
+
+  /** 子母分裂弹: heavy shell that bursts into 6 starlets after splitDist px. */
+  enemyClusterShell(x: number, y: number, angleDeg: number, speed: number, splitDist: number, tint?: number): Bullet | null {
+    const b = this.enemyShot(x, y, angleDeg, speed, true, {
+      frame: 'eb_cluster_shell',
+      radiusScale: 1.05,
+      isMissile: true,
+      cluster: { splitDist: Math.max(120, splitDist), count: 6, frame: 'eb_starlet', speed: 168, tint },
+      maxLife: 9000,
+    });
+    if (b) this.audio.playSfx('enemyShoot');
+    return b;
+  }
+
+  /** 正弦波纹光带: glowing orb that snakes along a sine trajectory. */
+  enemySineShot(x: number, y: number, angleDeg: number, speed: number, amp: number, freqRad: number, phase: number, tint?: number): Bullet | null {
+    const b = this.enemyShot(x, y, angleDeg, speed, false, {
+      frame: 'eb_ribbon',
+      radiusScale: 0.92,
+      tint,
+      sine: { amp: clamp(amp, 12, 90), freq: clamp(freqRad, 2, 12), phase },
+      trailColor: tint ?? 0x7ef5ff,
+      trailMs: 70,
+      maxLife: 9000,
+    });
+    return b;
+  }
+
+  /** 回旋能量飞刃: spinning blade that curves back toward its launch origin. */
+  enemyBlade(x: number, y: number, angleDeg: number, speed: number, tint?: number, boomerangAtAge = 620): Bullet | null {
+    const b = this.enemyShot(x, y, angleDeg, speed, false, {
+      frame: 'eb_blade',
+      radiusScale: 0.78,
+      tint,
+      spin: 7.2,
+      boomerangAtAge,
+      trailColor: tint ?? 0xc4b5fd,
+      trailMs: 46,
+      maxLife: 4200,
+    });
+    if (b) this.audio.playSfx('enemyShoot');
+    return b;
+  }
+
+  /** 冰锥/能量长枪齐射: fast aligned lances with accent-coloured trails. */
+  enemyLanceVolley(x: number, y: number, count: number, spreadDeg: number, speed: number, tint?: number): void {
+    if (!this.canSpawnEnemyBullets(count)) return;
+    const p = this.player;
+    const base = (Math.atan2(p.y - y, p.x - x) * 180) / Math.PI;
+    for (let i = 0; i < count; i++) {
+      const t = count === 1 ? 0.5 : i / (count - 1);
+      this.enemyShot(x, y, base + (t - 0.5) * spreadDeg, speed, false, {
+        frame: 'eb_lance',
+        radiusScale: 0.72,
+        alignToVelocity: true,
+        tint,
+        trailColor: tint ?? 0x9fe8ff,
+        trailMs: 42,
+        maxLife: 6000,
+      });
+    }
+    this.enemyMuzzleFlash(x, y, base, false);
+    this.audio.playSfx('enemyShoot');
+  }
+
+  /** 延迟锁定导弹群: flung outward left/right, blinks red, then slow homing. */
+  enemyBossMissileSalvo(x: number, y: number, angleDeg: number, speed: number, delayMs: number, turnBase: number, driftSign: number): void {
+    this.enemyHomingShot(x, y, angleDeg, speed, {
+      turnBase,
+      delayMs: Math.max(0, delayMs),
+      // unarmed outward drift so the fling reads clearly before acquisition
+      driftAngVel: 0.55 * driftSign,
+      accel: 0,
+      maxLife: ENEMY_MISSILE_MAX_LIFE_MS,
+    });
+  }
+
+  /** 子母分裂弹 mid-flight burst: shell flashes and cracks into 6 starlets. */
+  splitEnemyCluster(shell: Bullet): void {
+    const spec = shell.cluster;
+    const x = shell.x;
+    const y = shell.y;
+    const tint = spec?.tint;
+    const count = Math.max(4, spec?.count ?? 6);
+    const frame = spec?.frame ?? 'eb_starlet';
+    const speed = spec?.speed ?? 168;
+    //爆闪裂解: white-hot flash + accent shock ring, then the radial starlets.
+    this.fx.hitSpark(x, y, 0xffe8b0, 5);
+    this.fx.pulseRing(x, y, tint ?? 0xffb347, 0.14, 1.7, 320, 0.8);
+    this.fx.spawnExplosion(x, y, 0.55, false, tint ?? 0xffb347, true);
+    this.audio.playSfx('enemyShoot');
+    // Strict soft-cap compliance: never exceed the global active enemy bullet budget.
+    const room = Math.min(count, Math.max(0, aiDirector.enemyBulletCap - this.enemyBullets.countActive()));
+    for (let i = 0; i < room; i++) {
+      const a = i * (360 / count) + Phaser.Math.Between(0, 360 / count);
+      this.enemyShot(x, y, a, speed, false, {
+        frame,
+        radiusScale: 0.62,
+        spin: 5.5,
+        tint,
+        maxLife: 6500,
+      });
+    }
+    shell.deactivate();
+  }
+
   spawnEnemyBeam(
     x1: number,
     y1: number,
@@ -1641,6 +2006,7 @@ export class GameScene extends Phaser.Scene {
       x1, y1, x2, y2, width, warnMs, activeMs, age: 0, color, hit: false,
       sourceGetter: opts?.sourceGetter,
       kind: opts?.kind ?? 'laser',
+      sweep: opts?.sweep,
     });
   }
 
@@ -1713,7 +2079,8 @@ export class GameScene extends Phaser.Scene {
   private spawnBossNow(): void {
     if (this.run.gameOver || this.stageClearActive) return;
     const cfg = this.stageCfg.boss;
-    this.boss.setup(cfg, this.bossHpMul());
+    // AI artillery: final-boss HP is dynamically regulated as well.
+    this.boss.setup(cfg, this.bossHpMul() * aiDirector.artillery.bossHpMult);
     this.bossStartMs = this.run.timeMs;
     this.bossReady = false;
     this.fx.pulseRing(GAME_WIDTH / 2, 180, cfg.accent, 0.3, 4.5, 720, 0.85);
@@ -1758,14 +2125,32 @@ export class GameScene extends Phaser.Scene {
 
     const waves = cinematic ? 7 : 5;
     const span = cinematic ? 660 : 600;
+    // Unique themed death palette per boss (falls back to the bullet accent).
+    const deathColor = cfg.deathColor ?? cfg.accent;
     for (let i = 0; i < waves; i++) {
       const delay = (span / (waves - 1)) * i;
       const t = this.time.delayedCall(delay, () => {
         if (this.run.gameOver) return;
         const ox = Phaser.Math.Between(-72, 72);
         const oy = Phaser.Math.Between(-52, 52);
-        this.fx.spawnExplosion(boss.x + ox, boss.y + oy, 1.6 + Math.random() * 1.1, false, cfg.accent);
-        this.fx.pulseRing(boss.x + ox * 0.4, boss.y + oy * 0.4, cfg.accent, 0.2, 2.3, 440, 0.6);
+        this.fx.spawnExplosion(boss.x + ox, boss.y + oy, 1.6 + Math.random() * 1.1, false, deathColor);
+        this.fx.pulseRing(boss.x + ox * 0.4, boss.y + oy * 0.4, deathColor, 0.2, 2.3, 440, 0.6);
+        // 连环子爆炸: theme-coloured secondary detonations drift outward.
+        if (i >= 2) {
+          for (let k = 0; k < 2; k++) {
+            this.time.delayedCall(90 + k * 80, () => {
+              if (this.run.gameOver) return;
+              this.fx.spawnExplosion(
+                boss.x + Phaser.Math.Between(-110, 110),
+                boss.y + Phaser.Math.Between(-70, 70),
+                0.7 + Math.random() * 0.5,
+                false,
+                deathColor,
+                true,
+              );
+            });
+          }
+        }
         if (i % 2 === 0) this.audio.playSfx('explosion');
         if (i === waves - 1) this.audio.playSfx('bossExplosion');
       });
@@ -1960,6 +2345,26 @@ export class GameScene extends Phaser.Scene {
       this.onValveDestroyed(e);
       this.fx.spawnExplosion(x, y, 1.5, true, 0x8fe8ff);
       this.audio.playSfx('valve');
+    } else if (kind === 'fortress') {
+      // V2 #4: ground fortress falls — permanent blast crater + rich rewards.
+      this.fx.spawnExplosion(x, y, 2.6, false, 0xff8a3c);
+      this.fx.spawnCrater(x, y, 1.9);
+      this.fx.whiteFlash(0.2, 170);
+      this.fx.shake(320, 0.014);
+      this.audio.playSfx('bossExplosion');
+      this.fx.popupText(x, y - 34, '地面堡垒摧毁!', '#ff8a5c', 20);
+      this.events.emit(EVENTS.TOAST, { text: '地面堡垒已摧毁 · 留下永久弹坑 · 掉落丰厚奖励！', color: '#ff8a5c' });
+      this.pickups.spawn('CRYSTAL_WEAPON', x, y - 8);
+      this.pickups.spawn('MEDAL', x - 24, y + 6, { value: 400 });
+      this.pickups.spawn('MEDAL', x + 24, y + 6, { value: 400 });
+    } else if (kind === 'missileTruck') {
+      this.fx.spawnExplosion(x, y, 1.6, true, 0x9dff3c);
+      this.audio.playSfx('explosion');
+    } else if (kind === 'blitz') {
+      this.fx.spawnExplosion(x, y, 1.3, false, 0xff5a3c);
+      this.fx.pulseRing(x, y, 0xffd76a, 0.14, 1.5, 340, 0.75);
+      this.audio.playSfx('explosion');
+      this.onBlitzDestroyed(x, y);
     } else if (kind === 'gunship') {
       this.fx.spawnExplosion(x, y, 1.9, false, 0xf0a45a);
       this.audio.playSfx('explosion');
@@ -2019,7 +2424,143 @@ export class GameScene extends Phaser.Scene {
     if (!silent && e.kind === 'commTower') {
       this.events.emit(EVENTS.TOAST, { text: '加密通信塔已撤离 · 隐藏分支未解锁', color: '#8aa2bd' });
     }
+    // V2 #7: an escaped blitz raider thins the squad (no squad-wipe reward).
+    if (e.kind === 'blitz' && this.blitzSquad && this.blitzSquad.rewardPending) {
+      this.blitzSquad.left -= 1;
+      if (this.blitzSquad.left <= 0) {
+        this.blitzSquad.rewardPending = false;
+        this.blitzSquad = null;
+      }
+    }
     e.deactivate();
+  }
+
+  /* ================================================================ */
+  /*  V2 #7 Blitz Squad (AI-directed raiding force)                    */
+  /* ================================================================ */
+
+  /**
+   * Director-scheduled blitz raid: red edge arrows + radio warning first, then
+   * 3~5 red-gold swept-wing raiders cut in at 1.45~1.75× flight speed, spray a
+   * fast but clearly gapped volley and exit. Wiping the whole squad inside the
+   * window grants big score + guaranteed rare supplies / support beacons.
+   */
+  triggerBlitzSquad(): void {
+    if (this.run.gameOver || this.stageClearActive || this.bossSpawned || this.miniBoss.isAlive) return;
+    if (this.blitzSquad && this.blitzSquad.left > 0) return; // one squad at a time
+    const roll = Math.random();
+    const dir: -1 | 0 | 1 = roll < 0.4 ? -1 : roll < 0.8 ? 1 : 0;
+    // 1.45×~1.75× of the 215 px/s raider base → ~312~376 px/s (dodgeable, player is 370).
+    const speed = 215 * (1.45 + Math.random() * 0.30);
+    const bias = aiDirector.actBias;
+    const count = bias === 'raise' ? 5 : bias === 'lower' ? 3 : 3 + (Math.random() < 0.5 ? 1 : 0);
+    this.blitzWarnSide = dir;
+    this.blitzWarnUntil = this.time.now + 1250;
+    this.blitzSquad = { left: count, deadline: this.time.now + 16000, rewardPending: true };
+    aiDirector.noteBlitzTriggered();
+    this.events.emit(EVENTS.RADIO_BANNER, {
+      callsign: 'HOSTILE RADAR',
+      detail: '⚠ 突袭部队接近！红金掠翼编队高速切入',
+      color: '#ff4d5e',
+    });
+    this.events.emit(EVENTS.TOAST, { text: '⚠ 突袭部队接近！限时全歼可获大额积分与稀有补给', color: '#ff6a7a' });
+    this.audio.playSfx('warning');
+    this.audio.playSfx('radioCall');
+    this.fx.shake(140, 0.006);
+    this.time.delayedCall(1250, () => {
+      if (this.run.gameOver || this.stageClearActive || this.bossSpawned) return;
+      for (let i = 0; i < count; i++) {
+        this.time.delayedCall(i * 110, () => this.spawnBlitzUnit(dir, speed, i, count));
+      }
+    });
+  }
+
+  private spawnBlitzUnit(dir: -1 | 0 | 1, speed: number, idx: number, _total: number): void {
+    if (this.run.gameOver || this.stageClearActive || this.bossSpawned) return;
+    const x = dir === 0 ? Phaser.Math.Between(70, GAME_WIDTH - 70) : (dir === 1 ? -56 : GAME_WIDTH + 56);
+    const y = dir === 0 ? -46 : Phaser.Math.Between(120, 430);
+    const e = this.spawnEnemy('blitz', x, y, {
+      blitzDir: dir,
+      blitzSpeed: speed * (0.94 + (idx % 3) * 0.05),
+      speedY: dir === 0 ? speed * 0.92 : Phaser.Math.Between(55, 115),
+      blitzLeader: idx === 0,
+      tintOverride: 0xffffff,
+    });
+    if (!e) {
+      if (this.blitzSquad) this.blitzSquad.left -= 1;
+      return;
+    }
+    const fx = clamp(x, 30, GAME_WIDTH - 30);
+    const fy = clamp(y, 30, GAME_HEIGHT - 30);
+    this.fx.pulseRing(fx, fy, 0xff5a3c, 0.15, 1.3, 340, 0.7);
+    this.fx.popupText(fx, fy - 30, '突袭机!', '#ff8a7a', 13);
+  }
+
+  /** Squad-wipe check on every blitz kill: big score + guaranteed rare drops. */
+  private onBlitzDestroyed(x: number, y: number): void {
+    const sq = this.blitzSquad;
+    if (!sq || !sq.rewardPending) return;
+    sq.left -= 1;
+    if (sq.left > 0) return;
+    sq.rewardPending = false;
+    this.blitzSquad = null;
+    const gain = this.addScore(4200, x, y, false);
+    this.fx.popupText(x, y - 44, `歼灭突袭队 +${gain}`, '#ff8a5c', 22);
+    this.fx.pulseRing(x, y, 0xffd76a, 0.25, 3.6, 640, 0.9);
+    this.events.emit(EVENTS.TOAST, { text: '歼灭突袭队！大额积分 + 必掉稀有补给 / 支援信标！', color: '#ff8a5c' });
+    this.audio.playSfx('lootOneUp');
+    const drops: ('CRYSTAL_WEAPON' | 'OVERDRIVE' | 'AI_COPILOT' | 'SUPPORT_ORBITAL' | 'SUPPORT_WINGMAN' | 'MISSILE_POD')[] =
+      ['CRYSTAL_WEAPON', 'OVERDRIVE', 'AI_COPILOT', 'SUPPORT_ORBITAL', 'SUPPORT_WINGMAN', 'MISSILE_POD'];
+    for (let i = 0; i < 2; i++) {
+      const kind = drops[Math.floor(Math.random() * drops.length)];
+      this.lootSystem.spawnItem(kind, clamp(x + (i === 0 ? -26 : 26), 36, GAME_WIDTH - 36), y + 4);
+    }
+    this.lootSystem.spawnMedalSh(x, 6, 400, -180, y);
+  }
+
+  /** Blinking red chevrons at the threatened edge while a raid is incoming. */
+  private drawBlitzWarnings(time: number): void {
+    const g = this.blitzGfx;
+    g.clear();
+    if (time >= this.blitzWarnUntil) return;
+    const blink = 0.35 + 0.65 * Math.abs(Math.sin(time * 0.02));
+    const side = this.blitzWarnSide;
+    g.lineStyle(4, 0xff2a45, blink);
+    const chevron = (cx: number, cy: number, dx: number) => {
+      g.beginPath();
+      g.moveTo(cx - dx * 12, cy - 14);
+      g.lineTo(cx + dx * 8, cy);
+      g.lineTo(cx - dx * 12, cy + 14);
+      g.strokePath();
+    };
+    if (side === 0) {
+      for (let i = 0; i < 3; i++) {
+        const cy = 120 + i * 60;
+        chevron(GAME_WIDTH / 2, cy, 1);
+      }
+      g.lineStyle(2, 0xff2a45, blink * 0.6);
+      g.strokeRect(6, 6, GAME_WIDTH - 12, GAME_HEIGHT - 12);
+    } else {
+      const dir = side === 1 ? 1 : -1;
+      const cx = side === 1 ? 30 : GAME_WIDTH - 30;
+      for (let i = 0; i < 4; i++) {
+        chevron(cx, 160 + i * 90, dir);
+      }
+      g.lineStyle(2, 0xff2a45, blink * 0.6);
+      g.beginPath();
+      if (side === 1) {
+        g.moveTo(0, 0);
+        g.lineTo(8, 0);
+        g.lineTo(8, GAME_HEIGHT);
+        g.lineTo(0, GAME_HEIGHT);
+      } else {
+        g.moveTo(GAME_WIDTH, 0);
+        g.lineTo(GAME_WIDTH - 8, 0);
+        g.lineTo(GAME_WIDTH - 8, GAME_HEIGHT);
+        g.lineTo(GAME_WIDTH, GAME_HEIGHT);
+      }
+      g.strokePath();
+    }
   }
 
   /* ================================================================ */
@@ -2483,7 +3024,11 @@ export class GameScene extends Phaser.Scene {
   }
 
   private startAutopilot(): void {
-    const durationMs = (AUTOPILOT_DURATION[this.run.difficulty] ?? 9) * 1000 * (this.perks?.effects.autopilotDurationMult ?? 1);
+    // V2 #5: tactical autopilot counts as a "super pack" and obeys buffDurationMult.
+    const durationMs = (AUTOPILOT_DURATION[this.run.difficulty] ?? 9)
+      * 1000
+      * (this.perks?.effects.autopilotDurationMult ?? 1)
+      * aiDirector.modifiers.buffDurationMult;
     this.autopilotSlot = false;
     this.autopilotActive = true;
     this.autopilotRemainingMs = durationMs;
@@ -2938,6 +3483,16 @@ export class GameScene extends Phaser.Scene {
         b.x1 = src.x;
         b.y1 = src.y;
       }
+      // Sweeping laser: recompute the far end from the live source every frame
+      // (warning holds the centre line; the swing starts once the beam is live).
+      if (b.sweep) {
+        const elapsed = Math.max(0, b.age - b.warnMs) / 1000;
+        const angDeg = b.sweep.baseDeg
+          + b.sweep.ampDeg * Math.sin(elapsed * b.sweep.speedDegPerSec * (Math.PI / 180));
+        const a = angDeg * (Math.PI / 180);
+        b.x2 = b.x1 + Math.cos(a) * b.sweep.len;
+        b.y2 = b.y1 + Math.sin(a) * b.sweep.len;
+      }
       if (b.age >= b.warnMs + b.activeMs) {
         this.beams.splice(i, 1);
         continue;
@@ -2983,6 +3538,26 @@ export class GameScene extends Phaser.Scene {
         // endpoint markers
         g.fillStyle(color, 0.6 + 0.3 * pulse);
         g.fillCircle(b.x1, b.y1, b.width * 0.4 + 3 + 3 * pulse);
+        // Sweeping laser: paint the full oscillation envelope so the player can
+        // plan around the guaranteed walkable gaps on both sides of the arc.
+        if (b.sweep) {
+          const a0 = (b.sweep.baseDeg - b.sweep.ampDeg) * (Math.PI / 180);
+          const a1 = (b.sweep.baseDeg + b.sweep.ampDeg) * (Math.PI / 180);
+          const r = 110;
+          g.lineStyle(2.4, color, 0.3 + 0.18 * pulse);
+          g.beginPath();
+          g.arc(b.x1, b.y1, r, a0, a1);
+          g.strokePath();
+          g.lineStyle(1.4, color, 0.2 + 0.12 * pulse);
+          g.beginPath();
+          g.moveTo(b.x1, b.y1);
+          g.lineTo(b.x1 + Math.cos(a0) * r, b.y1 + Math.sin(a0) * r);
+          g.strokePath();
+          g.beginPath();
+          g.moveTo(b.x1, b.y1);
+          g.lineTo(b.x1 + Math.cos(a1) * r, b.y1 + Math.sin(a1) * r);
+          g.strokePath();
+        }
       } else {
         const wt = (b.age - b.warnMs) / b.activeMs;
         const fade = 1 - Math.pow(wt, 3);
@@ -3284,6 +3859,13 @@ export class GameScene extends Phaser.Scene {
     this.weather.update(time, delta);
     this.director.update(scrollDelta, delta);
 
+    // ---- V2 #7 blitz squad overlay + deadline ----
+    this.drawBlitzWarnings(time);
+    if (this.blitzSquad && time >= this.blitzSquad.deadline) {
+      this.blitzSquad.rewardPending = false;
+      this.blitzSquad = null;
+    }
+
     // ---- act phase transitions → AI Director pressure + player feedback ----
     const dPhase = this.director.phase;
     if (dPhase !== this.lastDirectorPhase) {
@@ -3311,8 +3893,7 @@ export class GameScene extends Phaser.Scene {
       if (this.autoShieldTimer >= autoCd) {
         this.autoShieldTimer = 0;
         if (this.player.shield < 2) {
-          this.player.shield += 1;
-          this.player.updateShieldVisual();
+          this.player.grantShield(this.time.now);
           this.fx.pulseRing(this.player.x, this.player.y, 0x4ff3ff, 0.2, 1.8, 420, 0.9);
           this.fx.popupText(this.player.x, this.player.y - 54, '自动护盾 +1', '#7ef5ff', 17);
           this.audio.playSfx('lootSustain');
@@ -3572,15 +4153,37 @@ export class GameScene extends Phaser.Scene {
     if (document.hidden) this.autoPause();
   };
 
+  /** Keep background layers / full-screen alerts stretched to the dynamic view (#2). */
+  private onViewResize = (): void => {
+    this.bg?.syncViewSize();
+    this.weather?.setStage(this.stageCfg.theme);
+    if (this.hitAlertRect?.scene) {
+      this.hitAlertRect.setSize(GAME_WIDTH, GAME_HEIGHT);
+      this.hitAlertRect.setPosition(GAME_WIDTH / 2, GAME_HEIGHT / 2);
+      this.hitAlertRect.updateDisplayOrigin();
+    }
+    if (this.hitAlertFrame?.scene) {
+      this.hitAlertFrame.clear();
+      for (let i = 0; i < 9; i++) {
+        const inset = i * 9;
+        this.hitAlertFrame.lineStyle(9, 0xff2a45, 0.55 * (1 - i / 9));
+        this.hitAlertFrame.strokeRect(inset + 4, inset + 4, GAME_WIDTH - (inset + 4) * 2, GAME_HEIGHT - (inset + 4) * 2);
+      }
+    }
+  };
+
   private handleShutdown(): void {
     this.game.events.off(Phaser.Core.Events.BLUR, this.handleBlur, this);
+    this.game.events.off(VIEW_RESIZE_EVENT, this.onViewResize, this);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.input.keyboard?.off('keydown-E', this.onAutopilotKey, this);
     this.stopAutopilotForStageChange();
     this.clearBounties(false);
+    this.clearBlitzState();
     if (this.autopilotGfx?.scene) this.autopilotGfx.destroy();
     if (this.bountyGfx?.scene) this.bountyGfx.destroy();
     if (this.arcGfx?.scene) this.arcGfx.destroy();
+    if (this.blitzGfx?.scene) this.blitzGfx.destroy();
     this.bossTimeline?.stop();
     this.bossTimeline = null;
     this.clearBossDeathTimers();

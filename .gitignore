@@ -21,6 +21,7 @@ Thumbs.db
 # Playwright / QA artifacts
 test-results/
 playwright-report/
+qa/
 
 # Workspace assistant metadata
 .workbuddy/

@@ -1,11 +1,17 @@
 import Phaser from 'phaser';
 import { DEPTH, EVENTS, GAME_HEIGHT, GAME_WIDTH, clamp, radToDeg } from '../constants';
-import type { MiniBossDef } from '../config/miniBosses';
+import type { MiniBossAttack, MiniBossDef } from '../config/miniBosses';
 import { disablePooledBody, enablePooledBody } from '../core/PhysicsLifecycle';
+import { ShieldHalo } from './ShieldHalo';
 import type { GameScene } from '../scenes/GameScene';
 
 const MINI_BOSS_Y = 205;
 const FLASH_COOLDOWN_MS = 110;
+/** Turret art muzzle tip sits 14px below the pod centre (BossArt contract). */
+const TURRET_MUZZLE_DY = 14;
+/** Sweeping-beam arc is hard-clamped so there is always a walkable gap. */
+const SWEEP_AMP_MIN = 25;
+const SWEEP_AMP_MAX = 40;
 
 interface MiniPart {
   sprite: Phaser.Physics.Arcade.Image;
@@ -17,8 +23,12 @@ interface MiniPart {
 }
 
 /**
- * Act-ending Mini-Boss: independent HP bar, two destructible turrets, and
- * lasers strictly anchored to the live hull / turret muzzles every frame.
+ * Act-ending Mini-Boss with a bespoke procedural hull, dedicated destructible
+ * turrets and a per-stage weapon rotation drawn from the Boss weapon library
+ * (sweeping lasers, cluster shells, sine ribbons, delayed homing salvos,
+ * boomerang blades, lance volleys). All lasers stay anchored to the live
+ * hull/turret muzzles every frame (error <= 2px); all bullet emissions go
+ * through the global enemy-bullet soft cap.
  */
 export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
   declare scene: GameScene;
@@ -32,6 +42,8 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
   phaseIndex = 0;
   overtimeLevel = 0;
   actNumber = 1;
+  /** AI-regulated hex energy shield (amber), present from act 2 / OT / hard. */
+  shield: ShieldHalo | null = null;
 
   private parts: MiniPart[] = [];
   private timers: Phaser.Time.TimerEvent[] = [];
@@ -39,9 +51,11 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
   private attackIndex = 0;
   private hoverTime = 0;
   private lastFlashTime = 0;
+  private ribbonPhase = 0;
+  private lastTurretOffsets: [number, number][] = [[-52, 10], [52, 10]];
 
   constructor(scene: GameScene) {
-    super(scene, GAME_WIDTH / 2, -140, 'boss_scorpion');
+    super(scene, GAME_WIDTH / 2, -140, 'mb_drillbastion');
     this.scene = scene;
     scene.add.existing(this);
     scene.physics.add.existing(this);
@@ -66,10 +80,13 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
     return this.parts.length;
   }
 
-  setup(def: MiniBossDef, texture: string, hp: number, overtimeLevel: number, actNumber: number): void {
+  setup(def: MiniBossDef, hp: number, overtimeLevel: number, actNumber: number): void {
     this.clearTimers();
     this.destroyParts();
     this.def = def;
+    this.lastTurretOffsets = def.partOffsets;
+    // AI-regulated persistence: HP passes through the artillery bossHpMult
+    // (folded in by GameScene before this call).
     this.maxHp = Math.max(30, Math.round(hp));
     this.hp = this.maxHp;
     this.overtimeLevel = Math.max(0, overtimeLevel);
@@ -80,40 +97,57 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
     this.attackIndex = 0;
     this.hoverTime = 0;
     this.lastFlashTime = 0;
+    this.ribbonPhase = Phaser.Math.Between(0, 360) * (Math.PI / 180);
 
-    this.setData('baseTint', def.tint);
+    this.setData('baseTint', undefined);
     this.clearTint();
     this.setTintMode(Phaser.TintModes.MULTIPLY);
-    if (def.tint !== 0xffffff) this.setTint(def.tint);
-    this.setTexture(texture);
+    // Bespoke art at native scale — NO boss-texture reuse, NO tint re-skin.
+    this.setTexture(def.texture);
     this.setOrigin(0.5, 0.5);
-    this.setScale(0.56);
+    this.setScale(1);
     this.setRotation(0);
     this.setAlpha(1);
     this.setDepth(DEPTH.BOSS);
     enablePooledBody(this, GAME_WIDTH / 2, -130);
     const body = this.body as Phaser.Physics.Arcade.Body;
     body.setAllowGravity(false);
-    const r = 44;
+    const r = def.radius;
     body.setCircle(r, this.width / 2 - r, this.height / 2 - r);
     this.setVelocity(0, 0);
     this.createParts(def);
+    if (this.shield) this.shield.detach();
+    if (this.scene.aiDirector.wantsMiniBossShield(this.actNumber, this.overtimeLevel)) {
+      const ai = this.scene.aiDirector;
+      if (!this.shield) this.shield = new ShieldHalo();
+      const self = this;
+      this.shield.attach(
+        this.scene,
+        ai.enemyShieldHp('miniboss'),
+        Math.round(ai.enemyShieldTtlMs() * 1.35),
+        0xffc857,
+        this.scene.time.now,
+        () => {
+          self.scene.fx.popupText(self.x, self.y - 52, '中 Boss 护盾破碎!', '#ffd76a', 20);
+          self.attackTimer += 0.5;
+        },
+      );
+    }
   }
 
   private createParts(def: MiniBossDef): void {
-    const offsets: [number, number][] = [[-50, 6], [50, 6]];
-    offsets.forEach(([ox, oy], i) => {
-      const sprite = this.partGroup.create(this.x + ox, this.y + oy, 'boss_part') as Phaser.Physics.Arcade.Image;
+    def.partOffsets.forEach(([ox, oy], i) => {
+      const sprite = this.partGroup.create(this.x + ox, this.y + oy, def.turretTexture) as Phaser.Physics.Arcade.Image;
       enablePooledBody(sprite, this.x + ox, this.y + oy);
       sprite.setDepth(DEPTH.BOSS + 1);
-      sprite.setScale(0.8);
+      sprite.setScale(1);
       const body = sprite.body as Phaser.Physics.Arcade.Body;
       body.setAllowGravity(false);
-      body.setCircle(19, sprite.width / 2 - 19, sprite.height / 2 - 19);
+      const pr = 15;
+      body.setCircle(pr, sprite.width / 2 - pr, sprite.height / 2 - pr);
       sprite.setData('partIndex', i);
-      sprite.setData('baseTint', def.accent);
+      sprite.setData('baseTint', undefined);
       sprite.setTintMode(Phaser.TintModes.MULTIPLY);
-      sprite.setTint(def.accent);
       const maxHp = Math.max(14, Math.round(this.maxHp * 0.16));
       this.parts.push({ sprite, hp: maxHp, maxHp, alive: true, ox, oy });
     });
@@ -146,14 +180,27 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
     this.timers = [];
   }
 
+  /** Live energy-core anchor (moves with the hull every frame). */
   private corePos(): { x: number; y: number } {
-    return { x: this.x, y: this.y + 20 };
+    const off = this.def?.coreOffset ?? [0, 0];
+    return { x: this.x + off[0], y: this.y + off[1] };
+  }
+
+  /**
+   * Live turret muzzle anchor: exact def offset relative to the moving hull.
+   * Using the def offsets (instead of the pulsing sprite centre) keeps the
+   * laser anchor within 2px of the painted barrel at all times.
+   */
+  private muzzlePos(i: number): { x: number; y: number } {
+    const offs = this.def?.muzzleOffsets ?? [[-52, 24], [52, 24]];
+    const off = offs[((i % offs.length) + offs.length) % offs.length];
+    return { x: this.x + off[0], y: this.y + off[1] };
   }
 
   private turretPos(i: number): { x: number; y: number } | null {
     const p = this.parts[i];
     if (!p || !p.alive || !p.sprite.active) return null;
-    return { x: p.sprite.x, y: p.sprite.y + 10 };
+    return { x: p.sprite.x, y: p.sprite.y + TURRET_MUZZLE_DY };
   }
 
   private aimDeg(): number {
@@ -171,6 +218,11 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
 
   damageCore(amount: number): number {
     if (this.state !== 'active') return 0;
+    if (this.shield && this.shield.isActive) {
+      const leftover = this.shield.absorb(amount, this.x, this.y + 30);
+      if (leftover <= 0) return 0;
+      amount = leftover;
+    }
     const reduced = this.alivePartCount > 0 ? 0.5 : 1;
     const applied = amount * reduced;
     this.hp -= applied;
@@ -181,13 +233,19 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
     } else if (this.phaseIndex === 0 && this.hp <= this.maxHp * 0.5) {
       this.phaseIndex = 1;
       this.clearTimers();
-      this.attackTimer = 1.05;
+      // AI artillery: enrage re-engagement pace + AI-regulated armour regeneration.
+      const art = this.scene.aiDirector.artillery;
+      this.attackTimer = 1.05 * art.phasePaceMult;
+      if (art.bossRegenFrac > 0.001) {
+        const heal = Math.round(this.maxHp * art.bossRegenFrac * 0.6);
+        if (heal > 0) this.hp = Math.min(this.maxHp * 0.62, this.hp + heal);
+      }
       const acc = this.def?.accent ?? 0xffc857;
       this.scene.fx.pulseRing(this.x, this.y, acc, 0.25, 3.2, 560, 0.9);
       this.scene.fx.shake(220, 0.01);
       this.scene.fx.popupText(this.x, this.y - 44, '中 Boss 狂暴!', '#ff8a6a', 20);
       this.scene.audio.playSfx('warning');
-      this.scene.events.emit(EVENTS.TOAST, { text: '幕末中 Boss 进入狂暴 · 注意实时追踪激光', color: '#ff9a6a' });
+      this.scene.events.emit(EVENTS.TOAST, { text: '幕末中 Boss 进入狂暴 · 武器库切换！', color: '#ff9a6a' });
     }
     return applied;
   }
@@ -196,6 +254,11 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
     if (this.state !== 'active') return 0;
     const part = this.parts[index];
     if (!part || !part.alive) return 0;
+    if (this.shield && this.shield.isActive) {
+      const leftover = this.shield.absorb(amount, hitX, hitY);
+      if (leftover <= 0) return 0;
+      amount = leftover;
+    }
     part.hp -= amount;
     this.scene.fx.hitSpark(hitX, hitY, this.def?.accent ?? 0xffc857, 3);
     this.flashHit(part.sprite);
@@ -223,15 +286,30 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
   }
 
   private startNextAttack(): void {
-    const ot = Math.min(4, this.overtimeLevel);
-    const attacks = this.phaseIndex === 1
-      ? ['aimedFan', 'laser', 'ringGap', 'missileRain', 'spiralBurst']
-      : ['aimedFan', 'ringGap', 'laser', 'spiralBurst'];
+    const def = this.def;
+    if (!def) return;
+    const attacks: MiniBossAttack[] = this.phaseIndex === 1 ? def.attacksPhase2 : def.attacksPhase1;
     const name = attacks[this.attackIndex % attacks.length];
     this.attackIndex += 1;
+    this.runAttack(name);
+
+    const art = this.scene.aiDirector.artillery;
+    const ot = Math.min(4, this.overtimeLevel);
+    const baseInterval = this.phaseIndex === 1 ? 1.45 : 1.9;
+    const otSpeed = Math.max(0.78, 1 - 0.05 * ot);
+    this.attackTimer = (baseInterval * otSpeed * art.phasePaceMult)
+      / Math.max(0.6, this.scene.aiDirector.modifiers.fireRateMult);
+  }
+
+  private runAttack(name: MiniBossAttack): void {
     const s = this.scene;
+    const def = this.def;
+    if (!def) return;
+    const art = s.aiDirector.artillery;
+    const accent = def.accent;
     const aliveTurrets: number[] = [];
     for (let i = 0; i < this.parts.length; i++) if (this.parts[i].alive) aliveTurrets.push(i);
+    const ot = Math.min(4, this.overtimeLevel);
 
     switch (name) {
       case 'aimedFan': {
@@ -239,8 +317,8 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
         s.enemyAimedFan(c.x, c.y, 3 + Math.min(2, ot), 30 + ot * 4, 220);
         this.addTimer(260, () => {
           const idx = aliveTurrets[0];
-          const p = idx !== undefined ? this.turretPos(idx) : this.corePos();
-          if (p) s.enemyAimedFan(p.x, p.y, 2, 16, 240);
+          const p = idx !== undefined ? this.muzzlePos(idx) : this.corePos();
+          s.enemyAimedFan(p.x, p.y, 2, 16, 240);
         });
         break;
       }
@@ -251,30 +329,6 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
           if (this.state !== 'active') return;
           const q = this.corePos();
           s.enemyRing(q.x, q.y, 12, 176, 9, false, this.aimDeg(), 80);
-        });
-        break;
-      }
-      case 'laser': {
-        const p = s.player;
-        // Live-anchored beams: each turret fires from its own muzzle; destroyed turrets cancel their beam.
-        const anchors: number[] = aliveTurrets.length > 0 ? aliveTurrets.slice(0, 2) : [-1];
-        anchors.forEach((idx, k) => {
-          const targetX = clamp(p.x + (k === 0 ? -44 : 44), 24, GAME_WIDTH - 24);
-          if (idx >= 0) {
-            const part = this.parts[idx];
-            const start = this.turretPos(idx);
-            if (!start) return;
-            s.spawnEnemyBeam(start.x, start.y, targetX, GAME_HEIGHT, 760, 240, 15, this.def?.accent ?? 0xff8a3c, {
-              sourceGetter: () => (part.alive && part.sprite.active ? { x: part.sprite.x, y: part.sprite.y + 10 } : null),
-              kind: 'laser',
-            });
-          } else {
-            const start = this.corePos();
-            s.spawnEnemyBeam(start.x, start.y, targetX, GAME_HEIGHT, 760, 240, 15, this.def?.accent ?? 0xff8a3c, {
-              sourceGetter: () => (this.state === 'active' ? { x: this.x, y: this.y + 20 } : null),
-              kind: 'laser',
-            });
-          }
         });
         break;
       }
@@ -289,24 +343,95 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
         }
         break;
       }
-      case 'missileRain': {
-        for (let wave = 0; wave < 2; wave++) {
-          this.addTimer(wave * 260, () => {
+      case 'sweepLaser': {
+        // 扫射激光: 0.8s warning line, then a slow ±25~40° sweep around the hull muzzle.
+        const anchorIdx = aliveTurrets[0];
+        const amp = clamp(def.params.sweepAmpDeg, SWEEP_AMP_MIN, SWEEP_AMP_MAX);
+        const speed = def.params.sweepSpeedDeg * art.laserSweepMult;
+        const start = anchorIdx !== undefined ? this.muzzlePos(anchorIdx) : this.corePos();
+        s.spawnEnemyBeam(start.x, start.y, start.x, GAME_HEIGHT, 800, 2100, 15, accent, {
+          sourceGetter: anchorIdx !== undefined
+            ? () => this.muzzlePos(anchorIdx)
+            : () => (this.state === 'active' ? this.corePos() : null),
+          sweep: { baseDeg: 90, ampDeg: amp, speedDegPerSec: speed, len: GAME_HEIGHT },
+        });
+        // A few aimed shots keep pressure without stacking on the beam corridor.
+        this.addTimer(1150, () => {
+          if (this.state !== 'active') return;
+          const q = this.corePos();
+          s.enemyAimedFan(q.x, q.y, 2, 14, 205);
+        });
+        break;
+      }
+      case 'clusterSplit': {
+        // 子母分裂弹: heavy shell from an alternating muzzle bursts into 6 starlets mid-screen.
+        const idx = this.attackIndex % 2 === 0 ? 0 : 1;
+        const anchorIdx = aliveTurrets.includes(idx) ? idx : aliveTurrets[0];
+        const p = anchorIdx !== undefined ? this.muzzlePos(anchorIdx) : this.corePos();
+        const splitDist = def.params.clusterSplitDist * art.clusterDelayMult;
+        s.enemyClusterShell(p.x, p.y, 90 + Phaser.Math.Between(-8, 8), 205, splitDist, accent);
+        this.addTimer(420, () => {
+          if (this.state !== 'active') return;
+          const q = this.muzzlePos(1);
+          s.enemyAimedFan(q.x, q.y, 2, 18, 225);
+        });
+        break;
+      }
+      case 'sineRibbon': {
+        // 正弦波纹光带: snake-shaped energy orb stream from the core.
+        const amp = def.params.sineAmp * art.sineAmpMult;
+        const freq = def.params.sineFreq * art.sineFreqMult;
+        for (let k = 0; k < 5; k++) {
+          this.addTimer(k * 150, () => {
             if (this.state !== 'active') return;
-            const p = s.player;
-            for (let i = 0; i < 3; i++) {
-              const x = clamp(p.x + Phaser.Math.Between(-140, 140), 30, GAME_WIDTH - 30);
-              s.enemyShot(x, 8, 90 + Phaser.Math.Between(-10, 10), 195, true);
-            }
+            const c = this.corePos();
+            s.enemySineShot(c.x, c.y, 90, 158, amp, freq, this.ribbonPhase + k * 0.9, accent);
           });
         }
         break;
       }
+      case 'homingSalvo': {
+        // 延迟锁定导弹群: flung wide left/right, blink red, then slow tracking.
+        const delay = Math.round(def.params.homingDelayMs * art.clusterDelayMult);
+        const turn = def.params.homingTurn * s.aiDirector.modifiers.enemyMissileTurnRateMult;
+        const left = aliveTurrets.includes(0) ? this.muzzlePos(0) : this.corePos();
+        const right = aliveTurrets.includes(1) ? this.muzzlePos(1) : this.corePos();
+        s.enemyBossMissileSalvo(left.x, left.y, 152, 168, delay, turn, 1);
+        s.enemyBossMissileSalvo(right.x, right.y, 28, 168, delay, turn, -1);
+        this.addTimer(520, () => {
+          if (this.state !== 'active') return;
+          const q = this.corePos();
+          s.enemyAimedFan(q.x, q.y, 2, 12, 215);
+        });
+        break;
+      }
+      case 'bladeVolley': {
+        // 回旋能量飞刃: spinning boomerang blades with accent-coloured trails.
+        for (const k of [0, 1]) {
+          const anchorIdx = aliveTurrets[k] ?? aliveTurrets[0];
+          const p = anchorIdx !== undefined ? this.muzzlePos(anchorIdx) : this.corePos();
+          this.addTimer(k * 240, () => {
+            if (this.state !== 'active') return;
+            const target = s.player;
+            const ang = (Math.atan2(target.y - p.y, target.x - p.x) * 180) / Math.PI;
+            s.enemyBlade(p.x, p.y, ang + (k === 0 ? -18 : 18), 190, accent);
+          });
+        }
+        break;
+      }
+      case 'lanceVolley': {
+        // 冰锥/长枪齐射: fast aligned lances with ice-coloured trails.
+        const c = this.corePos();
+        s.enemyLanceVolley(c.x, c.y, 3, 26 + ot * 4, 246, accent);
+        this.addTimer(340, () => {
+          if (this.state !== 'active') return;
+          const idx = aliveTurrets[0];
+          const p = idx !== undefined ? this.muzzlePos(idx) : this.corePos();
+          s.enemyLanceVolley(p.x, p.y, 2, 14, 262, accent);
+        });
+        break;
+      }
     }
-
-    const baseInterval = this.phaseIndex === 1 ? 1.45 : 1.9;
-    const otSpeed = Math.max(0.78, 1 - 0.05 * ot);
-    this.attackTimer = (baseInterval * otSpeed) / Math.max(0.6, s.aiDirector.modifiers.fireRateMult);
   }
 
   tick(_time: number, delta: number): void {
@@ -331,6 +456,7 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
     this.x = clamp(GAME_WIDTH / 2 + Math.sin(this.hoverTime * speed) * range, 108, GAME_WIDTH - 108);
     this.y = MINI_BOSS_Y + Math.sin(this.hoverTime * 1.7) * 7;
     this.syncParts();
+    this.shield?.tick(_time, this.x, this.y - 8, 1.15);
 
     const now = this.scene.time.now;
     if (this.hp <= this.maxHp * 0.5) {
@@ -348,11 +474,13 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
   }
 
   private syncParts(): void {
-    for (const p of this.parts) {
+    const offs = this.lastTurretOffsets;
+    for (let i = 0; i < this.parts.length; i++) {
+      const p = this.parts[i];
       if (p.alive) {
-        p.sprite.setPosition(this.x + p.ox, this.y + p.oy);
+        p.sprite.setPosition(this.x + offs[i][0], this.y + offs[i][1]);
         const pulse = 1 + Math.sin(this.hoverTime * 5) * 0.035;
-        p.sprite.setScale(0.8 * pulse);
+        p.sprite.setScale(pulse);
       }
     }
   }
@@ -375,6 +503,7 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
   finishDeath(): void {
     this.state = 'dead';
     this.clearTimers();
+    this.shield?.detach();
     this.destroyParts();
     disablePooledBody(this);
     this.clearTint();
@@ -386,6 +515,7 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
   cleanup(): void {
     this.state = 'idle';
     this.clearTimers();
+    this.shield?.detach();
     this.destroyParts();
     disablePooledBody(this);
     this.clearTint();
@@ -394,3 +524,4 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
     this.lastFlashTime = 0;
   }
 }
+

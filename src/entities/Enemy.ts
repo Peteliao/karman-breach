@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { DEPTH, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
 import { ENEMY_STATS, type EnemyKind, type EnemySpawnOptions, type EnemyStats } from '../config/enemies';
 import { disablePooledBody, enablePooledBody } from '../core/PhysicsLifecycle';
+import { ShieldHalo } from './ShieldHalo';
 import type { GameScene } from '../scenes/GameScene';
 
 let enemyFxSeq = 0;
@@ -19,6 +20,13 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
   elite = false;
   dying = false;
   lastFlashTime = 0;
+  /** V2 #6: AI-assigned weapon reinforcement tier (1 常规 / 2 强化双联 / 3 重装). */
+  tier: 1 | 2 | 3 = 1;
+  /** V2 #9: hex energy shield halo (amber/magenta for enemies). */
+  shield: ShieldHalo | null = null;
+  /** V2: brief stun after shield break (white flash + delayed next shot). */
+  private stunnedUntil = 0;
+  private emblem: Phaser.GameObjects.Image | null = null;
 
   opts: EnemySpawnOptions = {};
   private fxKey = ++enemyFxSeq;
@@ -41,6 +49,12 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
   private droneCount = 0;
   private runwaySpeed = 0;
   private speedY = 150;
+  /** V2 blitz: remaining volley shots in the current burst / gap timer / trail timer. */
+  private volleyShots = 0;
+  private volleyGap = 0;
+  private trailTimer = 0;
+  /** V2 T3 piercing beam cooldown for hovering gunships. */
+  private beamTimer = 0;
 
   constructor(scene: GameScene, x: number, y: number, texture = 'e_scout') {
     super(scene, x, y, texture);
@@ -78,7 +92,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     this.runwaySpeed = 70;
     this.speedY = opts.speedY ?? 150;
 
-    const baseTint = this.scene.stageCfg?.theme.enemyTint ?? 0xffffff;
+    const baseTint = opts.tintOverride ?? this.scene.stageCfg?.theme.enemyTint ?? 0xffffff;
     this.setData('baseTint', baseTint);
     this.clearTint();
     this.setTintMode(Phaser.TintModes.MULTIPLY);
@@ -88,6 +102,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     this.setScale(1);
     this.setRotation(0);
     this.setAlpha(1);
+    this.resetV2State();
     enablePooledBody(this, x, y);
     this.setDepth(stats.depth ?? (stats.air ? DEPTH.ENEMY_AIR : DEPTH.ENEMY_GROUND));
     const body = this.body as Phaser.Physics.Arcade.Body;
@@ -192,9 +207,92 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
         this.moveState = 'enter';
         this.setDepth(stats.depth ?? DEPTH.ENEMY_AIR);
         break;
+      // ---- V2 kinds ----
+      case 'fortress':
+        this.baseY = clamp(opts.targetY ?? 200, 140, 300);
+        this.moveState = 'enter';
+        this.fireTimer = 1.3;
+        this.cycleTimer = 0;
+        break;
+      case 'missileTruck':
+        this.fireTimer = 1.6 + (this.seed % 1);
+        break;
+      case 'laserEmitter':
+        this.fireTimer = 2.2 + (this.seed % 1) * 1.2;
+        this.warned = false;
+        break;
+      case 'blitz': {
+        const dir = opts.blitzDir ?? 0;
+        if (dir !== 0) {
+          this.speedY = opts.speedY ?? 90;
+        } else {
+          this.speedY = opts.speedY ?? 320;
+        }
+        this.fireTimer = 0.55 + (this.seed % 1) * 0.35;
+        this.volleyShots = 0;
+        this.volleyGap = 0;
+        this.trailTimer = 0;
+        break;
+      }
       default:
         break;
     }
+  }
+
+  /** Resets all V2 per-spawn state (tier / shield / stun / emblem). */
+  private resetV2State(): void {
+    if (this.tier > 1) {
+      // Tier was registered by the director when assigned; release on real despawn only.
+      this.tier = 1;
+    }
+    this.stunnedUntil = 0;
+    this.volleyShots = 0;
+    this.volleyGap = 0;
+    this.trailTimer = 0;
+    this.beamTimer = 0;
+    if (this.shield) this.shield.detach();
+    if (this.emblem) this.emblem.setVisible(false);
+  }
+
+  /**
+   * V2 #6: promotes this fighter to a reinforced tier with an at-a-glance
+   * glowing energy emblem (T2 amber twin-link, T3 magenta heavy).
+   */
+  applyWeaponTier(tier: 1 | 2 | 3): void {
+    if (tier <= 1) return;
+    this.tier = tier;
+    this.setScale(1 + 0.06 * (tier - 1));
+    if (!this.emblem) {
+      this.emblem = this.scene.add.image(this.x, this.y, 'fx_ring')
+        .setDepth(this.isAir ? DEPTH.ENEMY_AIR + 1 : DEPTH.ENEMY_GROUND + 1)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setVisible(false);
+    }
+    this.emblem.setTint(tier === 3 ? 0xff4fd8 : 0xffc857).setScale(tier === 3 ? 0.62 : 0.4).setVisible(true);
+  }
+
+  /** V2 #9: attaches an AI-regulated hex energy shield. */
+  attachShield(hp: number, ttlMs: number, tint = 0xffc857): void {
+    if (!this.shield) this.shield = new ShieldHalo();
+    const self = this;
+    this.shield.attach(this.scene, hp, ttlMs, tint, this.scene.time.now, () => {
+      // 破盾抢输出：白闪 + 短暂僵直（下一次开火被推迟）。
+      self.scene.fx.hitFlash(self);
+      self.fireTimer += 0.65;
+    });
+  }
+
+  /** V2 #6 tier-aware volley: T2 adds a twin shot, T3 goes heavy split. */
+  private tierFan(count: number, spreadDeg: number, speed: number, heavy = false): void {
+    if (this.tier >= 2) {
+      count += 1;
+      spreadDeg += 5;
+    }
+    if (this.tier >= 3) {
+      count += 1;
+      heavy = true;
+    }
+    this.scene.enemyAimedFan(this.x, this.y + 12, count, spreadDeg, speed, heavy);
   }
 
   isInvulnerable(): boolean {
@@ -208,7 +306,8 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
   /** Fire cadence modulated by the AI Director's live fireRateMult; Boss fights slow adds. */
   private fireDelay(seconds: number): number {
     const bossSlow = this.scene.isBossEncounterActive() ? 1.9 : 1;
-    return (seconds * bossSlow) / Math.max(0.5, this.scene.aiDirector.modifiers.fireRateMult);
+    const softStart = this.scene.softFireRateMul();
+    return (seconds * bossSlow * softStart) / Math.max(0.5, this.scene.aiDirector.modifiers.fireRateMult);
   }
 
   /** Warm-white hit flash with a >=110ms cooldown to avoid constant white-out. */
@@ -224,6 +323,12 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     if (this.isInvulnerable()) {
       this.scene.fx.hitSpark(hitX ?? this.x, hitY ?? this.y, 0x9fe8ff, 2);
       return 0;
+    }
+    // V2 #9: hex shield absorbs damage first; breaking it stuns the unit briefly.
+    if (this.shield && this.shield.isActive) {
+      const leftover = this.shield.absorb(amount, hitX ?? this.x, hitY ?? this.y);
+      if (leftover <= 0) return 0;
+      amount = leftover;
     }
     if (this.kind === 'hiddenTurret' && !this.awake) this.wakeUp();
     this.hp -= amount;
@@ -266,6 +371,14 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
 
   deactivate(): void {
     this.dying = false;
+    // V2: release the director's T3 concurrency slot + detach shield/emblem.
+    if (this.tier > 1) {
+      this.scene.aiDirector.noteEnemyTierRemoved(this.tier);
+    }
+    if (this.shield) this.shield.detach();
+    if (this.emblem) this.emblem.setVisible(false);
+    this.tier = 1;
+    this.stunnedUntil = 0;
     disablePooledBody(this);
     this.clearTint();
     this.setTintMode(Phaser.TintModes.MULTIPLY);
@@ -293,7 +406,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
         this.fireTimer -= dt;
         if (this.fireTimer <= 0 && this.y > 20 && this.y < GAME_HEIGHT - 120) {
           this.fireTimer = this.fireDelay(1.9 + (this.seed % 1) * 0.5);
-          scene.enemyAimedFan(this.x, this.y + 14, 1, 0, 230);
+          this.tierFan(1, 0, 230);
         }
         break;
       }
@@ -303,7 +416,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
         this.fireTimer -= dt;
         if (this.fireTimer <= 0 && this.y > 20 && this.y < GAME_HEIGHT - 140) {
           this.fireTimer = this.fireDelay(1.7);
-          scene.enemyAimedFan(this.x, this.y + 16, 2, 14, 250);
+          this.tierFan(2, 14, 250);
         }
         break;
       }
@@ -313,7 +426,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
         this.fireTimer -= dt;
         if (this.fireTimer <= 0 && this.y > 30 && this.y < GAME_HEIGHT - 160) {
           this.fireTimer = this.fireDelay(2.25);
-          scene.enemyAimedFan(this.x, this.y + 22, 5, 58, 185);
+          this.tierFan(5, 58, 185);
         }
         break;
       }
@@ -337,9 +450,17 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
             this.cycleTimer += 1;
             this.fireTimer = this.fireDelay(1.9);
             if (this.cycleTimer % 2 === 1) {
-              scene.enemyAimedFan(this.x, this.y + 24, 5, 46, 225);
+              this.tierFan(5, 46, 225);
             } else {
               scene.enemyRing(this.x, this.y + 10, 10, 195, this.cycleTimer * 18);
+            }
+          }
+          // V2 T3 重装：悬停炮艇追加穿透光束（锚定炮口，可被击毁打断）
+          if (this.tier >= 3) {
+            this.beamTimer -= dt;
+            if (this.beamTimer <= 0 && this.y > 40) {
+              this.beamTimer = this.fireDelay(5.4);
+              scene.spawnEnemyLaser(this, 800, 480, 9);
             }
           }
           if (this.stateTimer > (opts.hoverTime ?? 17)) this.moveState = 'leave';
@@ -386,7 +507,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
         this.fireTimer -= dt;
         if (this.fireTimer <= 0 && this.y > 20 && this.y < GAME_HEIGHT - 140) {
           this.fireTimer = this.fireDelay(2.15);
-          scene.enemyAimedFan(this.x, this.y + 16, 3, 18, 248);
+          this.tierFan(3, 18, 248);
         }
         break;
       }
@@ -396,7 +517,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
         this.fireTimer -= dt;
         if (this.fireTimer <= 0 && this.y > 20 && this.y < GAME_HEIGHT - 120) {
           this.fireTimer = this.fireDelay(2.05 + (this.seed % 1) * 0.4);
-          scene.enemyAimedFan(this.x, this.y + 16, 3, 26, 205);
+          this.tierFan(3, 26, 205);
         }
         break;
       }
@@ -405,7 +526,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
         this.fireTimer -= dt;
         if (this.fireTimer <= 0 && this.y > 20 && this.y < GAME_HEIGHT - 120) {
           this.fireTimer = this.fireDelay(2.15 + (this.seed % 1) * 0.4);
-          scene.enemyAimedFan(this.x, this.y + 16, 3, 36, 210);
+          this.tierFan(3, 36, 210);
         }
         break;
       }
@@ -524,7 +645,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
           this.fireTimer -= dt;
           if (this.fireTimer <= 0 && this.y > 20 && this.y < GAME_HEIGHT - 120) {
             this.fireTimer = this.fireDelay(1.8);
-            scene.enemyAimedFan(this.x, this.y + 10, 3, 28, 235);
+            this.tierFan(3, 28, 235);
           }
         }
         break;
@@ -593,12 +714,128 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
         }
         break;
       }
+      // ---- V2: AI-deployed ecological ground arms + blitz squad ----
+      case 'fortress': {
+        if (this.moveState === 'enter') {
+          this.y += Math.max(scroll * 1.5, 92) * dt;
+          if (this.y >= this.baseY) {
+            this.y = this.baseY;
+            this.moveState = 'hover';
+            this.stateTimer = 0;
+            this.fireTimer = this.fireDelay(1.15);
+          }
+        } else if (this.moveState === 'hover') {
+          this.stateTimer += dt;
+          this.fireTimer -= dt;
+          if (this.fireTimer <= 0) {
+            this.fireTimer = this.fireDelay(1.8);
+            this.cycleTimer += 1;
+            const c = this.cycleTimer % 3;
+            if (c === 0) {
+              scene.enemyAimedFan(this.x, this.y + 22, 3, 24, 208, true);
+            } else if (c === 1) {
+              scene.enemyAimedFan(this.x - 27, this.y + 14, 2, 13, 226);
+              scene.enemyAimedFan(this.x + 27, this.y + 14, 2, 13, 226);
+            } else {
+              scene.enemyRing(this.x, this.y + 10, 10, 168, this.cycleTimer * 24);
+            }
+          }
+          if (this.stateTimer > 26) this.moveState = 'leave';
+        } else {
+          this.y += scroll * 2.4 * dt;
+          if (this.y > GAME_HEIGHT + 90) {
+            this.scene.onEnemyExpired(this, true);
+            return;
+          }
+        }
+        break;
+      }
+      case 'missileTruck': {
+        this.y += scroll * 0.92 * dt;
+        this.x = this.baseX + Math.sin(this.age * 0.7 + this.seed) * 64;
+        this.fireTimer -= dt;
+        if (this.fireTimer <= 0 && this.y > 24 && this.y < GAME_HEIGHT - 170) {
+          this.fireTimer = this.fireDelay(3.4 + (this.seed % 1) * 0.8);
+          scene.enemyHomingMissile(this.x, this.y + 8);
+        }
+        break;
+      }
+      case 'laserEmitter': {
+        this.y += scroll * 0.55 * dt;
+        this.fireTimer -= dt;
+        // 0.9s thin warning line, then a thick beam strictly anchored to the muzzle;
+        // destroying the emitter cancels the beam via sourceGetter.
+        if (!this.warned && this.fireTimer <= 0 && this.y > 40 && this.y < GAME_HEIGHT - 240) {
+          this.warned = true;
+          scene.spawnEnemyLaser(this);
+        }
+        if (this.warned && this.fireTimer <= -0.4) {
+          this.warned = false;
+          this.fireTimer = this.fireDelay(4.6);
+        }
+        break;
+      }
+      case 'blitz': {
+        const dir = opts.blitzDir ?? 0;
+        const spd = opts.blitzSpeed ?? 320;
+        if (dir === 0) {
+          this.y += this.speedY * dt;
+          this.x = this.baseX + Math.sin(this.age * 2.6 + this.seed) * 34;
+        } else {
+          this.x += dir * spd * dt;
+          this.y = this.baseY + Math.sin(this.age * 1.9 + this.seed) * 40;
+        }
+        // Align the swept-wing body to the flight vector.
+        const tvx = dir === 0 ? 0 : dir * spd;
+        const tvy = dir === 0 ? this.speedY : Math.cos(this.age * 1.9 + this.seed) * 40 * 1.9;
+        this.rotation = Math.atan2(tvy, tvx) + Math.PI / 2;
+        // Red-gold jet trail
+        this.trailTimer -= dt;
+        if (this.trailTimer <= 0) {
+          this.trailTimer = 0.05;
+          scene.fx.emitJetTrail(this.x, this.y + 16, tvx, tvy);
+        }
+        // Fast volley with a clearly readable gap, bounded by the global bullet cap.
+        const bandTop = 110;
+        const bandBottom = GAME_HEIGHT - 240;
+        const inBand = this.y > bandTop && this.y < bandBottom;
+        if (inBand) {
+          if (this.volleyGap > 0) {
+            this.volleyGap -= dt;
+          } else if (this.fireTimer <= 0) {
+            this.volleyShots += 1;
+            this.fireTimer = 0.34;
+            scene.enemyAimedFan(this.x, this.y + 12, this.tier >= 2 ? 3 : 2, 16, 252, this.tier >= 3);
+            if (this.volleyShots >= 3) {
+              this.volleyShots = 0;
+              this.volleyGap = 1.15;
+            }
+          }
+        }
+        this.fireTimer -= dt;
+        if (this.x < -90 || this.x > GAME_WIDTH + 90 || this.y > GAME_HEIGHT + 80) {
+          this.scene.onEnemyExpired(this, true);
+          return;
+        }
+        break;
+      }
       default:
         break;
     }
 
+    // V2 #6: glowing tier emblem follows the hull.
+    if (this.tier > 1 && this.emblem && this.emblem.visible) {
+      this.emblem.setPosition(this.x, this.y - this.height * 0.42);
+      this.emblem.rotation += dt * 1.5;
+      this.emblem.setAlpha(0.34 + 0.16 * Math.sin(time * 0.008));
+    }
+    // V2 #9: AI-regulated shield halo follows the hull.
+    if (this.shield) {
+      this.shield.tick(time, this.x, this.y - 2, this.radius / 20);
+    }
+
     // Crippled air enemies trail intermittent black smoke + arc sparks
-    if (this.isAir && this.hp > 0 && this.hp <= this.maxHp * 0.5) {
+    if (this.isAir && this.hp > 0 && this.hp <= this.maxHp * 0.5 && this.kind !== 'blitz') {
       scene.fx.emitDamageSmoke(this.x, this.y, time, `e${this.fxKey}`);
     }
 

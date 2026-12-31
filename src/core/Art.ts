@@ -1427,6 +1427,138 @@ export function generateEnemies(scene: Phaser.Scene): void {
     circle(c, 34, 34, 3.2, '#f2e6ff');
   });
 
+  // ---- V2 AI-Director ecological ground arms + blitz squad ----
+
+  // Ground fortress: heavy multi-muzzle bunker (tinted per stage theme at runtime)
+  tex(scene, 'e_fortress', 84, 74, (c) => {
+    glowHex(c, 42, 40, 38, 0xff8a3c, 0.22, 'lighter');
+    // base plinth
+    symPoly(c, 42, [42, 70, 12, 62, 6, 44, 10, 24, 20, 12, 42, 8, 64, 12, 74, 24, 78, 44, 72, 62],
+      lgrad(c, 8, 10, 76, 68, [[0, '#8d9aa8'], [0.45, '#4e5a68'], [1, '#1a232e']]), '#050b18', 2.4);
+    // armor plates
+    symPoly(c, 42, [42, 22, 26, 28, 22, 44, 30, 56, 42, 60, 54, 56, 62, 44, 58, 28],
+      lgrad(c, 24, 22, 60, 58, [[0, '#b9c6d4'], [0.5, '#5f7080'], [1, '#232f3c']]), '#050b18', 2);
+    line(c, 30, 34, 54, 34, 'rgba(210,225,240,0.5)', 1.6);
+    line(c, 28, 44, 56, 44, 'rgba(210,225,240,0.35)', 1.4);
+    // three gun barrels
+    for (const [bx, by, len] of [[42, 50, 16], [24, 46, 12], [60, 46, 12]] as [number, number, number][]) {
+      rr(c, bx - 4, by, 8, len, 2);
+      c.fillStyle = '#33414f';
+      c.fill();
+      c.strokeStyle = '#050b18';
+      c.lineWidth = 1.8;
+      c.stroke();
+      circle(c, bx, by + len + 2, 3.4, '#ffd76a', '#3a2604', 1.2);
+      glowHex(c, bx, by + len + 3, 6, 0xffb347, 0.8, 'lighter');
+    }
+    // command core
+    circle(c, 42, 30, 8, rgrad(c, 42, 30, 1, 9, [
+      [0, '#ffffff'],
+      [0.4, '#ffb347'],
+      [1, '#8a3c12'],
+    ]), '#2a1002', 1.6);
+    glowHex(c, 42, 30, 11, 0xff8a3c, 0.85, 'lighter');
+  });
+
+  // Missile truck: mobile launcher with cell rack
+  tex(scene, 'e_missileTruck', 62, 58, (c) => {
+    glowHex(c, 31, 34, 26, 0x9dff3c, 0.16, 'lighter');
+    // hull
+    symPoly(c, 31, [31, 54, 12, 50, 8, 36, 10, 18, 24, 12, 38, 12, 52, 18, 54, 36, 50, 50],
+      lgrad(c, 10, 12, 52, 52, [[0, '#7f8f6a'], [0.45, '#48543c'], [1, '#1a2118']]), '#050b18', 2.2);
+    // wheels
+    for (const wx of [14, 31, 48]) {
+      circle(c, wx, 51, 5.5, '#1d2428', '#050b18', 1.6);
+      circle(c, wx, 51, 2.2, '#4e5a5f');
+    }
+    // missile cell rack (rear hatch up)
+    rr(c, 15, 16, 32, 20, 4);
+    c.fillStyle = lgrad(c, 15, 16, 47, 36, [[0, '#a8b488'], [0.5, '#5c6a4a'], [1, '#20281c']]);
+    c.fill();
+    c.strokeStyle = '#050b18';
+    c.lineWidth = 2;
+    c.stroke();
+    for (const mx of [22, 31, 40]) {
+      rr(c, mx - 3, 14, 6, 18, 3);
+      c.fillStyle = '#c8d0a8';
+      c.fill();
+      c.strokeStyle = '#050b18';
+      c.lineWidth = 1.4;
+      c.stroke();
+      circle(c, mx, 13, 2.6, '#ff8a5c');
+      glowHex(c, mx, 13, 5, 0xff7a3c, 0.85, 'lighter');
+    }
+    // cabin
+    rr(c, 38, 38, 14, 12, 3);
+    c.fillStyle = '#39506b';
+    c.fill();
+    c.strokeStyle = '#050b18';
+    c.lineWidth = 1.6;
+    c.stroke();
+    circle(c, 31, 42, 3.4, '#9dff3c', '#1c3312', 1.2);
+    glowHex(c, 31, 42, 6, 0x9dff3c, 0.75, 'lighter');
+  });
+
+  // Laser emitter: fixed turret with focusing lens
+  tex(scene, 'e_laserEmitter', 56, 64, (c) => {
+    glowHex(c, 28, 30, 28, 0xff4fd8, 0.22, 'lighter');
+    // mount
+    symPoly(c, 28, [28, 58, 10, 52, 8, 34, 14, 20, 28, 14, 42, 20, 48, 34, 46, 52],
+      lgrad(c, 10, 16, 46, 56, [[0, '#9aa0b8'], [0.45, '#52586e'], [1, '#1c2030']]), '#050b18', 2.2);
+    // radiator fins
+    for (let i = 0; i < 3; i++) {
+      line(c, 12, 26 + i * 8, 44, 26 + i * 8, 'rgba(200,210,235,0.4)', 2);
+    }
+    // emitter head
+    circle(c, 28, 26, 12, lgrad(c, 18, 16, 38, 36, [
+      [0, '#dfe6f5'],
+      [0.5, '#6a7390'],
+      [1, '#232a3c'],
+    ]), '#050b18', 2);
+    circle(c, 28, 26, 6, rgrad(c, 28, 26, 1, 7, [
+      [0, '#ffffff'],
+      [0.35, '#ff9ae8'],
+      [1, '#a01f8a'],
+    ]), '#38082e', 1.6);
+    glowHex(c, 28, 26, 10, 0xff4fd8, 0.9, 'lighter');
+    line(c, 28, 34, 28, 42, '#ff8ad8', 2.4);
+    circle(c, 28, 46, 3.2, '#ffd76a', '#3a2604', 1.2);
+  });
+
+  // Blitz raider: red-gold swept-wing high-speed striker
+  tex(scene, 'e_blitz', 58, 50, (c) => {
+    glowHex(c, 29, 28, 24, 0xff4d5e, 0.34, 'lighter');
+    const g = lgrad(c, 4, 6, 54, 46, [
+      [0, '#ff8a5c'],
+      [0.42, '#c23a35'],
+      [1, '#43101c'],
+    ]);
+    enemyOutline(c, [29, 48, 24, 34, 3, 22, 16, 22, 29, 8, 42, 22, 55, 22, 34, 34], g, 29);
+    // gold trim stripes
+    symPoly(c, 29, [8, 23, 20, 24, 23, 30, 12, 27], '#ffd76a');
+    symPoly(c, 29, [40, 40, 45, 36, 47, 44], '#ffd76a');
+    // cockpit
+    ellipse(c, 29, 27, 4, 7, lgrad(c, 0, 20, 0, 34, [
+      [0, '#fff6c0'],
+      [1, '#ff9a3c'],
+    ]), '#2a0c04', 1.2);
+    glowHex(c, 29, 30, 8, 0xffd76a, 0.85, 'lighter');
+    // engine flame hint
+    glowHex(c, 29, 47, 7, 0xff5a3c, 0.95, 'lighter');
+    circle(c, 29, 47, 2.6, '#ffe8a8');
+  });
+
+  // Enemy homing missile (AI-regulated turn rate)
+  tex(scene, 'eb_missile', 14, 28, (c) => {
+    poly(c, [7, 2, 11, 10, 11, 20, 7, 26, 3, 20, 3, 10], lgrad(c, 3, 2, 11, 26, [
+      [0, '#ffe8b0'],
+      [0.5, '#ff9a3c'],
+      [1, '#8a3c12'],
+    ]), '#2a0c04', 1.2);
+    line(c, 7, 8, 7, 20, 'rgba(255,240,200,0.8)', 1.4);
+    glowHex(c, 7, 25, 5, 0xffb347, 0.9, 'lighter');
+  });
+
   // Boss turret pod
   tex(scene, 'boss_part', 58, 58, (c) => {
     glowHex(c, 29, 29, 27, 0x4ff3ff, 0.28, 'lighter');

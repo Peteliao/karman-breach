@@ -70,9 +70,10 @@ export const stageEXSky: StageConfig = {
       [0, 7],
     ],
     coreOffset: [0, 7],
+    deathColor: 0xffd76a,
     phases: [
-      { name: '圣殿回响', attacks: ['featherFans', 'crossRings', 'ringGap'], attackInterval: 1900, moveSpeed: 46, moveRange: 130 },
-      { name: '炽天之翼', attacks: ['twinSpiral', 'featherFans', 'crossRings', 'aimedBurst'], attackInterval: 1500, moveSpeed: 72, moveRange: 175 },
+      { name: '圣殿回响', attacks: ['featherFans', 'sineRibbon', 'ringGap'], attackInterval: 1900, moveSpeed: 46, moveRange: 130 },
+      { name: '炽天之翼', attacks: ['twinSpiral', 'lanceVolley', 'featherFans', 'bladeVolley', 'aimedBurst'], attackInterval: 1500, moveSpeed: 72, moveRange: 175 },
     ],
   },
 };

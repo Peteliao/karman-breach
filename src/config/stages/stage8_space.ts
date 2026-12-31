@@ -84,10 +84,11 @@ export const stage8Space: StageConfig = {
       [0, 98],
     ],
     coreOffset: [0, 4],
+    deathColor: 0x5cff9d,
     phases: [
-      { name: '星核苏醒', attacks: ['fan7', 'spiral', 'aimed5'], attackInterval: 1850, moveSpeed: 42, moveRange: 120 },
-      { name: '引力坍缩', attacks: ['ringGap', 'twinSpiral', 'missileRain', 'aimedBurst'], attackInterval: 1650, moveSpeed: 58, moveRange: 155 },
-      { name: '欧米伽终焉', attacks: ['spiral', 'crossRings', 'ringGap', 'fan7', 'twinSpiral'], attackInterval: 1400, moveSpeed: 78, moveRange: 175 },
+      { name: '星核苏醒', attacks: ['fan7', 'homingSalvo', 'aimed5'], attackInterval: 1850, moveSpeed: 42, moveRange: 120 },
+      { name: '引力坍缩', attacks: ['ringGap', 'twinSpiral', 'clusterSplit', 'missileRain'], attackInterval: 1650, moveSpeed: 58, moveRange: 155 },
+      { name: '欧米伽终焉', attacks: ['sineRibbon', 'crossRings', 'ringGap', 'bladeVolley', 'twinSpiral'], attackInterval: 1400, moveSpeed: 78, moveRange: 175 },
     ],
   },
 };

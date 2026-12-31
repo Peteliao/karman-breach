@@ -72,9 +72,10 @@ export const stage3Base: StageConfig = {
       [0, 76],
     ],
     coreOffset: [0, -16],
+    deathColor: 0xff7a2a,
     phases: [
-      { name: '装甲推进', attacks: ['broadside', 'heavyShells', 'aimedBurst'], attackInterval: 2000, moveSpeed: 40, moveRange: 120 },
-      { name: '铁幕全弹', attacks: ['fan7', 'missileRain', 'broadside', 'ringGap'], attackInterval: 1700, moveSpeed: 60, moveRange: 160 },
+      { name: '装甲推进', attacks: ['broadside', 'homingSalvo', 'heavyShells', 'aimedBurst'], attackInterval: 2000, moveSpeed: 40, moveRange: 120 },
+      { name: '铁幕全弹', attacks: ['fan7', 'missileRain', 'lanceVolley', 'broadside', 'ringGap'], attackInterval: 1700, moveSpeed: 60, moveRange: 160 },
     ],
   },
 };

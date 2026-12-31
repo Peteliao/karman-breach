@@ -22,7 +22,11 @@ export type EnemyKind =
   | 'hiddenTurret'
   | 'valve'
   | 'seeker'
-  | 'gravityNode';
+  | 'gravityNode'
+  | 'fortress'
+  | 'missileTruck'
+  | 'laserEmitter'
+  | 'blitz';
 
 export interface EnemyStats {
   name: string;
@@ -60,6 +64,11 @@ export const ENEMY_STATS: Record<EnemyKind, EnemyStats> = {
   valve: { name: '液氮冷却阀', texture: 'e_valve', hp: 8, score: 300, radius: 17, air: false, groundScroll: 0.85 },
   seeker: { name: '折跃无人机', texture: 'e_seeker', hp: 10, score: 420, radius: 15, air: true, shadow: false, groundScroll: 0 },
   gravityNode: { name: '引力节点', texture: 'e_gravityNode', hp: 28, score: 800, radius: 26, air: false, groundScroll: 0, depth: DEPTH.ENEMY_AIR },
+  // ---- V2 AI-Director ecological ground arms + blitz squad ----
+  fortress: { name: '地面堡垒', texture: 'e_fortress', hp: 110, score: 1600, radius: 34, air: false, groundScroll: 0.62 },
+  missileTruck: { name: '导弹车', texture: 'e_missileTruck', hp: 26, score: 480, radius: 22, air: false, groundScroll: 0.92 },
+  laserEmitter: { name: '激光发射器', texture: 'e_laserEmitter', hp: 30, score: 700, radius: 20, air: false, groundScroll: 0.55 },
+  blitz: { name: '掠翼突袭机', texture: 'e_blitz', hp: 9, score: 450, radius: 16, air: true, shadow: true, groundScroll: 0 },
 };
 
 export const ENEMY_KINDS = Object.keys(ENEMY_STATS) as EnemyKind[];
@@ -82,6 +91,14 @@ export interface EnemySpawnOptions {
   scoreScale?: number;
   silentExpire?: boolean;
   seed?: number;
+  /** V2: forces a specific multiply tint (per-stage ground-arm camo / blitz livery). */
+  tintOverride?: number;
+  /** V2 blitz squad: entry side (−1 = from left, 1 = from right, 0 = from top). */
+  blitzDir?: -1 | 0 | 1;
+  /** V2 blitz squad: horizontal crossing speed (1.45~1.75× of the 215 px/s base). */
+  blitzSpeed?: number;
+  /** V2 blitz squad: squad leader flag (tier ≥ T2 + amber shield). */
+  blitzLeader?: boolean;
 }
 
 export interface BossPhaseConfig {
@@ -107,6 +124,10 @@ export interface BossConfig {
   muzzleOffsets?: [number, number][];
   /** Core / primary emission offset relative to the Boss center. */
   coreOffset?: [number, number];
+  /** Unique themed explosion palette on death (falls back to `accent`). */
+  deathColor?: number;
+  /** 扫射激光 sweep half-arc in degrees (clamped 25..40 for guaranteed gaps). */
+  sweepAmpDeg?: number;
   cinematicDeath?: boolean;
 }
 

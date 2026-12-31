@@ -19,7 +19,7 @@ interface BossPart {
   offsetY: number;
 }
 
-type StreamKind = 'spiral' | 'twin' | 'cross' | 'lance';
+type StreamKind = 'spiral' | 'twin' | 'cross' | 'lance' | 'sine';
 
 interface AttackStream {
   kind: StreamKind;
@@ -28,6 +28,9 @@ interface AttackStream {
   timer: number;
   step: number;
   phase: number;
+  /** 正弦波纹光带 params (AI artillery-regulated at stream start). */
+  sineAmp?: number;
+  sineFreq?: number;
 }
 
 export class Boss extends Phaser.Physics.Arcade.Sprite {
@@ -283,7 +286,14 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
       this.phaseIndex += 1;
       this.clearTimers();
       this.stream = null;
-      this.attackTimer = 1.35 / Math.max(0.5, this.scene.aiDirector.modifiers.fireRateMult);
+      const art = this.scene.aiDirector.artillery;
+      this.attackTimer = 1.35 * art.phasePaceMult
+        / Math.max(0.5, this.scene.aiDirector.modifiers.fireRateMult);
+      // AI-regulated armour regeneration: only dominating players face it.
+      if (art.bossRegenFrac > 0.001) {
+        const heal = Math.round(this.maxHp * art.bossRegenFrac);
+        if (heal > 0) this.hp = Math.min(this.maxHp, this.hp + heal);
+      }
       this.attackIndex = 0;
       const ph = this.phase;
       const acc = this.config?.accent ?? 0xffd76a;
@@ -329,6 +339,8 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
   private runAttack(name: string): void {
     const s = this.scene;
     const gameOver = () => !this.active || this.state !== 'active';
+    const art = s.aiDirector.artillery;
+    const accent = this.config?.accent ?? 0x7ef5ff;
     switch (name) {
       case 'aimed3': {
         const m0 = this.muzzlePos(0);
@@ -579,6 +591,97 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
         });
         break;
       }
+      /* ---------------- Boss 军火库: five new weapon families ---------------- */
+      case 'sweepLaser': {
+        // 扫射激光: anchored to the live left turret muzzle; slow ±25~40° sweep
+        // (arc hard-clamped so both flanks always keep walkable gaps).
+        const amp = Phaser.Math.Clamp(this.config?.sweepAmpDeg ?? 30, 25, 40);
+        const start = this.muzzlePos(0);
+        s.spawnEnemyBeam(start.x, start.y, start.x, GAME_HEIGHT, 820, 2050, 16, accent, {
+          sourceGetter: () => {
+            const q = this.muzzlePos(0);
+            return { x: q.x, y: q.y };
+          },
+          sweep: {
+            baseDeg: 90,
+            ampDeg: amp,
+            speedDegPerSec: 52 * art.laserSweepMult,
+            len: GAME_HEIGHT,
+          },
+        });
+        this.addTimer(1200, () => {
+          const q = this.corePos();
+          s.enemyAimedFan(q.x, q.y, 2, 14, 205);
+        });
+        break;
+      }
+      case 'clusterSplit': {
+        // 子母分裂弹: heavy shells from both wing turrets burst into 6 starlets mid-screen.
+        const splitDist = 340 * art.clusterDelayMult;
+        for (const k of [0, 1]) {
+          this.addTimer(k * 260, () => {
+            if (gameOver()) return;
+            const p = this.muzzlePos(k);
+            s.enemyClusterShell(p.x, p.y, 90 + Phaser.Math.Between(-10, 10), 208, splitDist, accent);
+          });
+        }
+        break;
+      }
+      case 'sineRibbon': {
+        // 正弦波纹光带: sustained snake-shaped orb stream (stream attack).
+        this.stream = {
+          kind: 'sine',
+          timeLeft: 1.3,
+          tick: 0.17,
+          timer: 0,
+          step: 0,
+          phase: Phaser.Math.Between(0, 360),
+          sineAmp: 48 * art.sineAmpMult,
+          sineFreq: 5.2 * art.sineFreqMult,
+        };
+        break;
+      }
+      case 'homingSalvo': {
+        // 延迟锁定导弹群: flung wide, blink red 0.5s, then slow AI-regulated tracking.
+        const delay = Math.round(500 * art.clusterDelayMult);
+        for (const k of [0, 1]) {
+          this.addTimer(k * 240, () => {
+            if (gameOver()) return;
+            const p = this.muzzlePos(k);
+            s.enemyBossMissileSalvo(p.x, p.y, k === 0 ? 150 : 30, 172, delay, 0.6, k === 0 ? 1 : -1);
+          });
+        }
+        this.addTimer(620, () => {
+          if (gameOver()) return;
+          const q = this.corePos();
+          s.enemyAimedFan(q.x, q.y, 3, 22, 218);
+        });
+        break;
+      }
+      case 'bladeVolley': {
+        // 回旋能量飞刃: spinning boomerang blades with accent-coloured trails.
+        for (const k of [0, 1]) {
+          this.addTimer(k * 260, () => {
+            if (gameOver()) return;
+            const p = this.muzzlePos(k);
+            const target = s.player;
+            const ang = (Math.atan2(target.y - p.y, target.x - p.x) * 180) / Math.PI;
+            s.enemyBlade(p.x, p.y, ang + (k === 0 ? -20 : 20), 195, accent);
+          });
+        }
+        break;
+      }
+      case 'lanceVolley': {
+        // 冰锥/长枪齐射: fast aligned lances with theme-coloured trails.
+        const c = this.corePos();
+        s.enemyLanceVolley(c.x, c.y, 3, 24, 248, accent);
+        this.addTimer(320, () => {
+          if (gameOver()) return;
+          const q = this.muzzlePos(1);
+          s.enemyLanceVolley(q.x, q.y, 2, 14, 264, accent);
+        });
+        break;
+      }
       default: {
         const c = this.corePos();
         s.enemyAimedFan(c.x, c.y, 3, 26, 220);
@@ -609,6 +712,13 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
       } else if (st.kind === 'lance') {
         s.enemyAimedFan(c.x, c.y, 1, 0, 260, true);
         s.enemyAimedFan(c.x, c.y, 2, 20, 215);
+      } else if (st.kind === 'sine') {
+        // 正弦波纹光带: two offset snake streams from the core (amp/freq AI-regulated).
+        const amp = st.sineAmp ?? 48;
+        const freq = st.sineFreq ?? 5.2;
+        s.enemySineShot(c.x, c.y, 90, 160, amp, freq, (st.phase * Math.PI) / 180, this.config?.accent);
+        s.enemySineShot(c.x, c.y, 90, 146, amp * 0.8, freq * 1.15, (st.phase + 150) * (Math.PI / 180), this.config?.accent);
+        st.phase += 14;
       }
     }
     if (st.timeLeft <= 0) this.stream = null;

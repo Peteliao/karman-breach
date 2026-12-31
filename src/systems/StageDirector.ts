@@ -21,7 +21,7 @@ interface PendingSpawn {
   count: number;
 }
 
-type EntryType = 'wave' | 'env' | 'bounty' | 'supply' | 'weatherRage' | 'miniboss';
+type EntryType = 'wave' | 'env' | 'bounty' | 'supply' | 'weatherRage' | 'miniboss' | 'blitz';
 
 interface ActEntry {
   at: number;
@@ -203,15 +203,51 @@ export class StageDirector {
     const add = (at: number, type: EntryType, extra: Partial<ActEntry> = {}) => {
       entries.push({ at, type, ...extra });
     };
+    // V2: Stage 01 act 1 opens gently so hard mode cannot melt the player at 33s.
+    const gentleOpen = act === 1 && this.config.theme.id === 'stage1_desert';
 
     // ---- 0:00~0:35 侦察铺垫: warmup formations + ground gadget reveal + supply/medal rhythm ----
-    add(2200, 'wave', { wave: this.buildScoutAir(3) });
-    add(9500, 'wave', { wave: this.buildGroundWave(1) });
+    if (gentleOpen) {
+      add(3200, 'wave', { wave: this.buildScoutAir(2) });
+      add(12000, 'wave', {
+        wave: { at: 0, kind: 'oilTank', count: 2, x: 240, spread: 180, formation: 'line', interval: 360 },
+      });
+      add(21500, 'wave', { wave: this.buildScoutAir(2, true) });
+      if (this.scene.aiDirector.spec.id !== 'hard') {
+        add(30000, 'wave', { wave: this.buildScoutAir(3) });
+      }
+    } else {
+      add(2200, 'wave', { wave: this.buildScoutAir(3) });
+      add(9500, 'wave', { wave: this.buildGroundWave(1) });
+      add(19500, 'wave', { wave: this.buildScoutAir(3, true) });
+      add(28000, 'wave', { wave: this.buildGroundWave(1) });
+      add(30000, 'wave', { wave: this.buildScoutAir(4) });
+    }
     add(16000, 'supply');
     add(17500, 'env', { env: this.makeEnvEvent() });
-    add(19500, 'wave', { wave: this.buildScoutAir(3, true) });
-    add(28000, 'wave', { wave: this.buildGroundWave(1) });
-    add(30000, 'wave', { wave: this.buildScoutAir(4) });
+
+    // ---- V2 #4: AI-deployed ecological ground arms (every map, themed camo) ----
+    // One fortress per act anchoring mid-screen, 2~3 missile-truck patrols and
+    // 1~2 laser emitters, spread across the tactical melee window.
+    add(randInt(46000, 56000), 'wave', {
+      wave: { at: 0, kind: 'fortress', count: 1, x: randInt(90, 450), y: -96, noDensity: true },
+    });
+    add(randInt(26000, 40000), 'wave', {
+      wave: { at: 0, kind: 'missileTruck', count: 2, x: 270, spread: 240, formation: 'line', interval: 420 },
+    });
+    if (act >= 2 || ot > 0) {
+      add(randInt(66000, 80000), 'wave', {
+        wave: { at: 0, kind: 'missileTruck', count: 2, x: 270, spread: 260, formation: 'sides', interval: 420 },
+      });
+    }
+    add(randInt(56000, 70000), 'wave', {
+      wave: { at: 0, kind: 'laserEmitter', count: 1, x: randInt(80, 460), y: -76, noDensity: true },
+    });
+    if (act >= 2 || ot > 0) {
+      add(randInt(98000, 118000), 'wave', {
+        wave: { at: 0, kind: 'laserEmitter', count: 1, x: randInt(80, 460), y: -76, noDensity: true },
+      });
+    }
 
     // ---- 1:50~2:25 精英压制 + 天气暴走: heavy waves + high-frequency stage hazards ----
     add(110000, 'weatherRage');
@@ -225,6 +261,11 @@ export class StageDirector {
 
     // ---- 2:25 幕末中 Boss ----
     add(ACT_PHASE_BOUNDS.eliteEndMs, 'miniboss');
+
+    // ---- V2 #7: AI-planned blitz squads (1~2 per act, mid/late act) ----
+    const blitzCount = this.scene.aiDirector.blitzPlannedThisAct;
+    if (blitzCount >= 1) add(randInt(68000, 104000), 'blitz');
+    if (blitzCount >= 2) add(randInt(108000, 128000), 'blitz');
 
     // ---- Bounty ships: 1~2 per act, overtime always includes an obsidian ship ----
     const bountyCount = ot > 0 || Math.random() < 0.55 ? 2 : 1;
@@ -305,6 +346,9 @@ export class StageDirector {
         break;
       case 'weatherRage':
         this.scene.triggerWeatherRage();
+        break;
+      case 'blitz':
+        this.scene.triggerBlitzSquad();
         break;
       case 'miniboss':
         this.miniBossStarted = true;

@@ -371,18 +371,13 @@ async function main() {
   const actChoice = await page.evaluate(() => {
     const gs = window.__karmanGame.scene.getScene('GameScene');
     const hud = window.__karmanGame.scene.getScene('HUDScene');
-    const texts = [];
-    const walk = (list) => {
-      for (const c of list) {
-        if (c.type === 'Text' && typeof c.text === 'string') texts.push(c.text);
-        if (c.list) walk(c.list);
-      }
-    };
-    walk(hud.children.list);
+    // The act-choice modal is the DOM overlay layer (kb-layer-modal), not canvas text.
+    const dom = document.getElementById('kb-layer-modal');
+    const domText = dom ? dom.textContent ?? '' : '';
     return {
       kind: hud.modalKind, paused: gs.scene.isPaused(), act: hud.actPayload?.actNumber,
       nextOt: hud.actPayload?.nextOvertimeLevel, nextMult: hud.actPayload?.nextMult,
-      hasFinal: texts.some((t) => t.includes('迎战终极首领')), hasOt: texts.some((t) => t.includes('继续深潜延战')),
+      hasFinal: domText.includes('迎战终极首领'), hasOt: domText.includes('继续深潜延战'),
     };
   });
   check('保底 5 幕击破后弹出「迎战终极首领 / 继续深潜延战」抉择', act5Perk === 'perk' && actChoice.kind === 'act' && actChoice.paused && actChoice.act === 5 && actChoice.nextOt === 1 && actChoice.hasFinal && actChoice.hasOt, JSON.stringify(actChoice));

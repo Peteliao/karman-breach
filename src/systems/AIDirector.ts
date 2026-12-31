@@ -3,6 +3,13 @@ import { AUTOPILOT_QUOTA, clamp } from '../constants';
 export type DifficultyMode = 'easy' | 'normal' | 'hard';
 export type FlowPhase = 'BUILD_UP' | 'PEAK' | 'RELAX' | 'RESCUE';
 export type WeaponType = 'red' | 'blue' | 'purple';
+/**
+ * V2: explicit per-act player difficulty stance collected after every mini-boss.
+ * Persisted in DirectorProfile.playerPreferenceBias so the outer recursion learns
+ * "player skill data + desired flow preference" together.
+ */
+export type DifficultyPreference = 'lower' | 'maintain' | 'raise';
+export type EnemyShieldTarget = 'fortress' | 'elite' | 'blitz' | 'miniboss';
 export type LootKind =
   | 'CRYSTAL_WEAPON'
   | 'MISSILE_POD'
@@ -66,6 +73,19 @@ export interface DirectorModifiers {
   enemyHpMult: number;
   eliteChance: number;
   rewardMult: number;
+  /**
+   * V2 #5: AI-controlled persistence of player power-ups (OVERDRIVE / super packs
+   * / copilot / shield TTL). Frustrated players get 1.15~1.30×, dominators 0.78~0.90×.
+   * Base weapon Lv.1~6 progression is never touched by this.
+   */
+  buffDurationMult: number;
+  /**
+   * V2 #5: enemy homing missile turn-rate multiplier. Clamped by
+   * ENEMY_MISSILE_MAX_TURN so every missile stays dodgeable by pure movement.
+   */
+  enemyMissileTurnRateMult: number;
+  /** V2 #5: aimed-shot scatter half-angle in degrees (2 = sniper, 18 = wild spray). */
+  aimScatterDeg: number;
 }
 
 /** Mutable telemetry snapshot; updated by GameScene with primitives only. */
@@ -121,6 +141,8 @@ export interface DirectorProfile {
   difficulty: DifficultyMode;
   difficultyProfiles: Record<DifficultyMode, DifficultyProfile>;
   totalDecisions: number;
+  /** V2 #8: persistent record of every manual per-act difficulty stance. */
+  playerPreferenceBias: { easier: number; maintain: number; harder: number };
 }
 
 export interface EnemyDropContext {
@@ -198,6 +220,23 @@ export interface DirectorDebugState {
   overtimeLevel: number;
   actBudgetLeft: number;
   actBudgetMax: number;
+  /** V2 live params (F9): missile turn / aim scatter / buff duration. */
+  missileTurn: number;
+  scatterDeg: number;
+  buffDur: number;
+  /** V2: last assigned enemy weapon tier ceiling (1..3) + active T3 count. */
+  enemyTier: number;
+  t3Active: number;
+  /** V2: blitz squads planned vs triggered this act. */
+  blitzPlanned: number;
+  blitzTriggered: number;
+  /** V2: persisted player preference stance (value −1=easier … +1=harder). */
+  biasValue: number;
+  biasLabel: string;
+  /** V2: current shield regulation snapshot. */
+  enemyShieldHpSample: number;
+  enemyShieldTtlSec: number;
+  playerShieldTtlSec: number;
   logs: string[];
 }
 
@@ -218,6 +257,10 @@ export interface DirectorSnapshot {
   budget: number;
   rescueUsedThisStage: number;
   eliteRolls: number;
+  /** V2: the stance chosen after the previous act (already consumed into the live act). */
+  actBiasChoice?: DifficultyPreference;
+  /** V2: a stance picked but not yet consumed by an act start. */
+  pendingBias?: DifficultyPreference | '';
   categories?: Record<string, { actBudget: number; actBudgetMax: number; minuteBudget: number; lastMs: number; minuteStartMs: number }>;
 }
 
@@ -227,6 +270,39 @@ export const ENEMY_BULLET_CAP: Record<DifficultyMode, number> = {
   normal: 68,
   hard: 96,
 };
+
+/**
+ * V2 fairness envelope for enemy homing projectiles. Player manual speed is
+ * 370 px/s while enemy missiles top out below ENEMY_MISSILE_MAX_SPEED, so with
+ * a turn rate capped at ENEMY_MISSILE_MAX_TURN every missile can always be
+ * thrown off by pure movement (never a guaranteed hit).
+ */
+export const ENEMY_MISSILE_MAX_TURN = 1.6;
+export const ENEMY_MISSILE_MAX_SPEED = 235;
+export const ENEMY_MISSILE_MAX_LIFE_MS = 5600;
+
+/**
+ * AI-regulated Boss artillery envelope — persistence + trajectory shaping for
+ * the whole Boss arsenal (9 final bosses + per-act mini-bosses).
+ * Recomputed on every director sample / act context change from liveSkill,
+ * flow phase, difficulty clamps and the player's per-act stance.
+ */
+export interface BossArtilleryParams {
+  /** Boss & mini-boss HP multiplier (被攻击持久度). */
+  bossHpMult: number;
+  /** Armour/shield regeneration fraction at phase transitions (护盾再生), 0..0.06. */
+  bossRegenFrac: number;
+  /** Post-phase / enrage attack-interval multiplier (阶段转换节奏; lower = faster). */
+  phasePaceMult: number;
+  /** 正弦波纹光带: lateral amplitude multiplier. */
+  sineAmpMult: number;
+  /** 正弦波纹光带: lateral frequency multiplier. */
+  sineFreqMult: number;
+  /** 子母分裂弹: split-delay multiplier (higher = later split = easier). */
+  clusterDelayMult: number;
+  /** 扫射激光: sweep angular-speed multiplier. */
+  laserSweepMult: number;
+}
 
 /** Hard ceilings for high-pressure modifiers so PEAK stays readable. */
 const FIRE_RATE_CAP: Record<DifficultyMode, number> = {
@@ -279,6 +355,7 @@ function makeDefaultProfile(): DirectorProfile {
       hard: makeDifficultyProfile(),
     },
     totalDecisions: 0,
+    playerPreferenceBias: { easier: 0, maintain: 0, harder: 0 },
   };
 }
 
@@ -388,6 +465,12 @@ export class AIDirector {
   readonly modifiers: DirectorModifiers = {
     spawnRateMult: 1, bulletSpeedMult: 1, fireRateMult: 1,
     enemyHpMult: 1, eliteChance: 0.06, rewardMult: 1,
+    buffDurationMult: 1, enemyMissileTurnRateMult: 0.85, aimScatterDeg: 7,
+  };
+  /** Boss artillery trajectory/persistence envelope (see BossArtilleryParams). */
+  readonly artillery: BossArtilleryParams = {
+    bossHpMult: 1, bossRegenFrac: 0, phasePaceMult: 1,
+    sineAmpMult: 1, sineFreqMult: 1, clusterDelayMult: 1, laserSweepMult: 1,
   };
 
   private phase: FlowPhase = 'BUILD_UP';
@@ -397,6 +480,18 @@ export class AIDirector {
   private historicalSkill = 0.5;
   private tension = 0.25;
   private intensity = 1;
+
+  // ---- V2 deep-symmetric state ----
+  /** Stance picked after the previous act, consumed into the live act at onActStart. */
+  private actBiasChoice: DifficultyPreference = 'maintain';
+  /** Stance picked just now, applied to the NEXT act start. */
+  private pendingBias: DifficultyPreference | '' = '';
+  /** Blitz squads planned for the current act (0~2) and how many already triggered. */
+  private blitzPlanned = 0;
+  private blitzTriggered = 0;
+  /** Concurrent T3 (重装强化) enemies alive — hard-capped to never flood T3. */
+  private t3Active = 0;
+  private lastAssignedTier: 1 | 2 | 3 = 1;
 
   private sampleTimer: Phaser.Time.TimerEvent | null = null;
   private scene: Phaser.Scene | null = null;
@@ -444,11 +539,18 @@ export class AIDirector {
   private debugState: DirectorDebugState = {
     difficulty: 'normal', difficultyLabel: '王牌', generation: 1, lockedCurve: false,
     phase: 'BUILD_UP', liveSkill: 0.5, historicalSkill: 0.5, tension: 0.25,
-    mods: { spawnRateMult: 1, bulletSpeedMult: 1, fireRateMult: 1, enemyHpMult: 1, eliteChance: 0.06, rewardMult: 1 },
+    mods: {
+      spawnRateMult: 1, bulletSpeedMult: 1, fireRateMult: 1, enemyHpMult: 1,
+      eliteChance: 0.06, rewardMult: 1, buffDurationMult: 1,
+      enemyMissileTurnRateMult: 0.85, aimScatterDeg: 7,
+    },
     budget: 60, budgetMax: 120, pityUpgradeSec: 0, pitySustainSec: 0,
     oneUpLeft: 2, oneUpTotal: 2, copilotActive: false, autopilotActive: false,
     telemetryPaused: false, autopilotQuotaLeft: 2, autopilotQuotaTotal: 2,
     actNumber: 1, overtimeLevel: 0, actBudgetLeft: 0, actBudgetMax: 0,
+    missileTurn: 0.85, scatterDeg: 7, buffDur: 1, enemyTier: 1, t3Active: 0,
+    blitzPlanned: 0, blitzTriggered: 0, biasValue: 0, biasLabel: '维持',
+    enemyShieldHpSample: 7, enemyShieldTtlSec: 9.5, playerShieldTtlSec: 26,
     logs: ['', '', ''],
   };
   private categories: Record<CategoryKey, CategoryState> = {
@@ -511,6 +613,11 @@ export class AIDirector {
         difficulty: diff,
         difficultyProfiles: profiles,
         totalDecisions: Math.max(0, Math.floor(Number(parsed.totalDecisions) || 0)),
+        playerPreferenceBias: {
+          easier: Math.max(0, Math.floor(Number(parsed.playerPreferenceBias?.easier) || 0)),
+          maintain: Math.max(0, Math.floor(Number(parsed.playerPreferenceBias?.maintain) || 0)),
+          harder: Math.max(0, Math.floor(Number(parsed.playerPreferenceBias?.harder) || 0)),
+        },
       };
     } catch {
       return makeDefaultProfile();
@@ -648,6 +755,12 @@ export class AIDirector {
     this.overtimeLevel = 0;
     this.actsCompleted = 0;
     this.elitePressure = false;
+    this.actBiasChoice = 'maintain';
+    this.pendingBias = '';
+    this.blitzPlanned = 0;
+    this.blitzTriggered = 0;
+    this.t3Active = 0;
+    this.lastAssignedTier = 1;
     this.resetCategoryCaps();
     this.logs = ['', '', ''];
     this.logHead = 0;
@@ -681,6 +794,11 @@ export class AIDirector {
     this.overtimeLevel = 0;
     this.actsCompleted = 0;
     this.elitePressure = false;
+    this.actBiasChoice = 'maintain';
+    this.blitzPlanned = 0;
+    this.blitzTriggered = 0;
+    this.t3Active = 0;
+    this.lastAssignedTier = 1;
     this.resetCategoryCaps();
     if (this.phase === 'RESCUE') {
       this.phase = this.phaseBeforeRescue;
@@ -688,6 +806,13 @@ export class AIDirector {
       this.phase = 'BUILD_UP';
       this.phaseRemainingMs = 14000;
     }
+    // Stage 01 opening cushion: keep the first PEAK out of the 0~35s scouting window
+    // so hard mode cannot be melted inside the first 33 seconds.
+    if (stageId === 'stage1_desert') {
+      this.phaseRemainingMs = Math.max(this.phaseRemainingMs, 24000);
+    }
+    // Also plan blitz squads here so resumed checkpoints still get raids this act.
+    this.planBlitz();
     const profile = this.activeProfile();
     const danger = profile.stageDangerMap[stageId];
     if (!this.profile.lockedCurve && danger && danger.danger > 0.65) {
@@ -814,6 +939,20 @@ export class AIDirector {
     this.actsCompleted = this.actNumber - 1;
     this.pendingOneUps = 0;
     this.pendingAutopilot = 0;
+    // V2 #8: consume the stance the player picked after the previous act —
+    // it shapes exactly this act (enemy strength / loot / score / blitz / tiers).
+    if (this.pendingBias) {
+      this.actBiasChoice = this.pendingBias;
+      this.pendingBias = '';
+      this.pushLog(
+        this.actBiasChoice === 'lower'
+          ? '[表态生效：下一幕敌方强度 −15% · 补给上探 · 积分 ×0.85]'
+          : this.actBiasChoice === 'raise'
+            ? '[表态生效：突袭/强化阶梯/稀有卡上探 · 积分 ×1.35]'
+            : '[表态生效：沿用 AI 导演递归曲线 · 积分 ×1.0]',
+      );
+    }
+    this.planBlitz();
     const caps = CATEGORY_CAPS[this.spec.id];
     const now = this.scene?.time.now ?? 0;
     const otBonus = 1 + 0.15 * Math.min(4, this.overtimeLevel);
@@ -828,6 +967,10 @@ export class AIDirector {
       c.minuteStartMs = now;
     }
     this.budget = this.budgetMax;
+    if (this.actBiasChoice === 'lower') {
+      // "降低压力" also means richer supplies for the next act.
+      this.budget = Math.min(this.budgetMax + 80, this.budget + 42);
+    }
     this.pushLog(`[ACT ${this.actNumber}${this.overtimeLevel > 0 ? ` · OT-${this.overtimeLevel} ×${(1 + 0.5 * this.overtimeLevel).toFixed(1)}` : ''} → 幕预算补满 · 1UP ${this.oneUpQuotaLeft}/${this.oneUpQuotaTotal} · 托管 ${this.autopilotQuotaLeft}/${this.autopilotQuotaTotal}]`);
   }
 
@@ -992,13 +1135,17 @@ export class AIDirector {
     const p = this.activeProfile();
     const historyTerm = this.profile.lockedCurve ? 0 : clamp((p.historicalSkillEWMA - 0.5) * 0.30, -0.10, 0.16);
     const biasTerm = this.profile.lockedCurve ? 0 : p.tuningBias;
+    // V2 #8: the persisted manual stance quietly shifts the recursion baseline too
+    // (on top of the explicit per-act strength multiplier), so repeated choices
+    // over many runs genuinely teach the director the player's flow preference.
+    const prefTerm = this.profile.lockedCurve ? 0 : clamp(this.preferenceValue * 0.06, -0.06, 0.06);
     // Outer loop streaks & boss lethality feedback: win streaks push slightly harder, loss streaks/boss walls ease off.
     const streakTerm = this.profile.lockedCurve
       ? 0
       : clamp(p.clearStreak * 0.015 - p.failStreak * 0.025, -0.09, 0.06);
     const bossTerm = this.profile.lockedCurve ? 0 : -this.bossCaution * 0.07;
     const skillTerm = (this.liveSkill - 0.5) * 0.36;
-    const raw = spec.baseAggression + historyTerm + biasTerm + skillTerm + streakTerm + bossTerm;
+    const raw = spec.baseAggression + historyTerm + biasTerm + prefTerm + skillTerm + streakTerm + bossTerm;
     return clamp(raw, spec.clampMin, spec.clampMax);
   }
 
@@ -1053,16 +1200,22 @@ export class AIDirector {
     // Difficulty clamp governs the global intensity; individual multipliers keep safe envelopes.
     const m = this.modifiers;
     const ot = Math.min(6, this.overtimeLevel);
+    // V2 #8: explicit per-act stance from the manual preference window.
+    const biasStrength = this.actBiasChoice === 'lower' ? 0.85 : this.actBiasChoice === 'raise' ? 1.07 : 1;
     m.spawnRateMult = clamp(
-      base.spawnRate * (0.72 + 0.28 * this.intensity) * (1 + 0.03 * ot),
+      base.spawnRate * (0.72 + 0.28 * this.intensity) * (1 + 0.03 * ot) * biasStrength,
       Math.max(0.65, spec.clampMin * 0.8),
       Math.min(1.75, spec.clampMax * 1.05),
     );
     // Bullet speed / fire rate hard caps are NEVER raised by act pressure or overtime (fairness).
     m.bulletSpeedMult = clamp(base.bulletSpeed * (0.88 + 0.12 * this.intensity), 0.82, BULLET_SPEED_CAP[spec.id]);
-    m.fireRateMult = clamp(base.fireRate * (0.78 + 0.22 * this.intensity), 0.68, FIRE_RATE_CAP[spec.id]);
+    m.fireRateMult = clamp(
+      base.fireRate * (0.78 + 0.22 * this.intensity) * (this.actBiasChoice === 'lower' ? 0.92 : 1),
+      0.68,
+      FIRE_RATE_CAP[spec.id],
+    );
     m.enemyHpMult = clamp(
-      base.enemyHp * (0.86 + 0.14 * this.intensity) * (1 + 0.04 * ot),
+      base.enemyHp * (0.86 + 0.14 * this.intensity) * (1 + 0.04 * ot) * biasStrength,
       0.80,
       Math.min(1.80, spec.clampMax * 1.05),
     );
@@ -1071,8 +1224,265 @@ export class AIDirector {
       0,
       0.48,
     );
-    m.rewardMult = clamp(base.reward * (this.phase === 'RELAX' ? 1.25 : 1), 0.8, 2.2);
+    m.rewardMult = clamp(
+      base.reward * (this.phase === 'RELAX' ? 1.25 : 1) * (this.actBiasChoice === 'lower' ? 1.18 : 1),
+      0.8,
+      2.2,
+    );
+
+    // ---- V2 #5: AI-controlled buff persistence ----
+    const t = this.telemetry;
+    const frustrated = this.phase === 'RESCUE' || this.tension > 0.62 || t.lives <= 1;
+    const dominating = this.liveSkill > 0.80 && t.weaponLevel >= 5;
+    m.buffDurationMult = frustrated
+      ? clamp(1.15 + 0.15 * clamp((this.tension - 0.5) / 0.5, 0, 1), 1.15, 1.30)
+      : dominating
+        ? clamp(0.90 - 0.12 * clamp((this.liveSkill - 0.80) / 0.20, 0, 1), 0.78, 0.90)
+        : 1;
+
+    // ---- V2 #5: AI-controlled enemy missile homing + aim scatter ----
+    const struggling = this.phase === 'RESCUE' || spec.id === 'easy' || this.liveSkill < 0.42 || t.lives <= 1;
+    const cruising = this.liveSkill > 0.72 && (this.phase === 'PEAK' || spec.id === 'hard');
+    if (struggling) {
+      // 险象环生的擦弹体验：导弹转弯更慢、瞄准自带 ±10°~18° 散偏，但绝不保证命中。
+      const k = clamp(this.liveSkill / 0.42, 0, 1);
+      m.enemyMissileTurnRateMult = 0.55 + 0.20 * k;
+      m.aimScatterDeg = 18 - 8 * k;
+    } else if (cruising) {
+      // 游刃有余：转弯加速、散偏收敛，但上限仍被 ENEMY_MISSILE_MAX_TURN 卡死。
+      const k = clamp((this.liveSkill - 0.72) / 0.28, 0, 1);
+      m.enemyMissileTurnRateMult = clamp(1.0 + 0.35 * k, 1.0, 1.35);
+      m.aimScatterDeg = clamp(5 - 3 * k, 2, 5);
+    } else {
+      m.enemyMissileTurnRateMult = 0.85;
+      m.aimScatterDeg = 7;
+    }
+    if (this.actBiasChoice === 'raise') m.aimScatterDeg = clamp(m.aimScatterDeg - 1, 2, 18);
+    else if (this.actBiasChoice === 'lower') m.aimScatterDeg = clamp(m.aimScatterDeg + 2, 2, 18);
+
+    this.computeArtillery();
     this.budgetMax = 120 * m.rewardMult;
+  }
+
+  /**
+   * Boss 军火库 artillery envelope: boss/mini-boss persistence (HP, armour
+   * regeneration at phase transitions, phase pacing) and trajectory shaping
+   * (sine amplitude/frequency, cluster split delay, laser sweep speed) all
+   * follow the AI Director's live skill read, flow phase, difficulty clamps
+   * and the player's per-act 降压/维持/加压 stance.
+   */
+  private computeArtillery(): void {
+    const art = this.artillery;
+    const specId = this.spec.id;
+    const skill = clamp(this.liveSkill, 0, 1);
+    const t = this.telemetry;
+    const struggling = this.phase === 'RESCUE' || t.lives <= 1;
+    const raise = this.actBiasChoice === 'raise';
+    const lower = this.actBiasChoice === 'lower';
+
+    // --- persistence: HP envelope per difficulty, eased hard while struggling ---
+    const hpBase = specId === 'easy' ? 0.86 + 0.18 * skill
+      : specId === 'hard' ? 1.02 + 0.26 * skill
+        : 0.92 + 0.24 * skill;
+    const hpClamp: Record<DifficultyMode, [number, number]> = {
+      easy: [0.72, 1.06], normal: [0.82, 1.26], hard: [0.95, 1.46],
+    };
+    let hp = hpBase * (raise ? 1.1 : lower ? 0.87 : 1);
+    if (struggling) hp *= 0.88;
+    art.bossHpMult = clamp(hp, hpClamp[specId][0], hpClamp[specId][1]);
+
+    // --- armour / shield regeneration at phase transitions (dominators only) ---
+    let regen = clamp((skill - 0.6) * 0.11, 0, 0.05) * (raise ? 1.35 : lower ? 0.5 : 1);
+    if (struggling) regen = 0;
+    art.bossRegenFrac = regen;
+
+    // --- phase pacing: quicker re-engagement for dominators ---
+    let pace = clamp(1.14 - 0.22 * skill, 0.85, 1.18) * (raise ? 0.9 : lower ? 1.1 : 1);
+    if (struggling) pace = Math.min(1.2, pace * 1.12);
+    art.phasePaceMult = clamp(pace, 0.82, 1.24);
+
+    // --- trajectory shaping ---
+    const stanceAmp = raise ? 1.1 : lower ? 0.86 : 1;
+    art.sineAmpMult = clamp((0.9 + 0.28 * skill) * stanceAmp, 0.7, 1.4);
+    art.sineFreqMult = clamp((0.88 + 0.24 * skill) * (raise ? 1.06 : lower ? 0.92 : 1), 0.72, 1.34);
+    art.clusterDelayMult = clamp(
+      (1.08 - 0.2 * skill) * (raise ? 0.85 : lower ? 1.2 : 1) * (struggling ? 1.15 : 1),
+      0.75, 1.4,
+    );
+    art.laserSweepMult = clamp((0.82 + 0.4 * skill) * (raise ? 1.15 : lower ? 0.8 : 1), 0.65, 1.4);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /*  V2: player stance / enemy tiers / blitz / shields                */
+  /* ---------------------------------------------------------------- */
+
+  /** Records a manual per-act difficulty stance (persisted across runs). */
+  notePreference(choice: DifficultyPreference, record = true): void {
+    this.pendingBias = choice;
+    if (record) {
+      const b = this.profile.playerPreferenceBias;
+      if (choice === 'lower') b.easier += 1;
+      else if (choice === 'raise') b.harder += 1;
+      else b.maintain += 1;
+      this.saveProfile();
+    }
+    const label = choice === 'lower' ? '降低压力' : choice === 'raise' ? '提高挑战' : 'AI 维持';
+    this.pushLog(`[玩家表态：${label} → 写入 playerPreferenceBias]`);
+  }
+
+  /** Rolling value in [-1, 1]: negative = prefers easier, positive = prefers harder. */
+  get preferenceValue(): number {
+    const b = this.profile.playerPreferenceBias;
+    const total = b.easier + b.maintain + b.harder;
+    if (total <= 0) return 0;
+    return clamp((b.harder - b.easier) / total, -1, 1);
+  }
+
+  get playerPreferenceBias(): { easier: number; maintain: number; harder: number } {
+    return this.profile.playerPreferenceBias;
+  }
+
+  /** The stance currently shaping the live act (consumed from the previous prompt). */
+  get actBias(): DifficultyPreference {
+    return this.actBiasChoice;
+  }
+
+  /** Score multiplier contributed by the manual stance for the live act. */
+  actScoreBiasMult(): number {
+    return this.actBiasChoice === 'lower' ? 0.85 : this.actBiasChoice === 'raise' ? 1.35 : 1;
+  }
+
+  /** Rare/epic perk weight multiplier from the manual stance. */
+  perkRareWeightMult(): number {
+    return this.actBiasChoice === 'raise' ? 1.6 : this.actBiasChoice === 'lower' ? 0.85 : 1;
+  }
+
+  /** Extra awaken charge per crystal while the player asked for more challenge. */
+  actAwakenBonus(): number {
+    return this.actBiasChoice === 'raise' ? 1 : 0;
+  }
+
+  /** Blitz squads planned for the live act (0~2), driven by difficulty + stance. */
+  get blitzPlannedThisAct(): number {
+    return this.blitzPlanned;
+  }
+
+  get blitzTriggeredThisAct(): number {
+    return this.blitzTriggered;
+  }
+
+  noteBlitzTriggered(): void {
+    this.blitzTriggered += 1;
+    this.pushLog('[导演调度：突袭部队（Blitz Squad）切入战场]');
+  }
+
+  private planBlitz(): void {
+    const d = this.spec.id;
+    const ot = this.overtimeLevel > 0;
+    let first = d === 'hard' ? 0.95 : d === 'easy' ? 0.6 : 0.82;
+    let second = d === 'hard' ? 0.55 : d === 'easy' ? 0.2 : 0.38;
+    if (ot) {
+      first += 0.1;
+      second += 0.15;
+    }
+    if (this.actBiasChoice === 'raise') {
+      first += 0.25;
+      second += 0.3;
+    } else if (this.actBiasChoice === 'lower') {
+      first -= 0.3;
+      second -= 0.25;
+    }
+    let n = 0;
+    if (Math.random() < clamp(first, 0.15, 0.98)) n += 1;
+    if (n > 0 && Math.random() < clamp(second, 0.05, 0.9)) n += 1;
+    this.blitzPlanned = n;
+    this.blitzTriggered = 0;
+  }
+
+  /**
+   * V2 #6: assigns an enemy weapon-reinforcement tier (T1 常规 / T2 强化双联 /
+   * T3 重装分裂或穿透光束). Strictly clamped by player weapon level, act number,
+   * liveSkill and difficulty — a Lv.1 opening can never face a T3 wall, and at
+   * most 2 T3 units are alive at once.
+   */
+  assignEnemyTier(minTier: 1 | 2 | 3 = 1): 1 | 2 | 3 {
+    const t = this.telemetry;
+    const act = this.actNumber;
+    const ot = this.overtimeLevel;
+    const specId = this.spec.id;
+    const skill = this.liveSkill;
+    let t2 = 0.08
+      + (t.weaponLevel >= 2 ? 0.12 : 0)
+      + (act >= 2 ? 0.08 : 0)
+      + (ot > 0 ? 0.10 : 0)
+      + (specId === 'hard' ? 0.10 : 0);
+    let t3 = 0;
+    if (t.weaponLevel >= 4 && (act >= 2 || ot > 0) && skill > 0.55 && this.t3Active < 2) {
+      t3 = 0.05
+        + clamp((skill - 0.55) / 0.45, 0, 1) * 0.22
+        + (specId === 'hard' ? 0.07 : 0)
+        + (act >= 3 ? 0.05 : 0);
+    }
+    if (this.actBiasChoice === 'raise') {
+      t2 += 0.08;
+      t3 += 0.05;
+    } else if (this.actBiasChoice === 'lower') {
+      t2 *= 0.5;
+      t3 *= 0.4;
+    }
+    t2 = clamp(t2, 0, 0.75);
+    t3 = clamp(t3, 0, 0.35);
+    let tier: 1 | 2 | 3 = 1;
+    const r = Math.random();
+    if (r < t3) tier = 3;
+    else if (r < t3 + t2) tier = 2;
+    if (tier < minTier) tier = minTier;
+    if (tier === 3) this.t3Active += 1;
+    this.lastAssignedTier = tier;
+    return tier;
+  }
+
+  noteEnemyTierRemoved(tier: number): void {
+    if (tier === 3 && this.t3Active > 0) this.t3Active -= 1;
+  }
+
+  get activeT3Count(): number {
+    return this.t3Active;
+  }
+
+  /** Shield HP by target class, AI-regulated (difficulty + liveSkill + stance). */
+  enemyShieldHp(target: EnemyShieldTarget): number {
+    const base = target === 'fortress' ? 13 : target === 'miniboss' ? 16 : target === 'blitz' ? 6 : 7;
+    const diff = this.spec.id === 'easy' ? 0.72 : this.spec.id === 'hard' ? 1.22 : 1;
+    const skill = 0.85 + 0.30 * clamp(this.liveSkill, 0, 1);
+    const stance = this.actBiasChoice === 'raise' ? 1.15 : this.actBiasChoice === 'lower' ? 0.8 : 1;
+    return Math.max(3, Math.round(base * diff * skill * stance));
+  }
+
+  /** Shield lifetime; frustrated players face shorter enemy shields (破盾抢输出 is easier). */
+  enemyShieldTtlMs(): number {
+    const base = this.spec.id === 'easy' ? 11500 : this.spec.id === 'hard' ? 8000 : 9500;
+    const frustrated = this.phase === 'RESCUE' || this.telemetry.lives <= 1;
+    return Math.round(base * (frustrated ? 0.85 : 1) * (this.actBiasChoice === 'raise' ? 1.15 : 1));
+  }
+
+  /** Player shield TTL: longer while frustrated (buffDurationMult already encodes it). */
+  playerShieldTtlMs(): number {
+    return Math.round(26000 * this.modifiers.buffDurationMult);
+  }
+
+  /** Chance for a spawned elite to carry a hex shield. */
+  enemyEliteShieldChance(): number {
+    let c = 0.22 + 0.20 * clamp(this.liveSkill - 0.5, 0, 0.5);
+    if (this.actBiasChoice === 'raise') c += 0.12;
+    if (this.actBiasChoice === 'lower') c *= 0.5;
+    if (this.spec.id === 'easy') c *= 0.7;
+    return clamp(c, 0.08, 0.5);
+  }
+
+  /** Mini-boss carries a shield from act 2 / overtime / hard. */
+  wantsMiniBossShield(act: number, ot: number): boolean {
+    return act >= 2 || ot > 0 || this.spec.id === 'hard';
   }
 
   /** Called once when a new enemy is spawned; returns true to promote it to elite. */
@@ -1379,6 +1789,8 @@ export class AIDirector {
       budget: this.budget,
       rescueUsedThisStage: this.rescueUsedThisStage,
       eliteRolls: this.eliteRolls,
+      actBiasChoice: this.actBiasChoice,
+      pendingBias: this.pendingBias,
       categories,
     };
   }
@@ -1411,6 +1823,14 @@ export class AIDirector {
     this.budget = clampNum(snap.budget, 0, 240, 60);
     this.rescueUsedThisStage = Math.max(0, Math.floor(Number(snap.rescueUsedThisStage) || 0));
     this.eliteRolls = Math.max(0, Math.floor(Number(snap.eliteRolls) || 0));
+    if (snap.actBiasChoice === 'lower' || snap.actBiasChoice === 'maintain' || snap.actBiasChoice === 'raise') {
+      this.actBiasChoice = snap.actBiasChoice;
+    }
+    if (snap.pendingBias === 'lower' || snap.pendingBias === 'maintain' || snap.pendingBias === 'raise') {
+      this.pendingBias = snap.pendingBias;
+    } else {
+      this.pendingBias = '';
+    }
     const now = this.scene?.time.now ?? 0;
     if (snap.categories) {
       for (let i = 0; i < CATEGORY_KEYS.length; i++) {
@@ -1446,6 +1866,22 @@ export class AIDirector {
     s.mods.enemyHpMult = this.modifiers.enemyHpMult;
     s.mods.eliteChance = this.modifiers.eliteChance;
     s.mods.rewardMult = this.modifiers.rewardMult;
+    s.mods.buffDurationMult = this.modifiers.buffDurationMult;
+    s.mods.enemyMissileTurnRateMult = this.modifiers.enemyMissileTurnRateMult;
+    s.mods.aimScatterDeg = this.modifiers.aimScatterDeg;
+    s.missileTurn = this.modifiers.enemyMissileTurnRateMult;
+    s.scatterDeg = this.modifiers.aimScatterDeg;
+    s.buffDur = this.modifiers.buffDurationMult;
+    s.enemyTier = this.lastAssignedTier;
+    s.t3Active = this.t3Active;
+    s.blitzPlanned = this.blitzPlanned;
+    s.blitzTriggered = this.blitzTriggered;
+    s.biasValue = this.preferenceValue;
+    const bias = this.actBiasChoice;
+    s.biasLabel = bias === 'lower' ? '降压' : bias === 'raise' ? '挑战' : '维持';
+    s.enemyShieldHpSample = this.enemyShieldHp('elite');
+    s.enemyShieldTtlSec = this.enemyShieldTtlMs() / 1000;
+    s.playerShieldTtlSec = this.playerShieldTtlMs() / 1000;
     s.budget = this.budget;
     s.budgetMax = this.budgetMax;
     s.pityUpgradeSec = Math.max(0, (spec.upgradePityMs - this.sinceUpgradeMs) / 1000);

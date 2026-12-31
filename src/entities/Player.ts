@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { DEPTH, GAME_HEIGHT, GAME_WIDTH, PLAYER_SPEED, clamp } from '../constants';
+import { DEPTH, GAME_HEIGHT, GAME_WIDTH, PLAYER_SPEED, SAFE_BOTTOM, SAFE_TOP, clamp } from '../constants';
 import { MAX_WEAPON_LEVEL, WEAPONS, type WeaponType } from '../config/weapons';
 import { AWAKEN_LABEL, AWAKEN_MAX_TIER, AWAKEN_NEED } from '../config/perks';
 import { disablePooledBody } from '../core/PhysicsLifecycle';
@@ -19,6 +19,8 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
   bombs = 3;
   bombCharge = 0;
   shield = 0;
+  /** V2 #9: AI-regulated hex shield expiry (playerShieldTtlMs). */
+  shieldExpireAt = 0;
   missilePodLevel = 0;
   overdriveUntil = 0;
   invincibleUntil = 0;
@@ -107,6 +109,8 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
 
   private onPointerMove(pointer: Phaser.Input.Pointer): void {
     if (!this.dragging || pointer.id !== this.dragPointerId) return;
+    // Field bounds follow the safe-area insets so touch targets stay reachable
+    // below the notch and above the home indicator on tall phones (#2).
     this.dragTargetX = clamp(
       this.dragStartPlayerX + (pointer.x - this.dragStartPointerX) * TOUCH_SCALE,
       24,
@@ -114,8 +118,8 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     );
     this.dragTargetY = clamp(
       this.dragStartPlayerY + (pointer.y - this.dragStartPointerY) * TOUCH_SCALE,
-      120,
-      GAME_HEIGHT - 98,
+      120 + SAFE_TOP,
+      GAME_HEIGHT - SAFE_BOTTOM - 98,
     );
   }
 
@@ -184,7 +188,10 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
         return 'upgrade';
       }
       if (this.awakenTier < AWAKEN_MAX_TIER) {
-        const bonus = 1 + (this.scene.perks?.effects.awakeningChargeBonus ?? 0);
+        // V2 #8: "提高挑战" stance grants extra awaken charge per crystal.
+        const bonus = 1
+          + (this.scene.perks?.effects.awakeningChargeBonus ?? 0)
+          + this.scene.aiDirector.actAwakenBonus();
         this.awakenCharge += bonus;
         const need = AWAKEN_NEED[this.awakenTier];
         if (this.awakenCharge >= need) {
@@ -201,7 +208,8 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
   }
 
   energyBoost(now: number): boolean {
-    const mult = this.scene.perks?.effects.overdriveDurationMult ?? 1;
+    const mult = (this.scene.perks?.effects.overdriveDurationMult ?? 1)
+      * this.scene.aiDirector.modifiers.buffDurationMult;
     this.powerBoostUntil = now + 8000 * mult;
     return this.addBombCharge(48);
   }
@@ -223,10 +231,27 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.shieldVisual.setVisible(this.shield > 0);
   }
 
+  /**
+   * V2 #9: grants one hex shield layer with an AI-regulated TTL
+   * (frustrated players keep shields noticeably longer).
+   */
+  grantShield(now: number): void {
+    this.shield = Math.min(2, this.shield + 1);
+    this.shieldExpireAt = now + this.scene.aiDirector.playerShieldTtlMs();
+    this.updateShieldVisual();
+  }
+
+  /** Re-arms the TTL after a checkpoint restore (shield layers persist, clocks don't). */
+  refreshShieldTtl(now: number): void {
+    if (this.shield > 0) this.shieldExpireAt = now + this.scene.aiDirector.playerShieldTtlMs();
+    else this.shieldExpireAt = 0;
+  }
+
   /** Consumes one shield layer; returns true if the hit was absorbed. */
   consumeShield(): boolean {
     if (this.shield <= 0) return false;
     this.shield -= 1;
+    if (this.shield <= 0) this.shieldExpireAt = 0;
     this.updateShieldVisual();
     return true;
   }
@@ -257,6 +282,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.hitbox.setVisible(false);
     this.shieldVisual.setVisible(false);
     this.shield = 0;
+    this.shieldExpireAt = 0;
     disablePooledBody(this);
   }
 
@@ -303,7 +329,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     if (wind !== 0) this.x += wind * dt;
 
     this.x = clamp(this.x, 24, GAME_WIDTH - 24);
-    this.y = clamp(this.y, 120, GAME_HEIGHT - 98);
+    this.y = clamp(this.y, 120 + SAFE_TOP, GAME_HEIGHT - SAFE_BOTTOM - 98);
 
     // bank into movement
     const vx = (this.x - this.lastX) / Math.max(0.001, dt);
@@ -358,6 +384,19 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
       }
     }
     if (this.shield > 0) {
+      // V2 #9: AI-regulated shield TTL — expiry softly dissipates one layer.
+      if (time >= this.shieldExpireAt && this.shieldExpireAt > 0) {
+        this.shield -= 1;
+        if (this.shield > 0) {
+          this.shieldExpireAt = time + this.scene.aiDirector.playerShieldTtlMs();
+        } else {
+          this.shieldExpireAt = 0;
+        }
+        this.updateShieldVisual();
+        this.scene.fx.hitSpark(this.x, this.y, 0x7ef5ff, 6);
+        this.scene.fx.pulseRing(this.x, this.y, 0x4ff3ff, 0.15, 1.7, 400, 0.7);
+        this.scene.fx.popupText(this.x, this.y - 52, '护盾能量耗散', '#7ef5ff', 15);
+      }
       this.shieldVisual.setPosition(this.x, this.y);
       this.shieldVisual.setRotation(time * 0.0008);
       this.shieldVisual.setAlpha(0.72 + Math.sin(time * 0.009) * 0.14);

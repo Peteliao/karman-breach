@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { DEPTH, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
 import type { StageFxLayer, StageThemeConfig } from '../config/stages/types';
 
+
 interface ActiveLayer {
   sprite: Phaser.GameObjects.TileSprite;
   def: StageThemeConfig['layers'][number];
@@ -158,6 +159,7 @@ export class ParallaxBg {
           .setDepth(DEPTH.VIGNETTE)
           .setAlpha(0.72)
           .setScrollFactor(0);
+        this.vignette.setDisplaySize(GAME_WIDTH, GAME_HEIGHT);
       }
     }
     if (!this.moodOverlay || !this.moodOverlay.scene) {
@@ -186,6 +188,39 @@ export class ParallaxBg {
         .setBlendMode(Phaser.BlendModes.ADD)
         .setScrollFactor(0);
     }
+  }
+
+  /**
+   * Stretch every tracked sprite / overlay to the current dynamic view size.
+   * Called after loadStage and on viewport resize (Task #2: the background,
+   * vignette and mood overlays must fill the real screen height on tall phones).
+   */
+  syncViewSize(): void {
+    const W = GAME_WIDTH;
+    const H = GAME_HEIGHT;
+    const stretchTile = (l: { sprite: Phaser.GameObjects.TileSprite }) => {
+      l.sprite.setSize(W, H);
+      l.sprite.setPosition(W / 2, H / 2);
+      l.sprite.setOrigin(0.5, 0.5);
+    };
+    for (const l of this.layers) stretchTile(l);
+    for (const l of this.fxLayers) stretchTile(l);
+    for (const l of this.fadingLayers) stretchTile(l);
+    for (const l of this.fadingFxLayers) stretchTile(l);
+    if (this.vignette && this.vignette.scene) {
+      this.vignette.setDisplaySize(W, H);
+      this.vignette.setPosition(W / 2, H / 2);
+    }
+    const stretchRect = (r: Phaser.GameObjects.Rectangle | null) => {
+      if (r && r.scene) {
+        r.setSize(W, H);
+        r.setPosition(W / 2, H / 2);
+        r.updateDisplayOrigin();
+      }
+    };
+    stretchRect(this.moodOverlay);
+    stretchRect(this.fogOverlay);
+    stretchRect(this.alertOverlay);
   }
 
   private texSize(key: string): { w: number; h: number } {
@@ -239,6 +274,7 @@ export class ParallaxBg {
       if (theme.earth) this.earth = this.makeEarth(theme.earth, theme.earth.alpha ?? 1);
       this.moodCur = { ...ZERO_MOOD };
       this.moodTarget = { ...ZERO_MOOD };
+      this.syncViewSize();
       return;
     }
 
@@ -294,6 +330,8 @@ export class ParallaxBg {
       });
     }
     if (prevEarth) fadeOut(prevEarth.sprite);
+
+    this.syncViewSize();
 
     // Subtle cinematic vignette breath during stage crossfade
     if (this.vignette) {

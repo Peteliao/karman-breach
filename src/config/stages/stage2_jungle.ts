@@ -70,9 +70,10 @@ export const stage2Jungle: StageConfig = {
       [0, 91],
     ],
     coreOffset: [0, -9],
+    deathColor: 0x5cffb0,
     phases: [
-      { name: '石像苏醒', attacks: ['wingFans', 'aimedBurst', 'ringGap'], attackInterval: 1950, moveSpeed: 48, moveRange: 130 },
-      { name: '翡翠守卫', attacks: ['twinSpiral', 'wingFans', 'ringGap', 'laserTwin'], attackInterval: 1650, moveSpeed: 78, moveRange: 175 },
+      { name: '石像苏醒', attacks: ['wingFans', 'sineRibbon', 'aimedBurst', 'ringGap'], attackInterval: 1950, moveSpeed: 48, moveRange: 130 },
+      { name: '翡翠守卫', attacks: ['twinSpiral', 'wingFans', 'bladeVolley', 'laserTwin', 'sineRibbon'], attackInterval: 1650, moveSpeed: 78, moveRange: 175 },
     ],
   },
 };

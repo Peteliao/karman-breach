@@ -1,17 +1,194 @@
 import Phaser from 'phaser';
-import { GAME_HEIGHT, GAME_WIDTH } from './constants';
+import { GAME_HEIGHT, GAME_WIDTH, SAFE_BOTTOM, SAFE_TOP, VIEW_RESIZE_EVENT, setViewMetrics } from './constants';
 import { syncPhysicsDebug } from './core/PhysicsLifecycle';
 import { BootScene } from './scenes/BootScene';
 import { PreloadScene } from './scenes/PreloadScene';
 import { TitleScene } from './scenes/TitleScene';
 import { GameScene } from './scenes/GameScene';
 import { HUDScene } from './scenes/HUDScene';
+import { audio } from './systems/AudioManager';
+import { ALL_STAGES } from './config/stages';
+import { MINI_BOSS_BY_STAGE, type MiniBossDef } from './config/miniBosses';
+import {
+  allowWakeLockRetry,
+  releaseWakeLock,
+  requestWakeLock,
+} from './utils/wakeLock';
+import {
+  hideContextRecovery,
+  showContextRecovery,
+  syncOverlayScale,
+} from './ui/domOverlay';
+
+/** Re-exported for convenience; defined in constants.ts to avoid import cycles. */
+export { VIEW_RESIZE_EVENT };
 
 let game: Phaser.Game | null = null;
 let suspended = false;
 let pausedKeys: string[] = [];
 let bootedAt = 0;
 let monitorTimer: number | null = null;
+let systemToastTimer: number | null = null;
+let resizeTimer: number | null = null;
+let lastViewHeight = 0;
+let contextLostTimer: number | null = null;
+let docListenersInstalled = false;
+
+/* ------------------------------------------------------------------ */
+/*  Dynamic portrait view: fixed 540 width, height follows container    */
+/* ------------------------------------------------------------------ */
+
+function readSafeAreaInsets(): { top: number; bottom: number } {
+  try {
+    const probe = document.createElement('div');
+    probe.style.cssText =
+      'position:fixed;top:0;left:0;width:1px;height:1px;visibility:hidden;pointer-events:none;'
+      + 'padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);';
+    document.body.appendChild(probe);
+    const cs = window.getComputedStyle(probe);
+    const top = parseFloat(cs.paddingTop) || 0;
+    const bottom = parseFloat(cs.paddingBottom) || 0;
+    probe.remove();
+    return { top, bottom };
+  } catch {
+    return { top: 0, bottom: 0 };
+  }
+}
+
+/**
+ * Compute the live view metrics from the stage container: logical width stays
+ * 540 while height follows the container aspect ratio, so iPhone-class screens
+ * (390x844 -> 540x1170) fill the full viewport with no letterbox bands, and
+ * desktop keeps the classic 540x960 stage. Safe-area insets are converted into
+ * game-space pixels so HUDs can dodge the notch / home indicator.
+ */
+function computeViewMetrics(): void {
+  const container = document.getElementById('game-container');
+  let cssW = window.innerWidth;
+  let cssH = window.innerHeight;
+  if (container) {
+    const rect = container.getBoundingClientRect();
+    if (rect.width > 4 && rect.height > 4) {
+      cssW = rect.width;
+      cssH = rect.height;
+    }
+  }
+  const height = Math.round((GAME_WIDTH * cssH) / Math.max(1, cssW));
+  const gameScale = GAME_WIDTH / Math.max(1, cssW);
+  const insets = readSafeAreaInsets();
+  setViewMetrics(height, insets.top * gameScale, insets.bottom * gameScale);
+}
+
+function applyGameSize(): void {
+  if (!game) return;
+  computeViewMetrics();
+  syncOverlayScale();
+  if (GAME_HEIGHT !== lastViewHeight) {
+    lastViewHeight = GAME_HEIGHT;
+    try {
+      game.scale.setGameSize(GAME_WIDTH, GAME_HEIGHT);
+    } catch {
+      /* scale manager may not be ready yet */
+    }
+    game.events.emit(VIEW_RESIZE_EVENT, {
+      width: GAME_WIDTH,
+      height: GAME_HEIGHT,
+      safeTop: SAFE_TOP,
+      safeBottom: SAFE_BOTTOM,
+    });
+  }
+}
+
+function handleViewportResize(): void {
+  if (resizeTimer !== null) return;
+  resizeTimer = window.setTimeout(() => {
+    resizeTimer = null;
+    applyGameSize();
+  }, 120);
+}
+
+/* ------------------------------------------------------------------ */
+/*  System toast (reuses the PWA toast styling)                        */
+/* ------------------------------------------------------------------ */
+
+function showSystemToast(text: string, durationMs = 2400): void {
+  let toast = document.getElementById('kb-system-toast');
+  if (!toast) {
+    toast = document.createElement('div');
+    toast.id = 'kb-system-toast';
+    toast.className = 'kb-pwa-toast';
+    toast.setAttribute('role', 'status');
+    document.body.appendChild(toast);
+  }
+  toast.textContent = text;
+  toast.classList.add('is-visible');
+  if (systemToastTimer !== null) window.clearTimeout(systemToastTimer);
+  systemToastTimer = window.setTimeout(() => toast?.classList.remove('is-visible'), durationMs);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Page lifecycle: wake lock / audio / WebGL context recovery         */
+/* ------------------------------------------------------------------ */
+
+function installDocListeners(): void {
+  if (docListenersInstalled) return;
+  docListenersInstalled = true;
+
+  // Any user gesture can (re)arm the wake lock — cheap no-op when already held.
+  window.addEventListener(
+    'pointerdown',
+    () => {
+      allowWakeLockRetry();
+      void requestWakeLock();
+    },
+    { passive: true },
+  );
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      releaseWakeLock();
+      audio.pauseBgm();
+      audio.suspendOutput();
+    } else {
+      void requestWakeLock();
+      audio.resumeOutput();
+      // Title music restarts immediately; in a paused run, BGM waits for 「继续战斗」.
+      if (game && game.scene.isActive('TitleScene')) audio.resumeBgm();
+    }
+  });
+
+  window.addEventListener('pagehide', () => {
+    releaseWakeLock();
+    audio.pauseBgm();
+    audio.suspendOutput();
+  });
+}
+
+function bindContextRecovery(canvas: HTMLCanvasElement): void {
+  canvas.addEventListener('webglcontextlost', (event) => {
+    // preventDefault(): without it the browser permanently destroys the
+    // context and the canvas can never repaint again (white screen).
+    event.preventDefault();
+    if (contextLostTimer === null) {
+      contextLostTimer = window.setTimeout(() => {
+        contextLostTimer = null;
+        showContextRecovery();
+      }, 1500);
+    }
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    if (contextLostTimer !== null) {
+      window.clearTimeout(contextLostTimer);
+      contextLostTimer = null;
+    }
+    hideContextRecovery();
+    showSystemToast('画面已恢复 · 继续突围');
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/*  Boot                                                               */
+/* ------------------------------------------------------------------ */
 
 /** Lazy-boot the Phaser game when the player enters from the landing page. */
 export function bootGame(): Phaser.Game {
@@ -20,17 +197,23 @@ export function bootGame(): Phaser.Game {
     return game;
   }
 
+  computeViewMetrics();
+  lastViewHeight = GAME_HEIGHT;
+  installDocListeners();
+
   const params = new URLSearchParams(window.location.search);
   const config: Phaser.Types.Core.GameConfig = {
     type: Phaser.AUTO,
     parent: 'game-container',
     width: GAME_WIDTH,
     height: GAME_HEIGHT,
-    backgroundColor: '#050814',
+    backgroundColor: '#02030c',
     banner: false,
     scale: {
-      mode: Phaser.Scale.FIT,
-      autoCenter: Phaser.Scale.CENTER_BOTH,
+      // NONE + CSS-driven display size (see style.css) lets the canvas backing
+      // store follow the dynamic view height exactly, with no FIT letterboxing.
+      mode: Phaser.Scale.NONE,
+      autoCenter: Phaser.Scale.NO_CENTER,
       width: GAME_WIDTH,
       height: GAME_HEIGHT,
     },
@@ -58,9 +241,13 @@ export function bootGame(): Phaser.Game {
   game = new Phaser.Game(config);
   bootedAt = Date.now();
 
-  // Expose the game instance only when ?debug is present, for automated QA and console inspection.
-  if (params.has('debug')) {
+  // Expose the game instance for automated QA / console inspection (?debug or ?play).
+  if (params.has('debug') || params.has('play')) {
     (window as unknown as { __karmanGame?: Phaser.Game }).__karmanGame = game;
+    // QA mirrors: stage configs + the 9 per-stage mini-boss arsenal defs (read-only).
+    (window as unknown as { __karmanAllStages?: typeof ALL_STAGES }).__karmanAllStages = ALL_STAGES;
+    (window as unknown as { __karmanMiniBossDefs?: MiniBossDef[] }).__karmanMiniBossDefs
+      = Object.values(MINI_BOSS_BY_STAGE);
   }
 
   // Disable browser context menu on the canvas so right-click never interrupts play,
@@ -69,6 +256,7 @@ export function bootGame(): Phaser.Game {
     const g = game;
     if (!g) return;
     g.canvas?.addEventListener('contextmenu', (event) => event.preventDefault());
+    if (g.canvas) bindContextRecovery(g.canvas);
 
     let physicsDebugOn = false;
     window.addEventListener('keydown', (event) => {
@@ -85,9 +273,14 @@ export function bootGame(): Phaser.Game {
       }
     });
 
+    // Viewport / orientation / visual-viewport changes re-derive the view metrics.
+    window.addEventListener('resize', handleViewportResize);
+    window.visualViewport?.addEventListener('resize', handleViewportResize);
+
     startBackButtonMonitor();
   });
 
+  void requestWakeLock();
   return game;
 }
 
@@ -95,8 +288,11 @@ export function bootGame(): Phaser.Game {
 export function suspendGame(): void {
   if (!game || suspended) return;
   suspended = true;
+  releaseWakeLock();
   pausedKeys = game.scene.getScenes(true).map((scene) => scene.sys.settings.key);
   for (const key of pausedKeys) game.scene.pause(key);
+  audio.pauseBgm();
+  audio.suspendOutput();
   try {
     game.loop.sleep();
   } catch {
@@ -115,6 +311,10 @@ export function resumeGame(): void {
   }
   for (const key of pausedKeys) game.scene.resume(key);
   pausedKeys = [];
+  audio.resumeOutput();
+  // Title music resumes immediately; a paused run stays frozen until 「继续战斗」.
+  if (game.scene.isActive('TitleScene')) audio.resumeBgm();
+  void requestWakeLock();
 }
 
 /**

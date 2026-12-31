@@ -78,6 +78,16 @@ export interface RevivePromptPayload {
   stageName: string;
 }
 
+/** V2 #8: manual difficulty stance shown after every act mini-boss + perk pick. */
+export interface PreferencePromptPayload {
+  actNumber: number;
+  overtimeLevel: number;
+  /** Score multipliers each stance grants for the NEXT act. */
+  mults: { lower: number; maintain: number; raise: number };
+}
+
+export type DifficultyStance = 'lower' | 'maintain' | 'raise';
+
 export interface HudState {
   mode: GameMode;
   score: number;

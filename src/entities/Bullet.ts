@@ -10,6 +10,15 @@ export interface HomingTarget {
   y: number;
 }
 
+/** 子母分裂弹 payload: burst into `count` starlets after travelling splitDist px. */
+export interface BulletClusterSpec {
+  splitDist: number;
+  count: number;
+  frame: string;
+  speed: number;
+  tint?: number;
+}
+
 export interface BulletFireOptions {
   owner: BulletOwner;
   x: number;
@@ -39,6 +48,20 @@ export interface BulletFireOptions {
   fromCopilot?: boolean;
   /** Optional tint for awakened / golden bullets. */
   tint?: number;
+  /** --- Boss-arsenal extensions (all optional, pooled-reset in fire) --- */
+  /** Visual spin (rad/s) applied to the sprite, e.g. boomerang blades / starlets. */
+  spin?: number;
+  /** 正弦波纹: lateral snake offset while advancing along the base velocity. */
+  sine?: { amp: number; freq: number; phase: number };
+  /** 延迟锁定: homing activates only after this delay (missile blinks red first). */
+  homingDelayMs?: number;
+  /** 回旋飞刃: after `boomerangAtAge` ms the blade steers back to its origin. */
+  boomerangAtAge?: number;
+  /** 子母分裂弹 spec (see BulletClusterSpec). */
+  cluster?: BulletClusterSpec;
+  /** Coloured trail particle accent + emission period (ms). */
+  trailColor?: number;
+  trailMs?: number;
 }
 
 export class Bullet extends Phaser.Physics.Arcade.Image {
@@ -61,6 +84,20 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
   alignToVelocity = false;
   targetGetter: ((x: number, y: number) => HomingTarget | null) | null = null;
   hitTargets = new Set<object>();
+
+  /* --- arsenal extensions (reset every fire) --- */
+  spin = 0;
+  sine: { amp: number; freq: number; phase: number; baseX: number; baseY: number; vx: number; vy: number } | null = null;
+  homingDelayMs = 0;
+  boomerangAtAge = 0;
+  private boomerangOriginX = 0;
+  private boomerangOriginY = 0;
+  private boomerangActive = false;
+  cluster: BulletClusterSpec | null = null;
+  private clusterTraveled = 0;
+  private clusterDone = false;
+  trailColor = 0;
+  private trailMs = 0;
 
   constructor(scene: Phaser.Scene, x: number, y: number, texture = 'pb_red') {
     super(scene, x, y, texture);
@@ -90,6 +127,31 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
     this.targetGetter = opts.targetGetter ?? null;
     this.hitTargets.clear();
 
+    this.spin = opts.spin ?? 0;
+    this.homingDelayMs = opts.homingDelayMs ?? 0;
+    this.boomerangAtAge = opts.boomerangAtAge ?? 0;
+    this.boomerangOriginX = opts.x;
+    this.boomerangOriginY = opts.y;
+    this.boomerangActive = false;
+    this.cluster = opts.cluster ?? null;
+    this.clusterTraveled = 0;
+    this.clusterDone = false;
+    this.trailColor = opts.trailColor ?? 0;
+    this.trailMs = opts.trailMs ?? 0;
+    if (opts.sine) {
+      this.sine = {
+        amp: opts.sine.amp,
+        freq: opts.sine.freq,
+        phase: opts.sine.phase,
+        baseX: opts.x,
+        baseY: opts.y,
+        vx: opts.vx,
+        vy: opts.vy,
+      };
+    } else {
+      this.sine = null;
+    }
+
     this.setDepth(opts.depth ?? (opts.owner === 'enemy' ? DEPTH.ENEMY_BULLET : DEPTH.PLAYER_BULLET));
     this.setBlendMode(opts.blend ?? (opts.owner === 'player' ? Phaser.BlendModes.ADD : Phaser.BlendModes.NORMAL));
     this.setAlpha(1);
@@ -118,6 +180,10 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
       body.velocity.x *= ratio;
       body.velocity.y *= ratio;
     }
+    if (this.sine) {
+      this.sine.vx *= scale / this.appliedTimeScale;
+      this.sine.vy *= scale / this.appliedTimeScale;
+    }
     this.appliedTimeScale = scale;
   }
 
@@ -125,13 +191,18 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
   deactivate(): void {
     this.hitTargets.clear();
     this.targetGetter = null;
+    this.sine = null;
+    this.cluster = null;
+    this.boomerangAtAge = 0;
+    this.boomerangActive = false;
+    this.homingDelayMs = 0;
     this.clearTint();
     disablePooledBody(this);
   }
 
   tick(_time: number, delta: number): void {
     if (!this.active) return;
-    const dt = delta / 1000;
+    const dt = (delta / 1000) * this.appliedTimeScale;
     this.age += delta * this.appliedTimeScale;
     if (this.age > this.maxLife) {
       this.deactivate();
@@ -145,7 +216,43 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
     let speed = Math.hypot(vx, vy);
     let ang = Math.atan2(vy, vx);
 
-    if (this.homing && this.targetGetter) {
+    // --- 子母分裂弹: burst into starlets once the shell has travelled far enough ---
+    if (this.cluster && !this.clusterDone) {
+      this.clusterTraveled += speed * dt;
+      if (this.clusterTraveled >= this.cluster.splitDist) {
+        this.clusterDone = true;
+        (this.scene as unknown as GameScene).splitEnemyCluster(this);
+        return;
+      }
+    }
+
+    // --- 延迟锁定导弹: blink red while "acquiring", then slow down and track ---
+    if (this.homingDelayMs > 0) {
+      if (this.age < this.homingDelayMs) {
+        // acquisition blink
+        const blink = Math.floor(this.age / 90) % 2 === 0;
+        if (blink) this.setTint(0xff5060);
+        else this.clearTint();
+        // outward drift curve while unarmed
+        if (this.angVel !== 0) {
+          ang += this.angVel * dt;
+          vx = Math.cos(ang) * speed;
+          vy = Math.sin(ang) * speed;
+          this.setVelocity(vx, vy);
+          this.setRotation(ang + Math.PI / 2);
+        }
+      } else if (this.homingDelayMs > 0 && this.homing) {
+        // armed: kill the blink, throttle speed to the slow tracking pace
+        this.homingDelayMs = 0;
+        this.clearTint();
+        const slow = Math.min(speed, 150);
+        vx = Math.cos(ang) * slow;
+        vy = Math.sin(ang) * slow;
+        this.setVelocity(vx, vy);
+      }
+    }
+
+    if (this.homing && this.targetGetter && this.homingDelayMs <= 0) {
       const target = this.targetGetter(this.x, this.y);
       if (target) {
         const desired = Math.atan2(target.y - this.y, target.x - this.x);
@@ -156,7 +263,30 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
         vy = Math.sin(ang) * speed;
       }
     }
-    if (this.angVel !== 0) {
+
+    // --- 回旋飞刃: after the outbound phase, curve back toward the origin ---
+    if (this.boomerangAtAge > 0) {
+      if (!this.boomerangActive && this.age >= this.boomerangAtAge) {
+        this.boomerangActive = true;
+      }
+      if (this.boomerangActive) {
+        const dist = Math.hypot(this.boomerangOriginX - this.x, this.boomerangOriginY - this.y);
+        if (dist < 30) {
+          this.deactivate();
+          return;
+        }
+        const desired = Math.atan2(this.boomerangOriginY - this.y, this.boomerangOriginX - this.x);
+        const diff = Phaser.Math.Angle.Wrap(desired - ang);
+        const maxTurn = 3.4 * dt;
+        ang += clamp(diff, -maxTurn, maxTurn);
+        speed = clamp(speed + 240 * dt, 90, 265);
+        vx = Math.cos(ang) * speed;
+        vy = Math.sin(ang) * speed;
+        this.setVelocity(vx, vy);
+      }
+    }
+
+    if (this.angVel !== 0 && this.homingDelayMs <= 0 && !this.boomerangActive) {
       ang += this.angVel * dt;
       vx = Math.cos(ang) * speed;
       vy = Math.sin(ang) * speed;
@@ -166,11 +296,28 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
       vx = Math.cos(ang) * speed;
       vy = Math.sin(ang) * speed;
     }
-    if (this.homing || this.angVel !== 0 || this.accel !== 0) {
+    if (this.homing || this.angVel !== 0 || this.accel !== 0 || this.boomerangActive) {
       this.setVelocity(vx, vy);
     }
     if (this.alignToVelocity) {
       this.setRotation(Math.atan2(vy, vx) + Math.PI / 2);
+    }
+
+    // --- 正弦波纹: advance the base position, then apply the lateral snake offset ---
+    if (this.sine) {
+      const s = this.sine;
+      s.baseX += s.vx * dt;
+      s.baseY += s.vy * dt;
+      const lateral = Math.sin(s.phase + this.age * 0.001 * s.freq * 1000) * s.amp;
+      const len = Math.hypot(s.vx, s.vy) || 1;
+      const px = -s.vy / len;
+      const py = s.vx / len;
+      this.setPosition(s.baseX + px * lateral, s.baseY + py * lateral);
+      body.reset(this.x, this.y);
+    }
+
+    if (this.spin !== 0) {
+      this.setRotation(this.rotation + this.spin * dt);
     }
 
     // Continuous dark smoke + orange flame tail for missiles and Boss heavy shells
@@ -179,6 +326,13 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
       if (this.trailTimer <= 0) {
         this.trailTimer = this.isMissile ? 28 : 46;
         (this.scene as unknown as GameScene).fx.emitMissileTrail(this.x, this.y, vx, vy, this.isHeavy);
+      }
+    } else if (this.trailColor !== 0 && this.trailMs > 0) {
+      // 专属颜色拖尾 (blades / lances / ribbons)
+      this.trailTimer -= delta;
+      if (this.trailTimer <= 0) {
+        this.trailTimer = this.trailMs;
+        (this.scene as unknown as GameScene).fx.hitSpark(this.x, this.y, this.trailColor, 1);
       }
     }
 

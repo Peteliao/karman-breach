@@ -519,6 +519,24 @@ class AudioManager {
     this.stopBgm();
     this.bgmKey = null;
   }
+
+  /** Suspend the AudioContext when the page goes to background (battery + autoplay policy friendly). */
+  suspendOutput(): void {
+    try {
+      if (this.ctx && this.ctx.state === 'running') void this.ctx.suspend();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /** Resume the AudioContext when the page becomes visible again. */
+  resumeOutput(): void {
+    try {
+      if (this.ctx && this.ctx.state === 'suspended') void this.ctx.resume();
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 export const audio = new AudioManager();

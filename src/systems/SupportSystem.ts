@@ -208,7 +208,10 @@ export class SupportSystem {
   /** Calls 2 friendly wingmen that flank the player, match weapon element and block 2 bullets each. */
   callWingmen(): void {
     const fx = this.scene.perks?.effects;
-    const duration = WINGMAN_DURATION * (fx?.supportDurationMult ?? 1);
+    // V2 #5: AI-regulated buff persistence also stretches friendly support uptime.
+    const duration = WINGMAN_DURATION
+      * (fx?.supportDurationMult ?? 1)
+      * this.scene.aiDirector.modifiers.buffDurationMult;
     const activeWingmen = this.wingmen.filter((w) => w.active && w.state !== 'exit');
     // Already at full strength: refresh duration and block charges instead of wasting the pickup.
     if (activeWingmen.length >= 2) {
@@ -250,7 +253,10 @@ export class SupportSystem {
   callCopilot(): void {
     const scene = this.scene;
     const c = this.copilot;
-    const duration = (COPILOT_DURATION[scene.run.difficulty] ?? 16) * (scene.perks?.effects.supportDurationMult ?? 1);
+    // V2 #5: AI-regulated buff persistence stretches copilot uptime too.
+    const duration = (COPILOT_DURATION[scene.run.difficulty] ?? 16)
+      * (scene.perks?.effects.supportDurationMult ?? 1)
+      * scene.aiDirector.modifiers.buffDurationMult;
     if (c.active) {
       c.ttl = duration;
       c.maxTtl = duration;
@@ -643,7 +649,9 @@ export class SupportSystem {
       g.lineBetween(o.x, 0, o.x, GAME_HEIGHT);
       if (o.timer <= 0) {
         o.phase = 'burn';
-        o.timer = 2.5 * (scene.perks?.effects.supportDurationMult ?? 1);
+        o.timer = 2.5
+          * (scene.perks?.effects.supportDurationMult ?? 1)
+          * scene.aiDirector.modifiers.buffDurationMult;
         o.damageTimer = 0;
         o.medalTimer = 0;
         scene.audio.playSfx('orbitalBeam');

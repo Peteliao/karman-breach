@@ -66,9 +66,10 @@ export const stage4Ocean: StageConfig = {
       [84, 48],
     ],
     coreOffset: [-8, 0],
+    deathColor: 0x4ff3ff,
     phases: [
-      { name: '舰队中枢', attacks: ['summonDrones', 'fan7', 'aimed5'], attackInterval: 2050, moveSpeed: 36, moveRange: 120 },
-      { name: '海神之雷', attacks: ['spiral', 'aimed3', 'ringGap', 'summonDrones'], attackInterval: 1650, moveSpeed: 58, moveRange: 165 },
+      { name: '舰队中枢', attacks: ['summonDrones', 'sineRibbon', 'fan7', 'aimed5'], attackInterval: 2050, moveSpeed: 36, moveRange: 120 },
+      { name: '海神之雷', attacks: ['spiral', 'homingSalvo', 'ringGap', 'summonDrones'], attackInterval: 1650, moveSpeed: 58, moveRange: 165 },
     ],
   },
 };

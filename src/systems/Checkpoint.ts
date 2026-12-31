@@ -138,5 +138,7 @@ export function formatCheckpointLabel(cp: CheckpointData, formatTime: (ms: numbe
     ? `OT-${cp.overtimeLevel}`
     : `ACT ${cp.actNumber}`;
   const prefix = cp.kind === 'pre-final-boss' ? '决战前' : act;
-  return `STAGE ${cp.stageNumber} · ${prefix} · ${formatTime(cp.stageElapsedMs)}`;
+  // Show the real cumulative run time (#5): stageElapsedMs resets at every act
+  // start, which made the title-screen continue row read a misleading 00:00.
+  return `STAGE ${cp.stageNumber} · ${prefix} · ${formatTime(cp.runTimeMs)}`;
 }

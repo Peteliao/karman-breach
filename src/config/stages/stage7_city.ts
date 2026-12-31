@@ -70,9 +70,10 @@ export const stage7City: StageConfig = {
       [0, 0],
     ],
     coreOffset: [0, 0],
+    deathColor: 0xb44dff,
     phases: [
-      { name: '环轨锁定', attacks: ['ringGap', 'crossRings', 'orbitShots'], attackInterval: 1900, moveSpeed: 46, moveRange: 130 },
-      { name: '天穹裁决', attacks: ['twinSpiral', 'ringGap', 'crossRings', 'aimedBurst'], attackInterval: 1600, moveSpeed: 72, moveRange: 170 },
+      { name: '环轨锁定', attacks: ['ringGap', 'bladeVolley', 'orbitShots', 'crossRings'], attackInterval: 1900, moveSpeed: 46, moveRange: 130 },
+      { name: '天穹裁决', attacks: ['twinSpiral', 'sineRibbon', 'ringGap', 'bladeVolley', 'aimedBurst'], attackInterval: 1600, moveSpeed: 72, moveRange: 170 },
     ],
   },
 };

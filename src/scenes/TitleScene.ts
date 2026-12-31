@@ -1,5 +1,14 @@
 import Phaser from 'phaser';
-import { FONT, GAME_HEIGHT, GAME_WIDTH, MONO, clamp } from '../constants';
+import {
+  BASE_HEIGHT,
+  FONT,
+  GAME_HEIGHT,
+  GAME_WIDTH,
+  MONO,
+  TEXT_RESOLUTION,
+  applyTextResolution,
+  clamp,
+} from '../constants';
 import { CAMPAIGN_STAGES } from '../config/stages';
 import { ensureTitleTextures } from '../core/BackgroundArt';
 import { audio } from '../systems/AudioManager';
@@ -42,6 +51,8 @@ export class TitleScene extends Phaser.Scene {
   private durationHint!: Phaser.GameObjects.Text;
   private confirmContainer: Phaser.GameObjects.Container | null = null;
   private confirmOpen = false;
+  /** Content wrapper: shifts the 960-tall design canvas to center on taller phones (#2). */
+  private contentWrap: Phaser.GameObjects.Container | null = null;
 
   constructor() {
     super({ key: 'TitleScene' });
@@ -52,6 +63,7 @@ export class TitleScene extends Phaser.Scene {
     this.starting = false;
     this.confirmOpen = false;
     this.confirmContainer = null;
+    this.contentWrap = null;
     this.selectedStage = clamp(storage.data.unlockedStage, 0, CAMPAIGN_STAGES.length - 1);
     this.diffButtons = [];
     this.durationButtons = [];
@@ -65,9 +77,10 @@ export class TitleScene extends Phaser.Scene {
     const W = GAME_WIDTH;
     const H = GAME_HEIGHT;
 
-    // ---- background ----
-    this.add.image(W / 2, H / 2, 'title_bg').setDepth(0);
-    this.add.particles(0, -20, 'dot', {
+    // ---- background (stretched to cover the full dynamic view height) ----
+    const bg = this.add.image(W / 2, H / 2, 'title_bg').setDepth(0);
+    bg.setDisplaySize(W, H);
+    const starEmitter = this.add.particles(0, -20, 'dot', {
       x: { min: 0, max: W },
       y: 0,
       speedX: { min: -8, max: 8 },
@@ -81,7 +94,8 @@ export class TitleScene extends Phaser.Scene {
       maxAliveParticles: 70,
       blendMode: 'ADD',
     }).setDepth(1);
-    this.add.image(W / 2, H / 2, 'vignette').setDepth(2).setAlpha(0.42);
+    const vignette = this.add.image(W / 2, H / 2, 'vignette').setDepth(2).setAlpha(0.42);
+    vignette.setDisplaySize(W, H);
 
     // ---- top meta & mute ----
     const meta = this.add.text(22, 20, 'KARMAN BREACH // ARCADE SHOOTER', {
@@ -259,17 +273,11 @@ export class TitleScene extends Phaser.Scene {
       fontFamily: FONT, fontSize: '10px', color: '#a9c4e2',
     }).setOrigin(0.5).setDepth(5);
 
+    // Single AI-profile reset button (#5: the duplicate green one at the right was removed).
     const resetZone = this.add.text(40, 900, '重置 AI 学习档案', {
-      fontFamily: FONT, fontSize: '9px', color: '#5f7597',
+      fontFamily: FONT, fontSize: '10px', color: '#7d9bbd',
     }).setDepth(6).setInteractive({ useHandCursor: true });
     resetZone.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => {
-      event.stopPropagation();
-      this.resetAiProfile();
-    });
-    const resetBtn = this.add.text(W - 112, 900, '重置 AI 档案', {
-      fontFamily: FONT, fontSize: '9px', color: '#8dffc4',
-    }).setOrigin(1, 0).setDepth(6).setInteractive({ useHandCursor: true });
-    resetBtn.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => {
       event.stopPropagation();
       this.resetAiProfile();
     });
@@ -287,6 +295,18 @@ export class TitleScene extends Phaser.Scene {
     }
 
     this.cameras.main.fadeIn(300, 3, 5, 15);
+
+    // Task #2: render every title-screen text at 2~3x for high-DPR sharpness.
+    applyTextResolution(this);
+
+    // Wrap everything except the full-screen background layers in a content
+    // container so the 960-tall design layout is vertically centered when the
+    // live view is taller (540x1170 on iPhone-class screens) (#2).
+    this.contentWrap = this.add.container(0, (GAME_HEIGHT - BASE_HEIGHT) / 2);
+    const wrapChildren = this.children.list.filter(
+      (child) => child !== bg && child !== vignette && child !== starEmitter && child !== this.contentWrap,
+    );
+    for (const child of wrapChildren) this.contentWrap.add(child);
 
     // optional automated start for local testing: ?auto=1&mode=campaign&stage=2&preset=min15 / ?resume=1
     if (params.get('resume') === '1') {
@@ -448,10 +468,10 @@ export class TitleScene extends Phaser.Scene {
     g.strokeRoundedRect(44, 340, 452, 260, 20);
     c.add(g);
     c.add(this.add.text(270, 380, '覆盖检查点？', {
-      fontFamily: FONT, fontSize: '24px', fontStyle: 'bold', color: '#ffd76a',
+      fontFamily: FONT, fontSize: '24px', fontStyle: 'bold', color: '#ffd76a', resolution: TEXT_RESOLUTION,
     }).setOrigin(0.5));
     c.add(this.add.text(270, 428, `检测到进行中的战役存档\n${label}\n新开战役将覆盖该检查点（继续上次战役请取消）`, {
-      fontFamily: FONT, fontSize: '12px', color: '#c7d6e8', align: 'center', lineSpacing: 5,
+      fontFamily: FONT, fontSize: '12px', color: '#c7d6e8', align: 'center', lineSpacing: 5, resolution: TEXT_RESOLUTION,
     }).setOrigin(0.5));
     const addBtn = (x: number, y: number, w: number, labelText: string, color: number, primary: boolean, onClick: () => void) => {
       const bg = this.add.graphics();
@@ -461,6 +481,7 @@ export class TitleScene extends Phaser.Scene {
       bg.strokeRoundedRect(x - w / 2, y - 22, w, 44, 12);
       const t = this.add.text(x, y, labelText, {
         fontFamily: FONT, fontSize: '14px', fontStyle: 'bold', color: primary ? '#041120' : '#eaf6ff',
+        resolution: TEXT_RESOLUTION,
       }).setOrigin(0.5);
       const zone = this.add.rectangle(x, y, w, 44, 0xffffff, 0.001).setInteractive({ useHandCursor: true });
       zone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, event: Phaser.Types.Input.EventData) => {
@@ -479,6 +500,8 @@ export class TitleScene extends Phaser.Scene {
       this.closeConfirm();
     });
     this.confirmContainer = c;
+    // Keep the confirm dialog aligned with the shifted content canvas (#2).
+    this.contentWrap?.add(c);
   }
 
   private closeConfirm(): void {
@@ -667,8 +690,9 @@ export class TitleScene extends Phaser.Scene {
     audio.playSfx('click');
     this.refreshDifficultySelector();
     const note = this.add.text(GAME_WIDTH / 2, 300, 'AI 学习档案已重置至 GEN #1', {
-      fontFamily: FONT, fontSize: '11px', color: '#8dffc4',
+      fontFamily: FONT, fontSize: '11px', color: '#8dffc4', resolution: TEXT_RESOLUTION,
     }).setOrigin(0.5).setDepth(9);
+    this.contentWrap?.add(note);
     this.tweens.add({ targets: note, alpha: 0, y: 286, duration: 1400, onComplete: () => note.destroy() });
   }
 

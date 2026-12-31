@@ -1,7 +1,22 @@
 import Phaser from 'phaser';
-import { DEPTH, EVENTS, FONT, GAME_HEIGHT, GAME_WIDTH, MONO, WEAPON_COLORS, clamp } from '../constants';
+import {
+  BASE_HEIGHT,
+  DEPTH,
+  EVENTS,
+  FONT,
+  GAME_HEIGHT,
+  GAME_WIDTH,
+  MONO,
+  SAFE_BOTTOM,
+  SAFE_TOP,
+  TEXT_RESOLUTION,
+  VIEW_RESIZE_EVENT,
+  WEAPON_COLORS,
+  clamp,
+} from '../constants';
+import * as domUi from '../ui/domOverlay';
+import { releaseWakeLock, requestWakeLock } from '../utils/wakeLock';
 import { WEAPONS, MAX_WEAPON_LEVEL } from '../config/weapons';
-import { PERK_TIER_COLOR } from '../config/perks';
 import type { GameScene } from './GameScene';
 import type {
   ActChoicePayload,
@@ -9,6 +24,7 @@ import type {
   BossWarningPayload,
   HudState,
   PerkChoicePayload,
+  PreferencePromptPayload,
   RadioBannerPayload,
   ResultData,
   RevivePromptPayload,
@@ -56,10 +72,11 @@ export class HUDScene extends Phaser.Scene {
   private miniBossBarFill!: Phaser.GameObjects.Rectangle;
 
   private modalContainer: Phaser.GameObjects.Container | null = null;
-  private modalKind: '' | 'perk' | 'act' | 'revive' = '';
+  private modalKind: '' | 'perk' | 'act' | 'revive' | 'pref' = '';
   private perkPayload: PerkChoicePayload | null = null;
   private actPayload: ActChoicePayload | null = null;
   private revivePayload: RevivePromptPayload | null = null;
+  private prefPayload: PreferencePromptPayload | null = null;
 
   private livesIcons: Phaser.GameObjects.Image[] = [];
   private weaponBadge!: Phaser.GameObjects.Rectangle;
@@ -87,10 +104,16 @@ export class HUDScene extends Phaser.Scene {
   private bannerSub!: Phaser.GameObjects.Text;
   private bannerSub2!: Phaser.GameObjects.Text;
   private bannerTip!: Phaser.GameObjects.Text;
-  private bannerHideTimer: Phaser.Time.TimerEvent | null = null;
+  /** Wall-clock hide deadline (Date.now based) — banner must vanish even if the scene clock stalls. */
+  private bannerDeadline = 0;
+  private bannerHideTimeout: number | null = null;
   private bannerShowTween: Phaser.Tweens.Tween | null = null;
   private bannerHideTween: Phaser.Tweens.Tween | null = null;
   private bannerHeight = 160;
+
+  /** HUD blocks wrapped in containers so safe-area / dynamic height can move them. */
+  private topHud!: Phaser.GameObjects.Container;
+  private bottomHud!: Phaser.GameObjects.Container;
 
   private toastContainer!: Phaser.GameObjects.Container;
   private toastBg!: Phaser.GameObjects.Graphics;
@@ -148,6 +171,8 @@ export class HUDScene extends Phaser.Scene {
     this.weaponPips = [];
     this.bound = [];
     this.keyHandlers = [];
+    this.bannerDeadline = 0;
+    this.bannerHideTimeout = null;
 
     this.buildTopHud();
     this.buildBossBar();
@@ -164,13 +189,29 @@ export class HUDScene extends Phaser.Scene {
     this.bindKeys();
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
+    // Task #2: keep HUD blocks glued to the safe areas when the viewport changes.
+    this.game.events.on(VIEW_RESIZE_EVENT, this.onViewResize, this);
 
     this.time.delayedCall(0, () => {
       if (this.gs && this.gs.scene && this.gs.forceHudRefresh) this.gs.forceHudRefresh();
     });
   }
 
+  private onViewResize(): void {
+    this.topHud?.setY(SAFE_TOP);
+    this.bossContainer?.setY(SAFE_TOP);
+    this.miniBossContainer?.setY(SAFE_TOP);
+    this.bottomHud?.setY(GAME_HEIGHT - SAFE_BOTTOM - BASE_HEIGHT);
+    this.radioContainer?.setY(GAME_HEIGHT - SAFE_BOTTOM - 186);
+    domUi.syncOverlayScale();
+  }
+
   update(time: number): void {
+    // Hard guarantee (#3): the banner vanishes within its duration even if the
+    // scene clock or tweens stalled (background tab, RAF throttling, etc.).
+    if (this.bannerDeadline > 0 && Date.now() >= this.bannerDeadline && this.bannerContainer?.visible) {
+      this.fadeOutBanner();
+    }
     this.drawAiAutoRing(time);
   }
 
@@ -232,6 +273,8 @@ export class HUDScene extends Phaser.Scene {
       stroke: opts.stroke,
       strokeThickness: opts.strokeThickness ?? 0,
       wordWrap: opts.wrapWidth ? { width: opts.wrapWidth, useAdvancedWrap: true } : undefined,
+      // Task #2: render text textures at 2~3x so canvas text stays crisp on DPR=2/3 screens.
+      resolution: TEXT_RESOLUTION,
     });
     t.setOrigin(opts.origin?.[0] ?? 0, opts.origin?.[1] ?? 0);
     if (opts.letterSpacing !== undefined) t.setLetterSpacing(opts.letterSpacing);
@@ -244,18 +287,24 @@ export class HUDScene extends Phaser.Scene {
   }
 
   private buildTopHud(): void {
+    // Wrap the whole top block in a container shifted by the notch inset (#2).
+    const c = this.add.container(0, SAFE_TOP).setDepth(0);
+    this.topHud = c;
+    const parts: Phaser.GameObjects.GameObject[] = [];
     // top translucent panel
-    this.add.rectangle(0, 0, GAME_WIDTH, 112, 0x050814, 0.58).setOrigin(0, 0).setDepth(HUD_DEPTH.panel);
+    parts.push(this.add.rectangle(0, 0, GAME_WIDTH, 112, 0x050814, 0.58).setOrigin(0, 0).setDepth(HUD_DEPTH.panel));
     const g = this.add.graphics().setDepth(HUD_DEPTH.panel + 1);
     g.fillStyle(0x5fe8ff, 0.35);
     g.fillRect(18, 9, 3, 20);
     g.fillStyle(0x5fe8ff, 0.18);
     g.fillRect(0, 112, GAME_WIDTH, 1);
+    parts.push(g);
 
-    this.text(28, 7, 'SCORE', 9, '#7d9bbd', { bold: true, letterSpacing: 2 }).setDepth(HUD_DEPTH.content);
+    parts.push(this.text(28, 7, 'SCORE', 9, '#7d9bbd', { bold: true, letterSpacing: 2 }).setDepth(HUD_DEPTH.content));
     this.scoreText = this.text(18, 19, '0', 28, '#f2fbff', {
       bold: true, mono: true, stroke: '#050814', strokeThickness: 4,
     }).setDepth(HUD_DEPTH.content);
+    parts.push(this.scoreText);
 
     this.comboText = this.text(18, 51, 'COMBO 0', 13, '#8aa2bd', { bold: true, mono: true }).setDepth(HUD_DEPTH.content);
     this.grazeText = this.text(18, 69, '擦弹 GRAZE 0', 10, '#8fe8ff', { bold: false }).setDepth(HUD_DEPTH.content);
@@ -285,45 +334,58 @@ export class HUDScene extends Phaser.Scene {
     this.timeText = this.text(270, 55, '本关 00:00 / 15:00+', 10, '#d6e4f4', {
       mono: true, bold: true, origin: [0.5, 0],
     }).setDepth(HUD_DEPTH.content);
+    parts.push(
+      this.comboText, this.grazeText, this.perkText,
+      this.stageLabelText, this.stageNameText, this.stageSubText,
+      this.aiPhaseText, this.actLabelText, this.phaseLabelText, this.timeText,
+    );
 
     // Act phase progress bar (0:00 → 3:00) with beat ticks at 0:35 / 1:50 / 2:25
-    this.add.rectangle(18, 88, 504, 4, 0x0c1a30, 0.95).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content);
+    parts.push(this.add.rectangle(18, 88, 504, 4, 0x0c1a30, 0.95).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content));
     this.phaseFill = this.add.rectangle(18, 88, 504, 4, 0x5fe8ff, 1).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content + 1);
     this.phaseFill.setScale(0.0001, 1);
+    parts.push(this.phaseFill);
     const ticks = this.add.graphics().setDepth(HUD_DEPTH.content + 2);
     ticks.fillStyle(0x050814, 0.9);
     for (const frac of [35 / 180, 110 / 180, 145 / 180]) {
       ticks.fillRect(18 + 504 * frac - 1, 85, 2, 6);
     }
+    parts.push(ticks);
 
     // overall stage progress bar
-    this.add.rectangle(18, 100, 504, 5, 0x0c1a30, 0.95).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content);
+    parts.push(this.add.rectangle(18, 100, 504, 5, 0x0c1a30, 0.95).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content));
     this.progressFill = this.add.rectangle(18, 100, 504, 5, 0x5fe8ff, 1).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content);
     this.progressFill.setScale(0, 1);
     this.progressDot = this.add.image(18, 100, 'dot').setDepth(HUD_DEPTH.content + 2).setScale(0.5).setBlendMode(Phaser.BlendModes.ADD);
+    parts.push(this.progressFill, this.progressDot);
 
     // top-right small buttons: pause & mute
-    this.add.circle(446, 75, 16, 0x0b1a30, 0.9).setStrokeStyle(1.5, 0x5fe8ff, 0.5).setDepth(HUD_DEPTH.content);
+    parts.push(this.add.circle(446, 75, 16, 0x0b1a30, 0.9).setStrokeStyle(1.5, 0x5fe8ff, 0.5).setDepth(HUD_DEPTH.content));
     const pauseG = this.add.graphics().setDepth(HUD_DEPTH.content + 1);
     pauseG.fillStyle(0xdff4ff, 0.95);
     pauseG.fillRoundedRect(440.5, 69, 4, 12, 1.5);
     pauseG.fillRoundedRect(447.5, 69, 4, 12, 1.5);
+    parts.push(pauseG);
     const pauseHit = this.add.rectangle(446, 75, 40, 40, 0xffffff, 0.001).setDepth(HUD_DEPTH.button).setInteractive({ useHandCursor: true });
     pauseHit.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => {
       event.stopPropagation();
       audio.playSfx('click');
       this.togglePause(false);
     });
+    parts.push(pauseHit);
 
-    this.add.circle(484, 75, 16, 0x0b1a30, 0.9).setStrokeStyle(1.5, 0x5fe8ff, 0.5).setDepth(HUD_DEPTH.content);
+    parts.push(this.add.circle(484, 75, 16, 0x0b1a30, 0.9).setStrokeStyle(1.5, 0x5fe8ff, 0.5).setDepth(HUD_DEPTH.content));
     this.muteButtonText = this.text(484, 74, '♪', 19, '#dff4ff', { bold: true, origin: [0.5, 0.5] }).setDepth(HUD_DEPTH.content + 1);
     this.muteSlash = this.add.graphics().setDepth(HUD_DEPTH.content + 2);
+    parts.push(this.muteButtonText, this.muteSlash);
     const muteHit = this.add.rectangle(484, 75, 40, 40, 0xffffff, 0.001).setDepth(HUD_DEPTH.button).setInteractive({ useHandCursor: true });
     muteHit.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => {
       event.stopPropagation();
       this.toggleMute();
     });
+    parts.push(muteHit);
     this.refreshMuteVisual();
+    c.add(parts);
   }
 
   private refreshMuteVisual(): void {
@@ -343,14 +405,14 @@ export class HUDScene extends Phaser.Scene {
   private toggleMute(): void {
     const muted = audio.toggleMuted();
     this.refreshMuteVisual();
-    if (this.pauseMuteLabel) {
-      this.pauseMuteLabel.setText(muted ? '音效：已静音（点击恢复）' : '音效：开启（点击静音）');
+    if (this.pauseShown) {
+      domUi.setPauseMuteLabel(muted);
     }
     if (!muted) audio.playSfx('click');
   }
 
   private buildBossBar(): void {
-    const c = this.add.container(0, 0).setDepth(HUD_DEPTH.content + 3).setVisible(false);
+    const c = this.add.container(0, SAFE_TOP).setDepth(HUD_DEPTH.content + 3).setVisible(false);
     const g = this.add.graphics();
     g.fillStyle(0x080b1c, 0.82);
     g.fillRoundedRect(18, 117, 504, 42, 10);
@@ -377,7 +439,7 @@ export class HUDScene extends Phaser.Scene {
   }
 
   private buildMiniBossBar(): void {
-    const c = this.add.container(0, 0).setDepth(HUD_DEPTH.content + 4).setVisible(false);
+    const c = this.add.container(0, SAFE_TOP).setDepth(HUD_DEPTH.content + 4).setVisible(false);
     const g = this.add.graphics();
     g.fillStyle(0x0e0a14, 0.86);
     g.fillRoundedRect(18, 117, 504, 42, 10);
@@ -404,17 +466,23 @@ export class HUDScene extends Phaser.Scene {
   }
 
   private buildBottomHud(): void {
-    this.add.rectangle(0, 876, GAME_WIDTH, 84, 0x050814, 0.64).setOrigin(0, 0).setDepth(HUD_DEPTH.panel);
+    // Bottom block anchored to (dynamic height − home-indicator inset) (#2).
+    const c = this.add.container(0, GAME_HEIGHT - SAFE_BOTTOM - BASE_HEIGHT).setDepth(0);
+    this.bottomHud = c;
+    const parts: Phaser.GameObjects.GameObject[] = [];
+    parts.push(this.add.rectangle(0, 876, GAME_WIDTH, 84, 0x050814, 0.64).setOrigin(0, 0).setDepth(HUD_DEPTH.panel));
     const g = this.add.graphics().setDepth(HUD_DEPTH.panel + 1);
     g.fillStyle(0x5fe8ff, 0.16);
     g.fillRect(0, 876, GAME_WIDTH, 1);
+    parts.push(g);
 
     // lives
-    this.text(18, 892, '机体', 10, '#7d9bbd', { origin: [0, 0.5], bold: true }).setDepth(HUD_DEPTH.content);
+    parts.push(this.text(18, 892, '机体', 10, '#7d9bbd', { origin: [0, 0.5], bold: true }).setDepth(HUD_DEPTH.content));
     for (let i = 0; i < 5; i++) {
       const icon = this.add.image(66 + i * 25, 892, 'hud_ship').setScale(0.72).setDepth(HUD_DEPTH.content);
       icon.setVisible(i < 3);
       this.livesIcons.push(icon);
+      parts.push(icon);
     }
 
     // weapon row
@@ -422,9 +490,11 @@ export class HUDScene extends Phaser.Scene {
     this.weaponText = this.text(40, 915, '烈焰散弹 Lv.1', 13, '#ff8a5c', {
       bold: true, origin: [0, 0.5], stroke: '#050814', strokeThickness: 3,
     }).setDepth(HUD_DEPTH.content);
+    parts.push(this.weaponBadge, this.weaponText);
     for (let i = 0; i < MAX_WEAPON_LEVEL; i++) {
       const pip = this.add.rectangle(162 + i * 13, 915, 9, 5, 0x243550, 1).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content);
       this.weaponPips.push(pip);
+      parts.push(pip);
     }
     this.awakenText = this.text(240, 915, '', 10, '#ffd76a', {
       bold: true, mono: true, origin: [0, 0.5], stroke: '#050814', strokeThickness: 3,
@@ -432,24 +502,28 @@ export class HUDScene extends Phaser.Scene {
     this.boostText = this.text(326, 915, 'OVERDRIVE', 9, '#7ef5ff', {
       bold: true, mono: true, origin: [0, 0.5], letterSpacing: 0.5,
     }).setDepth(HUD_DEPTH.content).setVisible(false);
+    parts.push(this.awakenText, this.boostText);
 
     // bomb charge row
-    this.add.rectangle(40, 935, 150, 5, 0x12223c, 1).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content);
+    parts.push(this.add.rectangle(40, 935, 150, 5, 0x12223c, 1).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content));
     this.bombChargeFill = this.add.rectangle(40, 935, 150, 5, 0x5fe8ff, 1).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content);
     this.bombChargeFill.setScale(0, 1);
     this.bombChargeText = this.text(198, 935, '炸弹充能 0%', 10, '#8aa2bd', {
       origin: [0, 0.5],
     }).setDepth(HUD_DEPTH.content);
+    parts.push(this.bombChargeFill, this.bombChargeText);
 
     // BOMB button
     const bx = 474;
     const by = 914;
     this.bombButtonCircle = this.add.circle(bx, by, 35, 0x081a34, 0.94).setStrokeStyle(2.5, 0x5fe8ff, 0.85).setDepth(HUD_DEPTH.content);
     this.bombButtonRing = this.add.circle(bx, by, 29, 0x000000, 0).setStrokeStyle(1, 0x5fe8ff, 0.32).setDepth(HUD_DEPTH.content);
-    this.text(bx, by - 23, 'BOMB', 9, '#7dbbd0', { bold: true, mono: true, origin: [0.5, 0.5], letterSpacing: 1 }).setDepth(HUD_DEPTH.content + 1);
+    parts.push(this.bombButtonCircle, this.bombButtonRing);
+    parts.push(this.text(bx, by - 23, 'BOMB', 9, '#7dbbd0', { bold: true, mono: true, origin: [0.5, 0.5], letterSpacing: 1 }).setDepth(HUD_DEPTH.content + 1));
     this.bombCountText = this.text(bx, by + 3, '×3', 23, '#f2fbff', {
       bold: true, mono: true, origin: [0.5, 0.5], stroke: '#04101f', strokeThickness: 3,
     }).setDepth(HUD_DEPTH.content + 1);
+    parts.push(this.bombCountText);
     const bombHit = this.add.circle(bx, by, 41, 0xffffff, 0.001).setDepth(HUD_DEPTH.button).setInteractive({ useHandCursor: true });
     bombHit.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => {
       event.stopPropagation();
@@ -457,6 +531,7 @@ export class HUDScene extends Phaser.Scene {
       this.gs?.tryBombFromHud();
       this.tweens.add({ targets: [this.bombButtonCircle, this.bombButtonRing], scale: 0.9, duration: 70, yoyo: true });
     });
+    parts.push(bombHit);
 
     // Compact AI AUTO active-skill slot, tucked beside BOMB without overlapping its hit area.
     const ax = 392;
@@ -474,6 +549,8 @@ export class HUDScene extends Phaser.Scene {
       this.gs?.tryToggleAutopilotFromHud();
       this.tweens.add({ targets: [this.aiAutoCircle, this.aiAutoStatus], scale: 0.9, duration: 70, yoyo: true });
     });
+    parts.push(this.aiAutoGfx, this.aiAutoCircle, this.aiAutoLabel, this.aiAutoStatus, this.aiAutoHint, autoHit);
+    c.add(parts);
   }
 
   private buildBanner(): void {
@@ -521,7 +598,7 @@ export class HUDScene extends Phaser.Scene {
   }
 
   private buildWarning(): void {
-    const c = this.add.container(270, 356).setDepth(HUD_DEPTH.warning).setVisible(false);
+    const c = this.add.container(270, GAME_HEIGHT * 0.37).setDepth(HUD_DEPTH.warning).setVisible(false);
     const g = this.add.graphics();
     // translucent band
     g.fillStyle(0x12040a, 0.82);
@@ -588,10 +665,12 @@ export class HUDScene extends Phaser.Scene {
     this.lootStatusText = this.text(18, 856, '', 9, '#a9c4e2', {
       mono: true, bold: true, origin: [0, 0.5],
     }).setDepth(HUD_DEPTH.content + 2);
+    // Part of the bottom HUD block so safe-area / dynamic-height offsets apply.
+    this.bottomHud.add([this.lootStatusBars, this.lootStatusText]);
   }
 
   private buildRadioBanner(): void {
-    const c = this.add.container(270, 774).setDepth(HUD_DEPTH.toast + 2).setVisible(false);
+    const c = this.add.container(270, GAME_HEIGHT - SAFE_BOTTOM - 186).setDepth(HUD_DEPTH.toast + 2).setVisible(false);
     this.radioBg = this.add.graphics();
     c.add(this.radioBg);
     this.radioCallsign = this.text(-222, -11, '', 10, '#5fe8ff', { mono: true, bold: true, letterSpacing: 1 });
@@ -614,7 +693,8 @@ export class HUDScene extends Phaser.Scene {
     this.radioBg.fillRect(-236, -20, 472, 14);
     this.radioCallsign.setText(`◈ RADIO // ${p.callsign}`).setColor(p.color);
     this.radioDetail.setText(p.detail);
-    this.radioContainer.setVisible(true).setAlpha(1).setX(270 - 90);
+    this.radioContainer.setPosition(270 - 90, GAME_HEIGHT - SAFE_BOTTOM - 186);
+    this.radioContainer.setVisible(true).setAlpha(1);
     this.tweens.killTweensOf(this.radioContainer);
     this.tweens.add({ targets: this.radioContainer, x: 270, duration: 180, ease: 'Back.easeOut' });
     this.radioHideTimer?.remove(false);
@@ -628,6 +708,24 @@ export class HUDScene extends Phaser.Scene {
       });
     });
   };
+
+  /** Force-hide the transient radio callout (pause / modals / result / shutdown). */
+  private hideRadio(): void {
+    this.radioHideTimer?.remove(false);
+    this.radioHideTimer = null;
+    if (this.radioContainer) {
+      this.tweens.killTweensOf(this.radioContainer);
+      this.radioContainer.setVisible(false).setAlpha(1).setX(270);
+    }
+  }
+
+  /** One-stop hide for every transient canvas overlay (used by pause/result/restart). */
+  private hideTransientOverlays(): void {
+    this.hideBanner();
+    this.hideToast();
+    this.onBossHide();
+    this.hideRadio();
+  }
 
   private renderLootStatus(s: HudState): void {
     const l = s.loot;
@@ -732,10 +830,15 @@ export class HUDScene extends Phaser.Scene {
     const perkLine = s ? `强化 ${s.perks.count} 卡 / ${s.perks.stacks} 层 · 觉醒 ${awaken}` : '';
     const owned = this.gs?.perks ? this.gs.perks.ownedSummary() : '';
     const ownedShort = owned.length > 44 ? `${owned.slice(0, 44)}…` : owned;
+    const biasVal = d.biasValue;
     txt.setText(
       `LOOT BUDGET ${Math.round(d.budget)}/${Math.round(d.budgetMax)}  ACT预算 ${d.actBudgetLeft}/${d.actBudgetMax}  PITY U:${d.pityUpgradeSec.toFixed(0)}s S:${d.pitySustainSec.toFixed(0)}s\n`
       + `BULLETS P:${pb} / E:${eb}   1UP ${d.oneUpLeft}/${d.oneUpTotal}   ACT ${d.actNumber}${d.overtimeLevel > 0 ? ` OT-${d.overtimeLevel}` : ''}\n`
       + `COPILOT ${copilotSec.toFixed(1)}s   AUTO ${autoState}   配额 ${autoQuota}\n`
+      // V2 live params: missile turn / scatter / buff duration / tier / blitz / stance / shields
+      + `V2 导弹转向 ×${d.missileTurn.toFixed(2)} (上限1.60) | 散偏 ±${d.scatterDeg.toFixed(0)}° | 增益持续 ×${d.buffDur.toFixed(2)}\n`
+      + `V2 敌方梯队 ≤T${d.enemyTier} (T3存活 ${d.t3Active}) | 突袭 ${d.blitzTriggered}/${d.blitzPlanned} | 表态 ${d.biasLabel} ${biasVal >= 0 ? '+' : ''}${biasVal.toFixed(2)}\n`
+      + `V2 护盾 敌 ${d.enemyShieldHpSample}pt/${d.enemyShieldTtlSec.toFixed(0)}s · 我 ${d.playerShieldTtlSec.toFixed(0)}s\n`
       + `${perkLine}\n`
       + `已选：${ownedShort || '无'}\n`
       + `--- 最近决策 ---\n`
@@ -769,6 +872,7 @@ export class HUDScene extends Phaser.Scene {
       [EVENTS.PERK_CHOICES, this.onPerkChoices],
       [EVENTS.ACT_CHOICE, this.onActChoice],
       [EVENTS.REVIVE_PROMPT, this.onRevivePrompt],
+      [EVENTS.PREFERENCE_PROMPT, this.onPreferencePrompt],
     ];
     for (const [evt, fn] of handlers) this.bind(evt, fn);
   }
@@ -999,9 +1103,44 @@ export class HUDScene extends Phaser.Scene {
   /*  Banner / toast / boss warning                                   */
   /* ================================================================ */
 
+  /**
+   * Banner hide pipeline (#3): exactly one banner instance, one wall-clock
+   * timer and one deadline. The old implementation skipped hiding when a
+   * pause/result state happened to be active at fire time, which left banners
+   * on screen forever; the new one always hides and is additionally enforced
+   * by `update()` via the wall-clock deadline.
+   */
+  private clearBannerHideSchedule(): void {
+    if (this.bannerHideTimeout !== null) {
+      window.clearTimeout(this.bannerHideTimeout);
+      this.bannerHideTimeout = null;
+    }
+    this.bannerDeadline = 0;
+  }
+
+  private fadeOutBanner(): void {
+    this.clearBannerHideSchedule();
+    this.bannerShowTween?.stop();
+    this.bannerShowTween = null;
+    this.bannerHideTween?.stop();
+    this.bannerHideTween = null;
+    if (!this.bannerContainer.visible) return;
+    this.bannerHideTween = this.tweens.add({
+      targets: this.bannerContainer,
+      alpha: 0,
+      y: this.bannerContainer.y - 14,
+      duration: 240,
+      ease: 'Sine.easeIn',
+      onComplete: () => {
+        this.bannerHideTween = null;
+        this.bannerContainer.setVisible(false);
+      },
+    });
+  }
+
+  /** Force-hide immediately (pause / modals / result / restart / shutdown). */
   private hideBanner(): void {
-    this.bannerHideTimer?.remove(false);
-    this.bannerHideTimer = null;
+    this.clearBannerHideSchedule();
     this.bannerShowTween?.stop();
     this.bannerShowTween = null;
     this.bannerHideTween?.stop();
@@ -1014,6 +1153,7 @@ export class HUDScene extends Phaser.Scene {
     this.hideBanner();
     this.onBossHide();
     this.hideToast();
+    this.hideRadio();
     const colorCss = payload.color ?? '#5fe8ff';
     const large = payload.size === 'large';
     this.bannerTitle.setText(payload.title);
@@ -1048,8 +1188,8 @@ export class HUDScene extends Phaser.Scene {
     this.bannerHeight = y + 18;
     this.redrawBannerBg(colorCss);
 
-    // center vertically around the container position (252)
-    this.bannerContainer.setPosition(270, 252 - this.bannerHeight / 2);
+    // center vertically against the live view height (dynamic, #2)
+    this.bannerContainer.setPosition(270, GAME_HEIGHT * 0.26 - this.bannerHeight / 2);
     this.bannerContainer.setVisible(true).setAlpha(0).setScale(0.92);
     this.bannerShowTween = this.tweens.add({
       targets: this.bannerContainer,
@@ -1058,22 +1198,14 @@ export class HUDScene extends Phaser.Scene {
       duration: 220,
       ease: 'Back.easeOut',
     });
-    const duration = payload.duration ?? 2300;
-    this.bannerHideTimer = this.time.delayedCall(duration, () => {
-      this.bannerHideTimer = null;
-      if (!this.bannerContainer.visible || this.resultShown || this.pauseShown) return;
-      this.bannerHideTween = this.tweens.add({
-        targets: this.bannerContainer,
-        alpha: 0,
-        y: this.bannerContainer.y - 14,
-        duration: 240,
-        ease: 'Sine.easeIn',
-        onComplete: () => {
-          this.bannerHideTween = null;
-          this.bannerContainer.setVisible(false);
-        },
-      });
-    });
+    // Wall-clock timer independent from any pausable Phaser clock, hard-capped
+    // at 2.5s (#3): even a misbehaving payload can never pin the banner up.
+    const duration = Math.min(2500, Math.max(900, payload.duration ?? 2300));
+    this.bannerDeadline = Date.now() + duration;
+    this.bannerHideTimeout = window.setTimeout(() => {
+      this.bannerHideTimeout = null;
+      this.fadeOutBanner();
+    }, duration);
   };
 
   private hideToast(): void {
@@ -1102,8 +1234,8 @@ export class HUDScene extends Phaser.Scene {
     g.strokeRoundedRect(-w / 2, -h / 2, w, h, 14);
     g.fillStyle(color, 0.95);
     g.fillCircle(-w / 2 + 16, 0, 3.6);
-    // Anchor just above the bottom HUD (top = 876) with a 20px safety gap.
-    this.toastContainer.setPosition(270, 876 - 20 - h / 2).setVisible(true).setAlpha(1).setScale(0.94);
+    // Anchor just above the bottom HUD (which sits at height−inset−84) with a 20px gap.
+    this.toastContainer.setPosition(270, GAME_HEIGHT - SAFE_BOTTOM - 84 - 20 - h / 2).setVisible(true).setAlpha(1).setScale(0.94);
     this.toastTween = this.tweens.add({
       targets: this.toastContainer,
       scale: 1,
@@ -1115,7 +1247,7 @@ export class HUDScene extends Phaser.Scene {
     });
     this.toastHideTimer = this.time.delayedCall(2400, () => {
       this.toastHideTimer = null;
-      if (!this.toastContainer.visible || this.resultShown || this.pauseShown) return;
+      // Always fade out — skipping here used to leave toasts stuck on screen.
       this.toastTween = this.tweens.add({
         targets: this.toastContainer,
         alpha: 0,
@@ -1133,6 +1265,7 @@ export class HUDScene extends Phaser.Scene {
     this.onBossHide();
     this.hideBanner();
     this.hideToast();
+    this.hideRadio();
     this.warningName.setText(payload.name);
     this.warningSub.setText(payload.title);
     this.warningIndex.setText(payload.indexLabel ? `BOSS ${payload.indexLabel}` : '');
@@ -1179,6 +1312,9 @@ export class HUDScene extends Phaser.Scene {
   /* ================================================================ */
 
   private closeModal(): void {
+    // Canvas modals were replaced by the DOM overlay layer (#1/#2) — always
+    // close it so a stuck DOM layer can never swallow gameplay taps.
+    domUi.hideModal();
     if (this.modalContainer) {
       this.modalContainer.destroy(true);
       this.modalContainer = null;
@@ -1187,95 +1323,18 @@ export class HUDScene extends Phaser.Scene {
     this.perkPayload = null;
     this.actPayload = null;
     this.revivePayload = null;
-  }
-
-  private makeModalShell(title: string, sub: string, colorCss: string, panelH = 700, panelY = 130): Phaser.GameObjects.Container {
-    const c = this.add.container(0, 0).setDepth(HUD_DEPTH.overlay + 6);
-    const dim = this.add.rectangle(270, 480, GAME_WIDTH, GAME_HEIGHT, 0x02040c, 0.84).setInteractive();
-    dim.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => event.stopPropagation());
-    c.add(dim);
-    const g = this.add.graphics();
-    g.fillStyle(0x080d1d, 0.985);
-    g.fillRoundedRect(24, panelY, 492, panelH, 20);
-    g.lineStyle(1.8, Phaser.Display.Color.HexStringToColor(colorCss).color, 0.75);
-    g.strokeRoundedRect(24, panelY, 492, panelH, 20);
-    g.fillStyle(Phaser.Display.Color.HexStringToColor(colorCss).color, 0.9);
-    g.fillRoundedRect(180, panelY, 180, 4, 2);
-    c.add(g);
-    const t = this.text(270, panelY + 38, title, 27, colorCss, {
-      bold: true, origin: [0.5, 0.5], stroke: '#040812', strokeThickness: 5,
-    });
-    const s = this.text(270, panelY + 72, sub, 11, '#a9bed8', { origin: [0.5, 0.5], align: 'center', wrapWidth: 440 });
-    c.add([t, s]);
-    return c;
+    this.prefPayload = null;
   }
 
   private onPerkChoices = (payload: PerkChoicePayload): void => {
     if (this.resultShown) return;
     this.closeModal();
-    this.hideBanner();
-    this.hideToast();
-    this.onBossHide();
+    this.hideTransientOverlays();
     this.modalKind = 'perk';
     this.perkPayload = payload;
-    this.buildPerkModal(payload);
-  };
-
-  private buildPerkModal(payload: PerkChoicePayload): void {
-    const otMult = 1 + 0.5 * payload.overtimeLevel;
-    const sub = `ACT ${payload.actNumber} 中 Boss 击破 · 选择 1 张强化卡（可叠加）${payload.overtimeLevel > 0 ? ` · 延战 ×${otMult.toFixed(1)} 稀有/史诗概率提升` : ''}`;
-    const c = this.makeModalShell('强化三选一', sub, '#ffd76a', 720, 112);
-    const choices = payload.choices;
-    const cardH = 172;
-    const gap = 14;
-    const startY = 236;
-    for (let i = 0; i < choices.length; i++) {
-      const ch = choices[i];
-      const tier = PERK_TIER_COLOR[ch.tier];
-      const cy = startY + i * (cardH + gap);
-      const x = 44;
-      const w = 452;
-      const g = this.add.graphics();
-      g.fillStyle(0x0c1630, 0.98);
-      g.fillRoundedRect(x, cy, w, cardH, 14);
-      g.fillStyle(tier.hex, 0.12);
-      g.fillRoundedRect(x, cy, w, cardH, 14);
-      g.fillStyle(tier.hex, 0.95);
-      g.fillRoundedRect(x, cy, 6, cardH, 3);
-      g.lineStyle(1.6, tier.hex, 0.75);
-      g.strokeRoundedRect(x, cy, w, cardH, 14);
-      g.fillStyle(tier.hex, 0.18);
-      g.fillCircle(x + 46, cy + 54, 25);
-      g.lineStyle(1.6, tier.hex, 0.9);
-      g.strokeCircle(x + 46, cy + 54, 25);
-      c.add(g);
-      const glyph = this.text(x + 46, cy + 53, ch.glyph, 22, tier.css, { bold: true, origin: [0.5, 0.5] });
-      const name = this.text(x + 84, cy + 22, ch.name, 19, '#f4fbff', { bold: true });
-      const tierPill = this.text(x + 84 + name.width + 12, cy + 27, `${ch.tierLabel} · ${ch.en}`, 9, tier.css, { mono: true, bold: true, letterSpacing: 0.5 });
-      const desc = this.text(x + 84, cy + 54, ch.desc, 12, '#c7d6e8', { wrapWidth: 320, lineSpacing: 3 });
-      const stacks = this.text(x + 84, cy + cardH - 30, `已叠加 ${ch.stacks}/${ch.maxStacks} 层 · 再选 +1 层`, 10, ch.stacks > 0 ? '#ffd76a' : '#7d9bbd', { mono: true, bold: true });
-      const keyBg = this.add.graphics();
-      keyBg.fillStyle(tier.hex, 0.2);
-      keyBg.fillRoundedRect(x + w - 58, cy + 14, 42, 30, 8);
-      keyBg.lineStyle(1.4, tier.hex, 0.85);
-      keyBg.strokeRoundedRect(x + w - 58, cy + 14, 42, 30, 8);
-      const key = this.text(x + w - 37, cy + 29, `[${i + 1}]`, 13, '#ffffff', { mono: true, bold: true, origin: [0.5, 0.5] });
-      c.add([glyph, name, tierPill, desc, stacks, keyBg, key]);
-
-      const zone = this.add.rectangle(x + w / 2, cy + cardH / 2, w, cardH, 0xffffff, 0.001).setInteractive({ useHandCursor: true });
-      zone.on('pointerover', () => zone.setFillStyle(tier.hex, 0.08));
-      zone.on('pointerout', () => zone.setFillStyle(0xffffff, 0.001));
-      zone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, event: Phaser.Types.Input.EventData) => {
-        event.stopPropagation();
-        this.selectPerk(ch.id);
-      });
-      c.add(zone);
-    }
-    const hint = this.text(270, 806, 'PC 按 1 / 2 / 3 或点击卡片选择 · 选卡期间战斗完全冻结', 10, '#7d9bbd', { origin: [0.5, 0.5] });
-    c.add(hint);
-    this.modalContainer = c;
     audio.playSfx('lootCrystal');
-  }
+    domUi.showPerkModal(payload, (id) => this.selectPerk(id));
+  };
 
   private selectPerk(id: string): void {
     if (this.modalKind !== 'perk' || !this.perkPayload) return;
@@ -1292,56 +1351,12 @@ export class HUDScene extends Phaser.Scene {
   private onActChoice = (payload: ActChoicePayload): void => {
     if (this.resultShown) return;
     this.closeModal();
-    this.hideBanner();
-    this.hideToast();
-    this.onBossHide();
+    this.hideTransientOverlays();
     this.modalKind = 'act';
     this.actPayload = payload;
-    this.buildActChoiceModal(payload);
-  };
-
-  private buildActChoiceModal(p: ActChoicePayload): void {
-    const c = this.makeModalShell('战术抉择 · 延战或决战', `ACT ${p.actNumber} / ${p.guaranteedActs} 中 Boss 已击破 · 已战 ${this.fmtMMSS(p.stageElapsedMs)} · 当前倍率 ×${p.currentMult.toFixed(1)}`, '#ffb347', 560, 190);
-    const note = this.text(
-      270, 314,
-      p.isInfinite
-        ? '无限延战模式：每满 3 分钟都可继续深潜升压，直到你主动选择迎战终极首领！'
-        : '延战可无限叠加（+3 MIN / 幕），每次都能再拿强化卡并叠加倍率，直到你选择迎战终极首领。',
-      11, '#b9cbe0', { origin: [0.5, 0.5], align: 'center', wrapWidth: 430, lineSpacing: 3 },
-    );
-    c.add(note);
-
-    const addButton = (y: number, key: string, title: string, desc: string, color: number, css: string, primary: boolean, choice: 'final' | 'overtime') => {
-      const g = this.add.graphics();
-      const x = 52;
-      const w = 436;
-      const h = 96;
-      g.fillStyle(color, primary ? 0.2 : 0.08);
-      g.fillRoundedRect(x, y - h / 2, w, h, 14);
-      g.lineStyle(primary ? 2 : 1.4, color, primary ? 0.95 : 0.6);
-      g.strokeRoundedRect(x, y - h / 2, w, h, 14);
-      g.fillStyle(color, 0.92);
-      g.fillRoundedRect(x + 12, y - 18, 34, 34, 9);
-      c.add(g);
-      const keyT = this.text(x + 29, y - 1, key, 16, '#041120', { mono: true, bold: true, origin: [0.5, 0.5] });
-      const titleT = this.text(x + 60, y - 28, title, 19, css, { bold: true });
-      const descT = this.text(x + 60, y + 1, desc, 11, '#c7d6e8', { wrapWidth: 356, lineSpacing: 2 });
-      c.add([keyT, titleT, descT]);
-      const zone = this.add.rectangle(x + w / 2, y, w, h, 0xffffff, 0.001).setInteractive({ useHandCursor: true });
-      zone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, event: Phaser.Types.Input.EventData) => {
-        event.stopPropagation();
-        this.chooseAct(choice);
-      });
-      c.add(zone);
-    };
-    const finalPrimary = !p.isInfinite;
-    addButton(408, '1', '迎战终极首领', `立即进入本关最终 Boss 决战并结算过关（当前积分倍率 ×${p.currentMult.toFixed(1)}）`, 0xff6a4a, '#ff9a8a', finalPrimary, 'final');
-    addButton(524, '2', '继续深潜延战 (+3 MIN)', `开启 OVERTIME ACT · OT-${p.nextOvertimeLevel} · 积分倍率 ×${p.nextMult.toFixed(1)} · 精英与稀有强化出现率大幅上升`, 0xffc857, '#ffd76a', !finalPrimary, 'overtime');
-    const hint = this.text(270, 606, 'PC 按 1 迎战 / 按 2 延战 · 触屏点击 · 抉择期间战斗冻结', 10, '#7d9bbd', { origin: [0.5, 0.5] });
-    c.add(hint);
-    this.modalContainer = c;
     audio.playSfx('radioCall');
-  }
+    domUi.showActModal(payload, (choice) => this.chooseAct(choice));
+  };
 
   private chooseAct(choice: 'final' | 'overtime'): void {
     if (this.modalKind !== 'act' || !this.actPayload) return;
@@ -1358,40 +1373,29 @@ export class HUDScene extends Phaser.Scene {
     this.closeModal();
     this.modalKind = 'revive';
     this.revivePayload = payload;
-    const c = this.makeModalShell('机体坠毁', '长局战斗可消耗积分从本幕检查点重启（每关限 1 次）', '#ff7a8a', 520, 210);
-    const info = this.text(
-      270, 330,
-      `检查点：${payload.stageLabel} · ${payload.stageName}\n重启将恢复检查点时的生命 / 护盾 / 炸弹 / 武器觉醒 / 强化卡 / 积分\n消耗积分：-${payload.cost.toLocaleString('en-US')}`,
-      12, '#c7d6e8', { origin: [0.5, 0.5], align: 'center', wrapWidth: 420, lineSpacing: 5 },
-    );
-    c.add(info);
-    const addBtn = (y: number, key: string, title: string, color: number, css: string, primary: boolean, accept: boolean) => {
-      const g = this.add.graphics();
-      const x = 60;
-      const w = 420;
-      const h = 62;
-      g.fillStyle(color, primary ? 0.9 : 0.12);
-      g.fillRoundedRect(x, y - h / 2, w, h, 14);
-      g.lineStyle(1.6, color, primary ? 1 : 0.7);
-      g.strokeRoundedRect(x, y - h / 2, w, h, 14);
-      c.add(g);
-      const kt = this.text(x + 30, y, `[${key}]`, 14, primary ? '#041120' : css, { mono: true, bold: true, origin: [0.5, 0.5] });
-      const tt = this.text(270, y, title, 17, primary ? '#041120' : '#eaf6ff', { bold: true, origin: [0.5, 0.5] });
-      c.add([kt, tt]);
-      const zone = this.add.rectangle(270, y, w, h, 0xffffff, 0.001).setInteractive({ useHandCursor: true });
-      zone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, event: Phaser.Types.Input.EventData) => {
-        event.stopPropagation();
-        this.chooseRevive(accept);
-      });
-      c.add(zone);
-    };
-    addBtn(450, '1', `从本幕检查点重启（-${payload.cost.toLocaleString('en-US')} 分）`, 0x5fe8ff, '#5fe8ff', true, true);
-    addBtn(530, '2', '结束并结算', 0xff6a7a, '#ff9a8a', false, false);
-    const hint = this.text(270, 606, 'PC 按 1 / 2 · 触屏点击 · 重启后本关不再提供第二次检查点重启', 10, '#7d9bbd', { origin: [0.5, 0.5] });
-    c.add(hint);
-    this.modalContainer = c;
     audio.playSfx('warning');
+    domUi.showReviveModal(payload, (accept) => this.chooseRevive(accept));
   };
+
+  private onPreferencePrompt = (payload: PreferencePromptPayload): void => {
+    if (this.resultShown) return;
+    this.closeModal();
+    this.hideTransientOverlays();
+    this.modalKind = 'pref';
+    this.prefPayload = payload;
+    audio.playSfx('radioCall');
+    domUi.showPreferenceModal(payload, (choice) => this.choosePreference(choice));
+  };
+
+  private choosePreference(choice: 'lower' | 'maintain' | 'raise'): void {
+    if (this.modalKind !== 'pref' || !this.prefPayload) return;
+    audio.playSfx('click');
+    this.closeModal();
+    if (this.gs) {
+      if (this.scene.isPaused('GameScene')) this.scene.resume('GameScene');
+      this.gs.onPreferencePicked(choice);
+    }
+  }
 
   private chooseRevive(accept: boolean): void {
     if (this.modalKind !== 'revive') return;
@@ -1404,6 +1408,10 @@ export class HUDScene extends Phaser.Scene {
     if (this.modalKind === 'perk' && this.perkPayload) {
       const ch = this.perkPayload.choices[n - 1];
       if (ch) this.selectPerk(ch.id);
+    } else if (this.modalKind === 'pref') {
+      if (n === 1) this.choosePreference('lower');
+      else if (n === 2) this.choosePreference('maintain');
+      else if (n === 3) this.choosePreference('raise');
     } else if (this.modalKind === 'act') {
       if (n === 1) this.chooseAct('final');
       else if (n === 2) this.chooseAct('overtime');
@@ -1427,176 +1435,50 @@ export class HUDScene extends Phaser.Scene {
   private showPauseOverlay(auto: boolean): void {
     if (this.pauseShown || this.resultShown) return;
     this.pauseShown = true;
-    this.onBossHide();
+    this.hideTransientOverlays();
     if (!auto) {
       this.scene.pause('GameScene');
     }
     audio.pauseBgm();
-    this.buildPauseOverlay();
+    // DOM overlay (#1/#2): vector-crisp text + 100% reliable taps on every device.
+    const st = this.state;
+    const stageLine = st
+      ? `${this.modeDisplay(st.mode)} · ${st.stageLabel} · ${st.act.label} · 本关 ${this.fmtMMSS(st.act.stageElapsedMs)} / ${st.act.durationLabel}`
+      : '';
+    domUi.showPause(
+      { score: st?.score ?? 0, stageLine, auto, muted: audio.muted },
+      {
+        onResume: () => this.hidePauseOverlay(true),
+        onRestart: () => {
+          this.hidePauseOverlay(false);
+          audio.resumeBgm();
+          this.scene.resume('GameScene');
+          this.gs?.restartCurrentFromPause();
+        },
+        onExit: () => {
+          this.hidePauseOverlay(false);
+          audio.resumeBgm();
+          this.scene.resume('GameScene');
+          this.gs?.exitToTitle();
+        },
+        onToggleMute: () => this.toggleMute(),
+      },
+    );
   }
 
   private hidePauseOverlay(resume: boolean): void {
     if (!this.pauseShown) return;
     this.pauseShown = false;
-    if (this.pauseContainer) {
-      this.pauseContainer.destroy(true);
-      this.pauseContainer = null;
-      this.pauseMuteLabel = null;
-    }
+    domUi.hidePause();
     if (resume) {
       audio.resumeBgm();
       if (this.gs && this.scene.isPaused('GameScene')) this.scene.resume('GameScene');
+      void requestWakeLock();
     }
-  }
-
-  private makeButton(
-    container: Phaser.GameObjects.Container,
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    label: string,
-    colorNum: number,
-    primary: boolean,
-    onClick: () => void,
-    fontSize = 20,
-  ): Phaser.GameObjects.Text {
-    const g = this.add.graphics();
-    const draw = (hover: boolean) => {
-      g.clear();
-      if (primary) {
-        g.fillStyle(colorNum, hover ? 1 : 0.92);
-        g.fillRoundedRect(x - w / 2, y - h / 2, w, h, 12);
-        g.lineStyle(2, 0xffffff, hover ? 0.8 : 0.4);
-        g.strokeRoundedRect(x - w / 2, y - h / 2, w, h, 12);
-      } else {
-        g.fillStyle(hover ? 0x1a2a4a : 0x101c34, 0.94);
-        g.fillRoundedRect(x - w / 2, y - h / 2, w, h, 12);
-        g.lineStyle(1.8, colorNum, hover ? 0.95 : 0.6);
-        g.strokeRoundedRect(x - w / 2, y - h / 2, w, h, 12);
-      }
-    };
-    draw(false);
-    const t = this.add.text(x, y, label, {
-      fontFamily: FONT,
-      fontSize: `${fontSize}px`,
-      fontStyle: 'bold',
-      color: primary ? '#041120' : '#eaf6ff',
-    });
-    t.setOrigin(0.5, 0.5);
-    const zone = this.add.rectangle(x, y, w, h, 0xffffff, 0.001).setInteractive({ useHandCursor: true });
-    zone.on('pointerover', () => {
-      draw(true);
-      this.tweens.add({ targets: t, scale: 1.04, duration: 80 });
-    });
-    zone.on('pointerout', () => {
-      draw(false);
-      t.setScale(1);
-    });
-    zone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, event: Phaser.Types.Input.EventData) => {
-      event.stopPropagation();
-      audio.playSfx('click');
-      onClick();
-    });
-    container.add([g, t, zone]);
-    return t;
-  }
-
-  private formatDuration(ms: number): string {
-    const total = Math.floor(ms / 1000);
-    const mm = String(Math.floor(total / 60)).padStart(2, '0');
-    const ss = String(total % 60).padStart(2, '0');
-    return `${mm}:${ss}`;
   }
 
   private modeDisplay(mode: HudState['mode']): string {
     return mode === 'campaign' ? '战役模式' : mode === 'bossRush' ? 'Boss Rush' : '无尽远征';
-  }
-
-  private buildPauseOverlay(): void {
-    const c = this.add.container(0, 0).setDepth(HUD_DEPTH.overlay);
-    const dim = this.add.rectangle(270, 480, GAME_WIDTH, GAME_HEIGHT, 0x02040c, 0.82).setInteractive();
-    dim.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => event.stopPropagation());
-    c.add(dim);
-
-    const g = this.add.graphics();
-    g.fillStyle(0x0a1022, 0.97);
-    g.fillRoundedRect(45, 186, 450, 590, 22);
-    g.lineStyle(1.8, 0x5fe8ff, 0.55);
-    g.strokeRoundedRect(45, 186, 450, 590, 22);
-    g.fillStyle(0x5fe8ff, 0.8);
-    g.fillRect(195, 186, 150, 3);
-    g.lineStyle(1, 0x263b5e, 0.9);
-    g.beginPath();
-    g.moveTo(86, 402);
-    g.lineTo(454, 402);
-    g.strokePath();
-    c.add(g);
-
-    const title = this.text(270, 234, 'PAUSED', 44, '#eaf6ff', {
-      bold: true, mono: true, origin: [0.5, 0.5], stroke: '#040a18', strokeThickness: 6, letterSpacing: 4,
-    });
-    const sub = this.text(270, 276, '战斗暂停 · 深呼吸，再突围', 13, '#8aa2bd', { origin: [0.5, 0.5] });
-    const sLabel = this.text(270, 316, 'CURRENT SCORE', 10, '#6f8db0', { origin: [0.5, 0.5], bold: true, letterSpacing: 2 });
-    const scoreVal = this.text(270, 344, (this.state?.score ?? 0).toLocaleString('en-US'), 34, '#ffffff', {
-      bold: true, mono: true, origin: [0.5, 0.5],
-    });
-    const stageLine = this.text(
-      270,
-      382,
-      this.state
-        ? `${this.modeDisplay(this.state.mode)} · ${this.state.stageLabel} · ${this.state.act.label} · 本关 ${this.fmtMMSS(this.state.act.stageElapsedMs)} / ${this.state.act.durationLabel}`
-        : '',
-      11,
-      '#9fb7d4',
-      { origin: [0.5, 0.5] },
-    );
-    c.add([title, sub, sLabel, scoreVal, stageLine]);
-
-    const hints: [string, string][] = [
-      ['移动', 'WASD / 方向键 / 触屏相对拖拽'],
-      ['射击', '自动连射 · 拾取变色水晶切换或升级武器'],
-      ['炸弹', '空格 / X / 右下 BOMB 按钮（清弹 + 范围伤害）'],
-      ['暂停', 'P / ESC   ·   静音 M'],
-    ];
-    let hy = 424;
-    for (const [k, v] of hints) {
-      const kt = this.text(88, hy, k, 12, '#5fe8ff', { bold: true, origin: [0, 0.5] });
-      const vt = this.text(132, hy, v, 12, '#b9cbe0', { origin: [0, 0.5] });
-      c.add([kt, vt]);
-      hy += 25;
-    }
-
-    this.pauseMuteLabel = this.makeButton(
-      c,
-      270,
-      548,
-      360,
-      38,
-      audio.muted ? '音效：已静音（点击恢复）' : '音效：开启（点击静音）',
-      0x9d7bff,
-      false,
-      () => this.toggleMute(),
-      13,
-    );
-
-    this.makeButton(c, 270, 612, 360, 46, '继续战斗', 0x5fe8ff, true, () => this.hidePauseOverlay(true), 19);
-    this.makeButton(c, 270, 670, 360, 44, '重新开始本关', 0x4d7dff, false, () => {
-      this.hidePauseOverlay(false);
-      audio.resumeBgm();
-      this.scene.resume('GameScene');
-      this.gs?.restartCurrentFromPause();
-    }, 17);
-    this.makeButton(c, 270, 726, 360, 42, '返回标题', 0xff6a7a, false, () => {
-      this.hidePauseOverlay(false);
-      audio.resumeBgm();
-      this.scene.resume('GameScene');
-      this.gs?.exitToTitle();
-    }, 17);
-
-    const foot = this.text(270, 756, '暂停期间战斗计时与弹幕均已冻结', 10, '#6f8db0', { origin: [0.5, 0.5] });
-    c.add(foot);
-    this.pauseContainer = c;
   }
 
   /* ================================================================ */
@@ -1608,139 +1490,26 @@ export class HUDScene extends Phaser.Scene {
     this.resultShown = true;
     this.closeModal();
     this.hidePauseOverlay(false);
-    this.hideBanner();
-    this.hideToast();
-    this.onBossHide();
+    this.hideTransientOverlays();
     this.pauseShown = false;
-    this.buildResultOverlay(data);
+    // Run is over: safe to give the screen lock back to the OS (#11).
+    releaseWakeLock();
+    domUi.showResult(data, {
+      onRetry: () => {
+        if (!this.resultShown) return;
+        this.resultShown = false;
+        domUi.hideResult();
+        void requestWakeLock();
+        this.gs?.retryFromResult();
+      },
+      onExit: () => {
+        if (!this.resultShown) return;
+        this.resultShown = false;
+        domUi.hideResult();
+        this.gs?.exitToTitle();
+      },
+    });
   };
-
-  private buildResultOverlay(d: ResultData): void {
-    if (this.resultContainer) {
-      this.resultContainer.destroy(true);
-      this.resultContainer = null;
-    }
-    const c = this.add.container(0, 0).setDepth(HUD_DEPTH.result);
-    const dim = this.add.rectangle(270, 480, GAME_WIDTH, GAME_HEIGHT, 0x02040c, 0.86).setInteractive();
-    dim.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => event.stopPropagation());
-    c.add(dim);
-
-    const accentNum = d.victory ? 0xffc857 : 0xff5a6e;
-    const accentCss = d.victory ? '#ffd76a' : '#ff7a8a';
-
-    const g = this.add.graphics();
-    // outer glow halo
-    g.fillStyle(accentNum, 0.08);
-    g.fillRoundedRect(25, 140, 490, 680, 30);
-    g.fillStyle(0x080d1d, 0.98);
-    g.fillRoundedRect(35, 150, 470, 660, 22);
-    g.lineStyle(1.8, accentNum, 0.7);
-    g.strokeRoundedRect(35, 150, 470, 660, 22);
-    g.fillStyle(accentNum, 0.9);
-    g.fillRoundedRect(185, 150, 170, 5, 2.5);
-    // dividers
-    g.lineStyle(1, 0x263b5e, 0.9);
-    for (const y of [430, 490, 550, 586]) {
-      g.beginPath();
-      g.moveTo(70, y);
-      g.lineTo(470, y);
-      g.strokePath();
-    }
-    // vertical divider for stats
-    g.lineStyle(1, 0x1b2c4b, 0.9);
-    for (const y of [434, 494]) {
-      g.beginPath();
-      g.moveTo(270, y);
-      g.lineTo(270, y + 52);
-      g.strokePath();
-    }
-    c.add(g);
-
-    const modeLabel = this.modeDisplay(d.mode);
-    const topLabel = `${modeLabel} · ${d.finalStageLabel}`;
-    const topText = this.text(270, 178, topLabel, 11, accentCss, {
-      bold: true, origin: [0.5, 0.5], letterSpacing: 2,
-    });
-    const titleSize = d.title.length > 13 ? 38 : 46;
-    const title = this.text(270, 218, d.title, titleSize, accentCss, {
-      bold: true, mono: true, origin: [0.5, 0.5], stroke: '#040812', strokeThickness: 7, letterSpacing: 1,
-    });
-    const subtitle = this.text(270, 262, d.subtitle, 13, '#a9bed8', {
-      origin: [0.5, 0.5], align: 'center', wrapWidth: 400,
-    });
-    c.add([topText, title, subtitle]);
-
-    if (d.isNewRecord) {
-      const pill = this.add.graphics();
-      pill.fillStyle(0xffc857, 0.96);
-      pill.fillRoundedRect(155, 286, 230, 24, 12);
-      c.add(pill);
-      const rec = this.text(270, 298, 'NEW RECORD · 新纪录', 12, '#231402', {
-        bold: true, origin: [0.5, 0.5], letterSpacing: 1,
-      });
-      c.add(rec);
-    } else {
-      const best = this.text(270, 298, `BEST 最高分  ${d.best.toLocaleString('en-US')}`, 12, '#8aa2bd', {
-        mono: true, bold: true, origin: [0.5, 0.5],
-      });
-      c.add(best);
-    }
-
-    const scoreLabel = this.text(270, 328, 'SCORE', 10, '#6f8db0', { origin: [0.5, 0.5], bold: true, letterSpacing: 3 });
-    const scoreVal = this.text(270, 362, d.score.toLocaleString('en-US'), 46, '#ffffff', {
-      bold: true, mono: true, origin: [0.5, 0.5], stroke: '#040812', strokeThickness: 5,
-    });
-    c.add([scoreLabel, scoreVal]);
-
-    const cells: [string, string, string, number, number][] = [
-      ['擦弹 GRAZE', d.graze.toLocaleString('en-US'), '#8fe8ff', 145, 410],
-      ['最高连击 MAX COMBO', `${d.maxCombo} ×${Math.min(4, 1 + Math.floor(d.maxCombo / 10) * 0.5).toFixed(1)}`, '#ffc857', 395, 410],
-      ['击破 KILLS', d.kills.toLocaleString('en-US'), '#eaf6ff', 145, 470],
-      ['用时 TIME', this.formatDuration(d.timeMs), '#eaf6ff', 395, 470],
-      ['通关进度 CLEARED', `${d.stagesCleared} STAGES`, '#5cff9d', 145, 530],
-      ['远征轮次 LOOP', `ROUND ${d.loop}`, '#c4b5fd', 395, 530],
-    ];
-    for (const [label, value, color, x, y] of cells) {
-      const lt = this.text(x, y - 6, label, 9, '#6f8db0', { origin: [0.5, 0.5], bold: true, letterSpacing: 1 });
-      const vt = this.text(x, y + 16, value, 21, color, { origin: [0.5, 0.5], bold: true, mono: true });
-      c.add([lt, vt]);
-    }
-
-    const retryLabel = d.victory
-      ? d.mode === 'bossRush'
-        ? '再次连战 Boss Rush'
-        : d.mode === 'endless'
-          ? '再次远征'
-          : '再次挑战'
-      : d.mode === 'campaign'
-        ? d.retryStageIndex > 0
-          ? '重试本关'
-          : '重新挑战'
-        : d.mode === 'bossRush'
-          ? '重试本首领'
-          : '再次远征';
-
-    this.makeButton(c, 270, 630, 360, 48, retryLabel, accentNum, true, () => {
-      this.resultContainer?.destroy(true);
-      this.resultContainer = null;
-      this.resultShown = false;
-      this.gs?.retryFromResult();
-    }, 19);
-
-    this.makeButton(c, 270, 694, 360, 42, '返回标题', 0x5fe8ff, false, () => {
-      this.resultContainer?.destroy(true);
-      this.resultContainer = null;
-      this.resultShown = false;
-      this.gs?.exitToTitle();
-    }, 16);
-
-    const foot1 = this.text(270, 752, '成绩已保存至本地排行榜', 11, '#8aa2bd', { origin: [0.5, 0.5] });
-    c.add(foot1);
-    const foot2 = this.text(270, 774, '感谢游玩 卡门线突围 · KARMAN BREACH', 10, '#5f7597', { origin: [0.5, 0.5], letterSpacing: 1 });
-    c.add(foot2);
-
-    this.resultContainer = c;
-  }
 
   /* ================================================================ */
   /*  Shutdown                                                        */
@@ -1748,6 +1517,9 @@ export class HUDScene extends Phaser.Scene {
 
   private handleShutdown(): void {
     this.closeModal();
+    this.hidePauseOverlay(false);
+    domUi.hideAll();
+    this.game.events.off(VIEW_RESIZE_EVENT, this.onViewResize, this);
     for (const { event, fn } of this.bound) {
       this.gs?.events.off(event, fn as (...args: any[]) => void, this);
     }
@@ -1757,7 +1529,7 @@ export class HUDScene extends Phaser.Scene {
       kb?.off(event, fn);
     }
     this.keyHandlers = [];
-    this.bannerHideTimer?.remove(false);
+    this.clearBannerHideSchedule();
     this.toastHideTimer?.remove(false);
     this.warningHideTimer?.remove(false);
     this.aiDebugTimer?.remove(false);

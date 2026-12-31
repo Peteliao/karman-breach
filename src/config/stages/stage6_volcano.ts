@@ -76,9 +76,10 @@ export const stage6Volcano: StageConfig = {
       [0, 101],
     ],
     coreOffset: [0, -19],
+    deathColor: 0xff5a1f,
     phases: [
-      { name: '钻头过载', attacks: ['spiral', 'fan7', 'ringGap'], attackInterval: 2000, moveSpeed: 42, moveRange: 125 },
-      { name: '熔核喷发', attacks: ['heavyShells', 'twinSpiral', 'ringGap', 'lavaColumn'], attackInterval: 1600, moveSpeed: 64, moveRange: 165 },
+      { name: '钻头过载', attacks: ['spiral', 'clusterSplit', 'fan7', 'ringGap'], attackInterval: 2000, moveSpeed: 42, moveRange: 125 },
+      { name: '熔核喷发', attacks: ['heavyShells', 'twinSpiral', 'sweepLaser', 'lavaColumn', 'clusterSplit'], attackInterval: 1600, moveSpeed: 64, moveRange: 165 },
     ],
   },
 };

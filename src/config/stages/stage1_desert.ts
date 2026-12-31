@@ -69,9 +69,10 @@ export const stage1Desert: StageConfig = {
       [22, 78],
     ],
     coreOffset: [0, 16],
+    deathColor: 0xffb347,
     phases: [
-      { name: '沙丘猎手', attacks: ['aimed3', 'fan5', 'ringGap'], attackInterval: 2000, moveSpeed: 42, moveRange: 130 },
-      { name: '沙暴之怒', attacks: ['spiral', 'fan7', 'ringGap', 'aimed5'], attackInterval: 1650, moveSpeed: 70, moveRange: 170 },
+      { name: '沙丘猎手', attacks: ['aimed3', 'clusterSplit', 'fan5', 'ringGap'], attackInterval: 2000, moveSpeed: 42, moveRange: 130 },
+      { name: '沙暴之怒', attacks: ['spiral', 'sweepLaser', 'clusterSplit', 'fan7', 'aimed5'], attackInterval: 1650, moveSpeed: 70, moveRange: 170 },
     ],
   },
 };

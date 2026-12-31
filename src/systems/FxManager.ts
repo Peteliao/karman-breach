@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { DEPTH, FONT, GAME_HEIGHT, clamp } from '../constants';
+import { DEPTH, FONT, GAME_HEIGHT, TEXT_RESOLUTION, clamp } from '../constants';
 import { ensureFxTextures } from '../core/FxTextures';
 
 type Emitter = Phaser.GameObjects.Particles.ParticleEmitter;
@@ -485,6 +485,28 @@ export class FxManager {
     this.pulseRing(x, y, 0xbfefff, 0.2, 1.7, 520, 0.75);
   }
 
+  /**
+   * V2 #4: permanent blast crater left by a destroyed ground fortress —
+   * a big dark scorch decal (scrolls with the terrain for the rest of the stage)
+   * plus shock ring, debris and lingering smoke.
+   */
+  spawnCrater(x: number, y: number, scale = 1.7): void {
+    this.spawnScorch(x, y, scale * 1.2);
+    this.pulseRing(x, y, 0xff8a3c, 0.2, 2.6 * scale, 460, 0.85);
+    this.pulseRing(x, y, 0x3a2a18, 0.3, 1.6 * scale, 340, 0.6);
+    this.setEmitterOmni(this.debrisEmitter);
+    this.debrisEmitter.explode(Math.round(8 + scale * 4), x, y);
+    this.setEmitterOmni(this.smokeEmitter);
+    this.smokeEmitter.explode(Math.round(5 + scale * 3), x, y);
+  }
+
+  /** V2 #7: red-gold jet trail behind blitz raiders (thin flame, no smoke spam). */
+  emitJetTrail(x: number, y: number, vx: number, vy: number): void {
+    const backDeg = (Math.atan2(-vy, -vx) * 180) / Math.PI;
+    this.setEmitterDirection(this.missileFlameEmitter, backDeg, 14);
+    this.missileFlameEmitter.explode(1, x, y);
+  }
+
   whiteFlash(strength = 0.28, duration = 160): void {
     const v = Math.round(255 * clamp(strength, 0, 1));
     this.scene.cameras.main.flash(duration, v, v, v);
@@ -545,6 +567,7 @@ export class FxManager {
           color,
           stroke: '#040714',
           strokeThickness: 4,
+          resolution: TEXT_RESOLUTION,
         });
         t.setOrigin(0.5).setDepth(DEPTH.EXPLOSION + 10);
         this.popupPool.push(t);
