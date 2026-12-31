@@ -165,7 +165,7 @@ karman-breach/
   - **省电**：关闭全部动态光照与复杂滤镜，任何设备稳跑 60fps。
 - **动态光照**：`LightRig` 复用固定数量 `Light`（显式 `z` 高度），仅对地形主层、敌机、玩家、Boss 及其炮塔开启 `setLighting(true)` / `setSelfShadow()`；UI、子弹、粒子保持不受光，继续合批且保持锐利。
 - **自动法线贴图**：`NormalMapGen.ts` 用 Sobel 把程序化贴图的亮度转成切线空间法线并挂到 `Texture#setDataSource`，开箱即得金属接缝与沙丘棱角反光。
-- **外置高清素材热插拔**：把高清 WebP + `_n.webp` 法线图放进 `public/assets/hd/` 并在 `manifest.json` 登记即可无缝切换；缺失 / 失败静默回退、零报错。`assets/hd/**` **不会**进入首屏预缓存，而是由 Workbox `runtimeCaching` 按 `CacheFirst`（60 条 / 90 天）按关离线缓存。
+- **外置高清素材热插拔**：把高清 WebP + `_n.webp` 法线图放进 `public/assets/hd/` 并在 `manifest.json` 登记即可无缝切换；缺失 / 失败静默回退、零报错。`assets/hd/**` **不会**进入首屏预缓存，而是由 Workbox `runtimeCaching` 按 `CacheFirst`（60 条 / 90 天）按关离线缓存。完整生图铁律、主角机 / 9 大 Boss / 9 关无缝地形提示词库见 [`public/assets/hd/PROMPTS.md`](./public/assets/hd/PROMPTS.md)；`npm run hd:pipeline` 可一键完成纯黑底抠图、炮口居中裁切、Sobel 法线烘焙、WebP 压缩（diffuse q82 / normal q90）与 `manifest.json` 同步。
 - **音频升级**：Web Audio 合成器新增 120→35 Hz Sub-bass 冲击层、0.35 s 程序化卷积混响与动态低通（受击 / 子弹时间压暗高频）；`manifest.json` 登记 CC0 OGG 采样后自动优先播放真实采样。
 - **许可合规**：程序化资产与外置素材的署名规范见 [`ASSETS_LICENSE.md`](./ASSETS_LICENSE.md)，外置素材投放说明见 [`public/assets/hd/README.md`](./public/assets/hd/README.md)。
 

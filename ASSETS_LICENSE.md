@@ -45,6 +45,16 @@
 3. 每个文件必须登记到下方「外置素材登记表」，并说明对应 `manifest.json` 条目、来源 URL、协议与是否要求署名。
 4. 如果素材协议要求署名（如 CC-BY），署名必须同时出现在游戏内「制作人员 / 致谢」区域或随仓库分发的说明文件中。
 5. 新增或替换素材后，请确认 `manifest.json` 是合法 JSON，且不带 `assets/hd/**` 进入 Service Worker 预缓存列表（`vite.config.ts` 已通过 `globIgnores` 保证）。
+6. **统一生图铁律**：所有自研 / AI 生成贴图须遵循 [`public/assets/hd/PROMPTS.md`](./public/assets/hd/PROMPTS.md) 的锁定提示词 —— `flat even ambient lighting, no cast shadows, top-down 90-degree orthographic`，禁止强投影、单边阳光、透视倾斜与运动模糊；光照统一交给 Phaser 4 的 `LightRig` 实时计算。优先使用**开源权重本地模型**（Flux / SDXL / ComfyUI）或 **Blender 正交渲染**；地形开启 seamless/tiling 并输出 `1080×1920` WebP（180~280 KB/张）与同尺寸 wrap 法线图。可用 `npm run hd:pipeline` 一键完成抠图、裁切、法线与压缩并生成登记行。
+
+### 3.0 推荐开源工具链
+
+| 工具 / 素材源 | 用途 | 许可 / 条款要点 |
+| --- | --- | --- |
+| **Flux / SDXL + ComfyUI**（本地开源权重） | 机体与无缝地形生图 | 权重与输出按各自开源许可核查，确认允许商用与再分发后登记；保存提示词与模型版本 |
+| **Blender**（Orthographic + 均匀环境光、关闭阴影） | 硬表面机体与法线烘焙 | 开源（GPL），自研产出随本项目分发 |
+| **Laigter / Free Texture Packer / cwebp** | 法线贴图导出、图集打包、WebP 压缩 | 免费开源工具；仅处理产物，不改变素材许可 |
+| **Kenney CC0**（见第四节） | `Smoke Particles`、`Sci-Fi Sounds`、`Space Shooter Redux` 等 | CC0 1.0，无强制署名（建议致谢） |
 
 ### 3.1 外置素材登记表（模板）
 
@@ -71,6 +81,7 @@
 | **Space Shooter Extension** | CC0 1.0 | `bosses`、`miniBosses` | 大型 Boss 舰体与炮塔贴图 |
 | **Topdown Tanks Redux** | CC0 1.0 | `enemies`（地面单位 `e_tank` 等） | 地面坦克 / 炮塔 |
 | **Particle Pack** | CC0 1.0 | `particles`（`fx_atlas`） | 爆炸、烟雾、火花图集（打包为 TexturePacker JSON Hash） |
+| **Smoke Particles** | CC0 1.0 | `particles`（`fx_atlas`） | 烟雾/尘暴叠层粒子，用于沙暴、熔岩与爆炸余烟 |
 | **Sci-Fi Sounds** | CC0 1.0 | `sfx`（`explosion`、`bossExplosion`、`shieldBreak` 等） | 真实枪炮 / 爆炸采样，OGG 编码 |
 | **Interface Sounds** | CC0 1.0 | `sfx`（`click`、`pickup`、`lootCrystal` 等） | 按钮与拾取反馈 |
 | **Digital Audio** | CC0 1.0 | `sfx`（`orbitalCharge`、`energy`、`chrono`） | 能量武器与科技风格音效 |
