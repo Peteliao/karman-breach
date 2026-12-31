@@ -1,4 +1,5 @@
 import { GAME_HEIGHT, GAME_WIDTH, PLAYER_SPEED, clamp } from '../constants';
+import { HOMING_LOCK_MIN_Y } from './AIDirector';
 import type { GameScene } from '../scenes/GameScene';
 import type { Bullet } from '../entities/Bullet';
 import type { Enemy } from '../entities/Enemy';
@@ -114,49 +115,80 @@ export class TacticalPilot {
     let dodgeX = 0;
     let dodgeY = 0;
 
-    // ---- 1. Enemy bullets: inverse-square radial repulsion + tangential sidestep ----
+    // ---- 1. Enemy bullets: dynamic high-speed corridor prefilter + 0.42s CPA lookahead + capped combined force ----
+    let bulletFx = 0;
+    let bulletFy = 0;
     const bullets = scene.enemyBullets.getChildren();
     for (let i = 0; i < bullets.length; i++) {
       const b = bullets[i] as Bullet;
       if (!b.active) continue;
-      const dx = x - b.x;
-      const dy = y - b.y;
+      const rx = x - b.x;
+      const ry = y - b.y;
       const radius = b.isHeavy ? HEAVY_BULLET_RADIUS : BULLET_RADIUS;
-      const d2 = dx * dx + dy * dy;
-      if (d2 >= radius * radius) continue;
-      const d = Math.sqrt(d2);
-      if (d < 0.001) continue;
-      const nx = dx / d;
-      const ny = dy / d;
-      const prox = 1 - d / radius;
-      // Inverse-square radial push (clamped at very close range so it stays finite).
-      const radial = (1_500_000 * prox) / Math.max(36, d2);
-      let pushX = nx * radial;
-      let pushY = ny * radial;
-      // Perpendicular tangential component: slides around the bullet's firing lane instead of
-      // being pinned directly in front of an aimed sniper shot.
+      const d2 = rx * rx + ry * ry;
+
       const body = b.body as Phaser.Physics.Arcade.Body | null;
       const bvx = body?.velocity.x ?? 0;
       const bvy = body?.velocity.y ?? 0;
-      const bSpeed = Math.sqrt(bvx * bvx + bvy * bvy);
+      const bSpeedSq = bvx * bvx + bvy * bvy;
+      const bSpeed = bSpeedSq > 1 ? Math.sqrt(bSpeedSq) : 0;
+
+      const prefilter = radius + (bSpeed > 1 ? Math.max(95, bSpeed * 0.42 + 20) : 95);
+      if (d2 >= prefilter * prefilter) continue;
+
+      let tCpa = 0;
+      if (bSpeedSq > 1) {
+        tCpa = clamp((rx * bvx + ry * bvy) / bSpeedSq, 0, 0.42);
+      }
+      const cpaX = rx - bvx * tCpa;
+      const cpaY = ry - bvy * tCpa;
+      const cpaD2 = cpaX * cpaX + cpaY * cpaY;
+
+      // rx*bvx + ry*bvy > 0 才是飞向自机；飞走的子弹仅贴身(<30px)留微弱推力
+      const approaching = bSpeed <= 1 || (rx * bvx + ry * bvy) > 0;
+      const effD2 = approaching ? Math.min(d2, cpaD2) : d2;
+      const checkRadius = approaching ? radius : 30;
+      if (effD2 >= checkRadius * checkRadius) continue;
+
+      const d = Math.sqrt(Math.max(1, d2));
+      const effD = Math.sqrt(Math.max(16, effD2));
+      const prox = 1 - effD / checkRadius;
+
+      const useCpa = approaching && cpaD2 > 1 && cpaD2 < d2;
+      const nx = useCpa ? cpaX / Math.sqrt(cpaD2) : rx / d;
+      const ny = useCpa ? cpaY / Math.sqrt(cpaD2) : ry / d;
+
+      const timeUrgency = approaching ? (1.35 - tCpa * 1.4) : 0.25;
+      const radial = (620 * prox * prox + 220 * prox) * timeUrgency;
+      let pushX = nx * radial;
+      let pushY = ny * radial;
+
       if (bSpeed > 1) {
         const tx = -bvy / bSpeed;
         const ty = bvx / bSpeed;
         const side = nx * tx + ny * ty >= 0 ? 1 : -1;
-        // Stronger sidestep when the bullet is actually heading toward us.
-        const toward = (b.x - x) * (bvx / bSpeed) + (b.y - y) * (bvy / bSpeed);
-        const tangent = radial * (toward > 0 ? 0.9 : 0.55);
+        const tangent = radial * (approaching ? 1.05 : 0.35);
         pushX += tx * side * tangent;
         pushY += ty * side * tangent;
       }
-      fx += pushX;
-      fy += pushY;
-      dodgeX += pushX;
-      dodgeY += pushY;
-      threat += prox * (b.isHeavy ? 0.22 : 0.16);
-    }
 
-    // ---- 2. Enemy laser warnings / active beams: perpendicular escape force ----
+      bulletFx += pushX;
+      bulletFy += pushY;
+      if (approaching) threat += prox * (b.isHeavy ? 0.24 : 0.16);
+    }
+    // 封顶后再同时作用于 fx/fy 与 dodgeX/dodgeY，保证优先级：激光(1100)>撞敌(840)>版边(784)>子弹(680)
+    const bulletMag = Math.hypot(bulletFx, bulletFy);
+    if (bulletMag > 680) {
+      const k = 680 / bulletMag;
+      bulletFx *= k;
+      bulletFy *= k;
+    }
+    fx += bulletFx;
+    fy += bulletFy;
+    dodgeX += bulletFx;
+    dodgeY += bulletFy;
+
+    // ---- 2. Enemy laser warnings / active beams: highest priority 1100, escape toward screen interior when centered ----
     const beams = scene.getActiveEnemyBeams();
     for (let i = 0; i < beams.length; i++) {
       const bm = beams[i];
@@ -184,13 +216,15 @@ export class TacticalPilot {
         const len = Math.sqrt(lenSq) || 1;
         nx = -sy / len;
         ny = sx / len;
-        if (nx * ddx + ny * ddy < 0) {
+        const toCenterX = GAME_WIDTH * 0.5 - x;
+        const toCenterY = GAME_HEIGHT * 0.65 - y;
+        if (nx * toCenterX + ny * toCenterY < 0) {
           nx = -nx;
           ny = -ny;
         }
       }
       const active = bm.age >= bm.warnMs;
-      const strength = (active ? 640 : 420) * prox;
+      const strength = (active ? 1100 : 620) * prox;
       fx += nx * strength;
       fy += ny * strength;
       dodgeX += nx * strength;
@@ -202,12 +236,20 @@ export class TacticalPilot {
     let targetX = x;
     let targetY = y;
     let hasTarget = false;
+    let bossLocked = false;
     let bestScore = -Infinity;
     const boss = scene.boss;
+    const mini = scene.miniBoss;
     if (boss.active && boss.state === 'active' && boss.isAlive) {
       targetX = boss.x;
       targetY = boss.y;
       hasTarget = true;
+      bossLocked = true;
+    } else if (mini && mini.isAlive && mini.state === 'active') {
+      targetX = mini.x;
+      targetY = mini.y;
+      hasTarget = true;
+      bossLocked = true;
     }
     const enemies = scene.enemies.getChildren();
     for (let i = 0; i < enemies.length; i++) {
@@ -221,7 +263,7 @@ export class TacticalPilot {
           const d = Math.sqrt(d2);
           if (d > 0.001) {
             const prox = 1 - d / ENEMY_RADIUS;
-            const rep = 260 * prox * prox * (60 / Math.max(30, d));
+            const rep = 420 * prox * prox * (60 / Math.max(30, d));
             const nx = dx / d;
             const ny = dy / d;
             fx += nx * rep;
@@ -232,12 +274,12 @@ export class TacticalPilot {
           }
         }
       }
-      if (!hasTarget && !e.dying) {
+      if (!bossLocked && !e.dying && e.y >= HOMING_LOCK_MIN_Y && e.y < GAME_HEIGHT - 60) {
         const dx = e.x - x;
         const dy = e.y - y;
         const dist = Math.sqrt(dx * dx + dy * dy);
         // Prefer high-HP / elite enemies but stay mindful of distance.
-        const score = e.hp * 30 + (e.elite ? 90 : 0) - dist;
+        const score = Math.min(e.hp, 25) * 18 + (e.elite ? 90 : 0) - dist;
         if (score > bestScore) {
           bestScore = score;
           targetX = e.x;
@@ -250,11 +292,11 @@ export class TacticalPilot {
     out.targetY = targetY;
     out.hasTarget = hasTarget;
 
-    // ---- 4. Soft boundary push ----
-    if (x < EDGE_MARGIN_X) fx += (EDGE_MARGIN_X - x) * 9;
-    else if (x > GAME_WIDTH - EDGE_MARGIN_X) fx -= (x - (GAME_WIDTH - EDGE_MARGIN_X)) * 9;
-    if (y < EDGE_MARGIN_TOP) fy += (EDGE_MARGIN_TOP - y) * 9;
-    else if (y > GAME_HEIGHT - EDGE_MARGIN_BOTTOM) fy -= (y - (GAME_HEIGHT - EDGE_MARGIN_BOTTOM)) * 9;
+    // ---- 4. Soft boundary push (14× → up to 784 at edge, above the 680 bullet cap) ----
+    if (x < EDGE_MARGIN_X) fx += (EDGE_MARGIN_X - x) * 14;
+    else if (x > GAME_WIDTH - EDGE_MARGIN_X) fx -= (x - (GAME_WIDTH - EDGE_MARGIN_X)) * 14;
+    if (y < EDGE_MARGIN_TOP) fy += (EDGE_MARGIN_TOP - y) * 14;
+    else if (y > GAME_HEIGHT - EDGE_MARGIN_BOTTOM) fy -= (y - (GAME_HEIGHT - EDGE_MARGIN_BOTTOM)) * 14;
 
     // ---- 5. Safe pickup attraction (only when calm enough) ----
     out.hasPickup = false;

@@ -543,12 +543,15 @@ export class SupportSystem {
       }
     }
     const clearRadius = 150 * (fx?.blastRadiusMult ?? 1);
-    scene.enemyBullets.forEachActive((b) => {
+    const shellBullets = scene.enemyBullets.getChildren();
+    for (let bi = 0; bi < shellBullets.length; bi++) {
+      const b = shellBullets[bi] as Bullet;
+      if (!b.active) continue;
       if (Math.hypot(b.x - x, b.y - y) <= clearRadius) {
         scene.fx.graze(b.x, b.y);
         b.deactivate();
       }
-    });
+    }
   }
 
   private wingmanFire(w: Wingman): void {
@@ -606,15 +609,17 @@ export class SupportSystem {
         }
         // Block up to 2 small bullets per wingman
         if (w.blockLeft > 0) {
-          scene.enemyBullets.forEachActive((b: Bullet) => {
-            if (!b.active || b.isHeavy || w.blockLeft <= 0) return;
+          const nearBullets = scene.enemyBullets.getChildren();
+          for (let bi = 0; bi < nearBullets.length; bi++) {
+            const b = nearBullets[bi] as Bullet;
+            if (!b.active || b.isHeavy || w.blockLeft <= 0) continue;
             if (Math.hypot(b.x - w.x, b.y - w.y) < 20) {
               w.blockLeft -= 1;
               scene.fx.hitSpark(b.x, b.y, 0x7ef5ff, 3);
               scene.fx.pulseRing(w.x, w.y, wc, 0.12, 0.52, 240, 0.6);
               b.deactivate();
             }
-          });
+          }
         }
         if (w.ttl <= 0) w.state = 'exit';
       } else {
@@ -731,9 +736,12 @@ export class SupportSystem {
         scene.fx.pulseRing(hitX, hitY, 0xc4b5fd, 0.22, 1.5, 320, 0.58);
       }
       o.hasTarget = hitAny;
-      scene.enemyBullets.forEachActive((b) => {
+      const beamBullets = scene.enemyBullets.getChildren();
+      for (let bi = 0; bi < beamBullets.length; bi++) {
+        const b = beamBullets[bi] as Bullet;
+        if (!b.active) continue;
         if (Math.abs(b.x - o.x) <= 58) b.deactivate();
-      });
+      }
     }
     if (o.medalTimer <= 0) {
       o.medalTimer = 0.42;

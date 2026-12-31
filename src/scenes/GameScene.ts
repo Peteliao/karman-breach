@@ -331,6 +331,7 @@ export class GameScene extends Phaser.Scene {
   private introBannerTimer: Phaser.Time.TimerEvent | null = null;
   private bossDeathTimers: Phaser.Time.TimerEvent[] = [];
   private bossStartMs = 0;
+  private miniBossStartMs = 0;
 
   private startStageIndex = 0;
 
@@ -657,7 +658,7 @@ export class GameScene extends Phaser.Scene {
     this.fx.resetForStage();
     this.supportSystem?.reset();
     this.lootSystem?.resetForStage();
-    aiDirector.prepareStage(stageId, cfg.boss.key);
+    aiDirector.prepareStage(stageId, cfg.boss.key, !!opts.resume);
     if (!opts.keepBg) {
       ensureStageTextures(this, stageId);
       this.bg.loadStage(cfg.theme, opts.transitionMs ?? 0);
@@ -687,6 +688,7 @@ export class GameScene extends Phaser.Scene {
     this.nextInfo = null;
     this.lavaFrozenUntil = 0;
     this.miniBossWarned = false;
+    this.miniBossStartMs = 0;
     this.lastDirectorPhase = '';
 
     this.clearCombatEntities();
@@ -914,12 +916,14 @@ export class GameScene extends Phaser.Scene {
     if (this.run.gameOver || this.stageClearActive || this.bossSpawned || this.miniBoss.isAlive || this.miniBossWarned) return;
     if (this.run.mode === 'bossRush') return;
     this.miniBossWarned = true;
+    this.miniBossStartMs = this.run.timeMs;
     const def = getMiniBossDef(this.stageCfg.theme.id);
     const cfg = this.stageCfg.boss;
     const ot = this.run.overtimeLevel;
     const baseHp = (cfg.hp * 0.42 + 26 + (this.run.actNumber - 1) * 14) * (1 + 0.22 * ot);
     // AI artillery: mini-boss persistence is dynamically regulated
     // (liveSkill × flow phase × difficulty × per-act stance).
+    aiDirector.setActContext(this.run.actNumber, ot, true);
     const hp = baseHp * this.enemyHpMul() * aiDirector.artillery.bossHpMult;
     this.clearRemainingEnemies();
     this.clearEnemyBulletsToSparks();
@@ -927,7 +931,6 @@ export class GameScene extends Phaser.Scene {
     this.clearBounties();
     this.director.markMiniBossStarted();
     this.player.grantInvincible(this.time.now, 1800);
-    aiDirector.setActContext(this.run.actNumber, ot, true);
     this.events.emit(EVENTS.BOSS_WARNING, {
       name: def.name,
       title: def.title,
@@ -1150,6 +1153,7 @@ export class GameScene extends Phaser.Scene {
     this.pendingActChoice = null;
     this.resumeFromModal();
     if (choice === 'final') {
+      aiDirector.applyFinalBossPreference();
       this.startFinalBossSequence();
       return;
     }
@@ -2330,7 +2334,7 @@ export class GameScene extends Phaser.Scene {
     // to "destroyed", split mob vs heavy/elite — feeds the TTK PI controller.
     if (e.enteredAtMs > 0) {
       const ttl = this.time.now - e.enteredAtMs;
-      if (ttl >= 0 && ttl < 60000) aiDirector.noteEnemyTtl(ttl, e.isHeavyClass);
+      if (ttl >= 0 && ttl < 60000) aiDirector.noteEnemyTtl(ttl, e.isHeavyClass, e.elite);
     }
     const x = e.x;
     const y = e.y;
@@ -3812,8 +3816,9 @@ export class GameScene extends Phaser.Scene {
    * Rough current DPS estimate (weapon + awakening + perks + missiles + support
    * fleet) for dynamic boss timing AND the V3 playerPower index (÷ BASELINE_DPS).
    */
-  estimatePlayerDps(): number {
-    const overdrive = this.player.overdriveActive(this.time.now);
+  estimatePlayerDps(includeTemporary = true): number {
+    const overdrive = includeTemporary && this.player.overdriveActive(this.time.now);
+    const boosted = includeTemporary && this.player.powerBoosted;
     const w = this.player.weapon;
     const lv = clamp(overdrive ? 6 : this.player.weaponLevel, 1, 6);
     const spec = w.levels[lv - 1];
@@ -3825,18 +3830,22 @@ export class GameScene extends Phaser.Scene {
     const critEv = 1 + fx.critChance * Math.max(0, fx.critMult - 1);
     const chainEv = 1 + fx.chainArcChance * Math.min(2, fx.chainArcMult * 2);
     const interval = (w.interval / 1000) * fx.fireIntervalMult * (1 - 0.06 * this.player.awakenTier)
-      * (overdrive ? 0.7 : 1) * (this.player.powerBoosted ? 0.8 : 1);
+      * (overdrive ? 0.7 : 1) * (boosted ? 0.8 : 1);
     let dps = (dmg * fx.weaponDamageMult * (1 + 0.12 * this.player.awakenTier) * critEv * chainEv)
       / Math.max(0.05, interval);
+
+    // perks.ts: missileCooldownMult < 1.0 = shorter cooldown, so divide by it.
+    const missileCd = Math.max(0.25, fx.missileCooldownMult);
     if (this.player.weaponLevel >= 3 || overdrive) {
       const missileCount = overdrive ? 3 : this.player.weaponLevel >= 5 ? 3 : 2;
-      dps += (2.3 * missileCount * (overdrive ? 1.25 : 1) / 0.72) * fx.missileCooldownMult * 0.9;
+      dps += (2.3 * missileCount * (overdrive ? 1.25 : 1) / (0.72 * missileCd)) * 0.9;
     }
     if (this.player.missilePodLevel > 0) {
-      dps += (this.player.missilePodLevel * 1.5 / 0.72) * fx.missileCooldownMult;
+      dps += this.player.missilePodLevel * 1.5 / (0.72 * missileCd);
     }
-    // V3: wingman / copilot matching-element fire counts toward real power.
-    dps += this.supportSystem?.estimateSupportDps(lv) ?? 0;
+    if (includeTemporary) {
+      dps += this.supportSystem?.estimateSupportDps(lv) ?? 0;
+    }
     return Math.max(1, dps);
   }
 
@@ -4071,16 +4080,18 @@ export class GameScene extends Phaser.Scene {
       this.run.comboTimer > 0,
       bActive || mbActive,
       teleHpRatio,
-      bActive ? this.run.timeMs - this.bossStartMs : 0,
+      bActive ? this.run.timeMs - this.bossStartMs : mbActive ? this.run.timeMs - this.miniBossStartMs : 0,
       expectedBossMs,
       this.autopilotActive,
       this.supportSystem.copilotActive,
       // V3 closed-loop world snapshot
-      this.estimatePlayerDps() / BASELINE_DPS,
+      this.estimatePlayerDps(true) / BASELINE_DPS,
       this.activeEnemyCount(),
       this.emptyScreenMs,
       this.player.x,
       this.player.y,
+      this.enemyBullets.countActive(),
+      this.estimatePlayerDps(false) / BASELINE_DPS,
     );
     this.shadows.sync(time);
     this.handleGraze();

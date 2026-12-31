@@ -39,9 +39,7 @@ interface StagePool {
   /** Special enemy kinds present in the original stage waves. */
   hasCommTower: boolean;
   hasValve: boolean;
-  hasGravity: boolean;
   envTypes: EnvironmentEventType[];
-  fallbackEnv: EnvironmentEventType[];
 }
 
 const HEAVY_AIR: EnemyKind[] = ['bomber', 'gunship', 'transport'];
@@ -52,14 +50,6 @@ const MAX_PENDING = 96;
 const MAX_ACTIVE_ENEMIES = 64;
 
 type TemplateName = 'crossDive' | 'groundPush' | 'flankRaid' | 'weatherSynergy' | 'heavyEscort' | 'swarmScatter' | 'eliteStrike';
-
-function pick<T>(arr: T[]): T {
-  return arr[Math.floor(Math.random() * arr.length)];
-}
-
-function randInt(lo: number, hi: number): number {
-  return lo + Math.floor(Math.random() * (hi - lo + 1));
-}
 
 /**
  * Multi-act procedural stage director.
@@ -78,9 +68,7 @@ export class StageDirector {
     ground: ['tank', 'turret', 'oilTank'],
     hasCommTower: false,
     hasValve: false,
-    hasGravity: false,
     envTypes: [],
-    fallbackEnv: ['medalRain'],
   };
   private entries: ActEntry[] = [];
   private pending: PendingSpawn[] = [];
@@ -97,17 +85,29 @@ export class StageDirector {
   private nextMeleeAt: number = ACT_PHASE_BOUNDS.scoutEndMs;
   private meleeWaveIndex = 0;
   private lastTemplate: TemplateName | null = null;
-  private eliteEntryCursor = 0;
-  private eliteEntries: ActEntry[] = [];
   private envCursor = 0;
   // ---- V3 空屏快进 (empty-screen fast-forward) ----
   private lastFastForwardAt = -99999;
   private fastForwardCount = 0;
   /** Waves actually dispatched this act — the opening script beat is exempt from fast-forward. */
   private deliveredWaves = 0;
+  private rng: () => number = Math.random;
 
   constructor(scene: GameScene) {
     this.scene = scene;
+  }
+
+  /** Inject a reproducible random source for QA / replays. */
+  setRng(fn: () => number): void {
+    this.rng = fn;
+  }
+
+  private pick<T>(arr: T[]): T {
+    return arr[Math.floor(this.rng() * arr.length)];
+  }
+
+  private randInt(lo: number, hi: number): number {
+    return lo + Math.floor(this.rng() * (hi - lo + 1));
   }
 
   setup(config: StageConfig, opts: { bossRush: boolean; density: number; guaranteedActs?: number }): void {
@@ -128,9 +128,7 @@ export class StageDirector {
   clear(): void {
     this.entries = [];
     this.pending = [];
-    this.eliteEntries = [];
     this.lastTemplate = null;
-    this.eliteEntryCursor = 0;
     this.envCursor = 0;
     this.meleeWaveIndex = 0;
     this.deliveredWaves = 0;
@@ -145,12 +143,10 @@ export class StageDirector {
     };
     let hasCommTower = false;
     let hasValve = false;
-    let hasGravity = false;
     for (const w of config.waves) {
       const kind = w.kind;
       if (kind === 'commTower') { hasCommTower = true; continue; }
       if (kind === 'valve') { hasValve = true; continue; }
-      if (kind === 'gravityNode') hasGravity = true;
       const stats = ENEMY_STATS[kind];
       if (!stats) continue;
       if (stats.air) {
@@ -178,9 +174,8 @@ export class StageDirector {
         : id === 'stage1_desert' || id === 'stage2_jungle' ? ['medalRain']
           : envTypes.length > 0 ? envTypes : ['energyRing'];
     return {
-      lightAir, heavyAir, ground, hasCommTower, hasValve, hasGravity,
+      lightAir, heavyAir, ground, hasCommTower, hasValve,
       envTypes: envTypes.length > 0 ? envTypes : fallbackEnv,
-      fallbackEnv,
     };
   }
 
@@ -237,23 +232,23 @@ export class StageDirector {
     // ---- V2 #4: AI-deployed ecological ground arms (every map, themed camo) ----
     // One fortress per act anchoring mid-screen, 2~3 missile-truck patrols and
     // 1~2 laser emitters, spread across the tactical melee window.
-    add(randInt(46000, 56000), 'wave', {
-      wave: { at: 0, kind: 'fortress', count: 1, x: randInt(90, 450), y: -96, noDensity: true },
+    add(this.randInt(46000, 56000), 'wave', {
+      wave: { at: 0, kind: 'fortress', count: 1, x: this.randInt(90, 450), y: -96, noDensity: true },
     });
-    add(randInt(26000, 40000), 'wave', {
+    add(this.randInt(26000, 40000), 'wave', {
       wave: { at: 0, kind: 'missileTruck', count: 2, x: 270, spread: 240, formation: 'line', interval: 420 },
     });
     if (act >= 2 || ot > 0) {
-      add(randInt(66000, 80000), 'wave', {
+      add(this.randInt(66000, 80000), 'wave', {
         wave: { at: 0, kind: 'missileTruck', count: 2, x: 270, spread: 260, formation: 'sides', interval: 420 },
       });
     }
-    add(randInt(56000, 70000), 'wave', {
-      wave: { at: 0, kind: 'laserEmitter', count: 1, x: randInt(80, 460), y: -76, noDensity: true },
+    add(this.randInt(56000, 70000), 'wave', {
+      wave: { at: 0, kind: 'laserEmitter', count: 1, x: this.randInt(80, 460), y: -76, noDensity: true },
     });
     if (act >= 2 || ot > 0) {
-      add(randInt(98000, 118000), 'wave', {
-        wave: { at: 0, kind: 'laserEmitter', count: 1, x: randInt(80, 460), y: -76, noDensity: true },
+      add(this.randInt(98000, 118000), 'wave', {
+        wave: { at: 0, kind: 'laserEmitter', count: 1, x: this.randInt(80, 460), y: -76, noDensity: true },
       });
     }
 
@@ -272,16 +267,16 @@ export class StageDirector {
 
     // ---- V2 #7: AI-planned blitz squads (1~2 per act, mid/late act) ----
     const blitzCount = this.scene.aiDirector.blitzPlannedThisAct;
-    if (blitzCount >= 1) add(randInt(68000, 104000), 'blitz');
-    if (blitzCount >= 2) add(randInt(108000, 128000), 'blitz');
+    if (blitzCount >= 1) add(this.randInt(68000, 104000), 'blitz');
+    if (blitzCount >= 2) add(this.randInt(108000, 128000), 'blitz');
 
     // ---- Bounty ships: 1~2 per act, overtime always includes an obsidian ship ----
-    const bountyCount = ot > 0 || Math.random() < 0.55 ? 2 : 1;
-    const t1 = randInt(34000, 62000);
-    add(t1, 'bounty', { bounty: ot > 0 && Math.random() < 0.5 ? 'obsidian' : 'gold' });
+    const bountyCount = ot > 0 || this.rng() < 0.55 ? 2 : 1;
+    const t1 = this.randInt(34000, 62000);
+    add(t1, 'bounty', { bounty: ot > 0 && this.rng() < 0.5 ? 'obsidian' : 'gold' });
     if (bountyCount >= 2) {
-      const t2 = randInt(76000, 118000);
-      add(t2, 'bounty', { bounty: ot > 0 ? 'obsidian' : (Math.random() < 0.25 ? 'obsidian' : 'gold') });
+      const t2 = this.randInt(76000, 118000);
+      add(t2, 'bounty', { bounty: ot > 0 ? 'obsidian' : (this.rng() < 0.25 ? 'obsidian' : 'gold') });
     }
     add(70000, 'supply');
 
@@ -298,8 +293,6 @@ export class StageDirector {
 
     entries.sort((a, b) => a.at - b.at);
     this.entries = entries;
-    this.eliteEntries = entries.filter((e) => e.type === 'wave' && e.at >= 110000 && e.at < 145000);
-    this.eliteEntryCursor = 0;
     this.envCursor = 0;
   }
 
@@ -332,7 +325,7 @@ export class StageDirector {
     const ai = this.scene.aiDirector;
     if (this.deliveredWaves > 0
       && this._actTimeMs - this.lastFastForwardAt > 1300
-      && this.fastForwardCount < 8
+      && this.fastForwardCount < 14
       && ai.telemetry.emptyScreenMs > 1000
       && ai.currentPhase !== 'RESCUE'
       && !this.scene.isBossEncounterActive()
@@ -388,20 +381,19 @@ export class StageDirector {
     const phase = this.scene.aiDirector.currentPhase;
     let ms: number;
     switch (phase) {
-      case 'PEAK': ms = randInt(7200, 9200); break;
-      case 'RELAX': ms = randInt(10200, 12600); break;
-      case 'RESCUE': ms = randInt(11800, 14000); break;
-      default: ms = randInt(8400, 10800); break;
+      case 'PEAK': ms = this.randInt(7200, 9200); break;
+      case 'RELAX': ms = this.randInt(10200, 12600); break;
+      case 'RESCUE': ms = this.randInt(11800, 14000); break;
+      default: ms = this.randInt(8400, 10800); break;
     }
-    // V3: high-control / stomp read shrinks the breathing gap between waves
-    // (up to −30%) so dominant players stop staring at an empty background.
-    return Math.round(ms * (1 - 0.30 * this.scene.aiDirector.stompUrgency));
+    const spawnRate = Math.max(0.75, Math.min(1.45, this.scene.aiDirector.modifiers.spawnRateMult));
+    return Math.round((ms / spawnRate) * (1 - 0.30 * this.scene.aiDirector.stompUrgency));
   }
 
   /**
    * V3 空屏快进: advances exactly ONE upcoming spawn (never the mini-boss).
    * Inside the melee window a fresh template fires immediately; otherwise the
-   * next scheduled wave/blitz entry is pulled ~2.6s earlier (≈2.5~4× fast-forward).
+   * next scheduled wave/blitz entry is pulled ~4.5s earlier (throttled by cooldown).
    */
   private fastForwardNextWave(): boolean {
     const ai = this.scene.aiDirector;
@@ -411,15 +403,31 @@ export class StageDirector {
       ai.logDecision(`[空屏 ${(ai.telemetry.emptyScreenMs / 1000).toFixed(1)}s → 快进下一波混战]`);
       return true;
     }
-    for (const e of this.entries) {
+    for (let i = 0; i < this.entries.length; i++) {
+      const e = this.entries[i];
       if (e.done) continue;
-      if (e.type === 'miniboss') return false; // 不跳幕末中 Boss
-      if (e.type === 'wave' || e.type === 'blitz') {
-        e.at = Math.min(e.at, Math.max(this._actTimeMs + 350, e.at - 2600));
-        ai.logDecision(`[空屏 ${(ai.telemetry.emptyScreenMs / 1000).toFixed(1)}s → 快进下一波]`);
-        return true;
+      // 中 Boss 绝对保护放在过期判定之前
+      if (e.type === 'miniboss') return false;
+      if (e.at <= this._actTimeMs) {
+        e.done = true;
+        continue;
       }
-      return false;
+      if (e.type === 'wave' || e.type === 'blitz') {
+        const pulledAt = Math.max(this._actTimeMs + 350, e.at - 4500);
+        if (pulledAt < e.at) {
+          e.at = pulledAt;
+          while (i > 0 && this.entries[i].at < this.entries[i - 1].at) {
+            const tmp = this.entries[i];
+            this.entries[i] = this.entries[i - 1];
+            this.entries[i - 1] = tmp;
+            i -= 1;
+          }
+          ai.logDecision(`[空屏 ${(ai.telemetry.emptyScreenMs / 1000).toFixed(1)}s → 快进下一波]`);
+          return true;
+        }
+        return false;
+      }
+      // 跳过 env / supply / bounty / weatherRage 继续寻找最近波次
     }
     return false;
   }
@@ -428,7 +436,13 @@ export class StageDirector {
   spawnHeavyEscortWave(): void {
     if (this.bossRush || !this.active || this.miniBossStarted || this.stoppedForFinal) return;
     this.triggerWave(this.buildHeavyWave());
-    this.triggerWave({ at: 0, kind: 'scout', count: 3, x: 270, spread: 220, formation: 'line', interval: 170 });
+    this.triggerWave({ at: 0, kind: this.pickLightAirKind('scout'), count: 3, x: 270, spread: 220, formation: 'line', interval: 170 });
+  }
+
+  /** Pick a light-air kind from the current stage pool, excluding ground-gadget kinds. */
+  private pickLightAirKind(fallback: EnemyKind): EnemyKind {
+    const candidates = this.pool.lightAir.filter((k) => k !== 'runwayPlane' && k !== 'meteor');
+    return candidates.length > 0 ? this.pick(candidates) : fallback;
   }
 
   private triggerMeleeTemplate(): void {
@@ -472,7 +486,7 @@ export class StageDirector {
     if (this.lastTemplate) weights[this.lastTemplate] *= 0.15;
     let total = 0;
     for (const k of Object.keys(weights) as TemplateName[]) total += weights[k];
-    let roll = Math.random() * total;
+    let roll = this.rng() * total;
     let chosen: TemplateName = 'crossDive';
     for (const k of Object.keys(weights) as TemplateName[]) {
       roll -= weights[k];
@@ -488,50 +502,49 @@ export class StageDirector {
   private applyTemplate(name: TemplateName, elite: boolean): void {
     switch (name) {
       case 'crossDive': {
-        const a = pick(this.pool.lightAir);
-        const b = pick(this.pool.lightAir);
-        this.triggerWave({ at: 0, kind: a, count: randInt(3, 4), x: 120, formation: 'diagL', interval: 150 });
-        this.triggerWave({ at: 0, kind: b, count: randInt(2, 3), x: 420, formation: 'diagR', interval: 160 });
+        const a = this.pick(this.pool.lightAir);
+        const b = this.pick(this.pool.lightAir);
+        this.triggerWave({ at: 0, kind: a, count: this.randInt(3, 4), x: 120, formation: 'diagL', interval: 150 });
+        this.triggerWave({ at: 0, kind: b, count: this.randInt(2, 3), x: 420, formation: 'diagR', interval: 160 });
         break;
       }
       case 'groundPush': {
-        this.triggerWave(this.buildGroundWave(randInt(1, 2)));
+        this.triggerWave(this.buildGroundWave(this.randInt(1, 2)));
         this.triggerWave(this.buildScoutAir(2));
         break;
       }
       case 'flankRaid': {
         const air = this.pool.lightAir.filter((k) => k !== 'runwayPlane' && k !== 'meteor');
-        const k1 = pick(air.length > 0 ? air : this.pool.lightAir);
-        this.triggerWave({ at: 0, kind: k1, count: randInt(2, 3), x: 270, spread: 250, formation: 'sides', interval: 250 });
-        this.triggerWave({ at: 0, kind: 'drone', count: randInt(3, 4), x: 270, spread: 240, formation: 'line', interval: 130 });
+        const k1 = this.pick(air.length > 0 ? air : this.pool.lightAir);
+        this.triggerWave({ at: 0, kind: k1, count: this.randInt(2, 3), x: 270, spread: 250, formation: 'sides', interval: 250 });
+        this.triggerWave({ at: 0, kind: 'drone', count: this.randInt(3, 4), x: 270, spread: 240, formation: 'line', interval: 130 });
         break;
       }
       case 'weatherSynergy': {
-        this.triggerWave(this.buildScoutAir(randInt(3, 4), true));
+        this.triggerWave(this.buildScoutAir(this.randInt(3, 4), true));
         this.scene.triggerEnvironment(this.makeEnvEvent(false));
         break;
       }
       case 'heavyEscort': {
         this.triggerWave(this.buildHeavyWave());
-        this.triggerWave({ at: 0, kind: 'scout', count: 3, x: 270, spread: 220, formation: 'line', interval: 170 });
+        this.triggerWave({ at: 0, kind: this.pickLightAirKind('scout'), count: 3, x: 270, spread: 220, formation: 'line', interval: 170 });
         break;
       }
       case 'swarmScatter': {
-        const k = pick(['drone', 'scout'] as EnemyKind[]);
-        this.triggerWave({ at: 0, kind: k, count: randInt(5, 7), formation: 'scatter', interval: 110 });
+        const k = this.pick(['drone', 'scout'] as EnemyKind[]);
+        this.triggerWave({ at: 0, kind: k, count: this.randInt(5, 7), formation: 'scatter', interval: 110 });
         break;
       }
       case 'eliteStrike': {
         this.triggerWave(this.buildHeavyWave());
         this.triggerWave(this.buildGroundWave(1));
-        this.triggerWave({ at: 0, kind: 'interceptor', count: randInt(3, 4), x: 270, spread: 250, formation: 'line', interval: 150 });
+        this.triggerWave({ at: 0, kind: this.pickLightAirKind('interceptor'), count: this.randInt(3, 4), x: 270, spread: 250, formation: 'line', interval: 150 });
         break;
       }
     }
     if (elite) {
       // Elite phase also fires an extra light-air pincer so the screen stays busy between heavy waves.
-      const airPool = this.pool.lightAir.filter((k) => k !== 'runwayPlane' && k !== 'meteor');
-      const air = airPool.length > 0 ? pick(airPool) : 'scout';
+      const air = this.pickLightAirKind('scout');
       this.triggerWave({ at: 0, kind: air, count: 3, x: 270, spread: 240, formation: 'sides', interval: 180 });
     }
   }
@@ -552,84 +565,83 @@ export class StageDirector {
 
   private buildScoutAir(count: number, sides = false): StageWave {
     const candidates = this.pool.lightAir.filter((k) => k !== 'runwayPlane' && k !== 'meteor' && k !== 'gravityNode');
-    const kind = pick(candidates.length > 0 ? candidates : ['scout', 'interceptor'] as EnemyKind[]);
+    const kind = this.pick(candidates.length > 0 ? candidates : ['scout', 'interceptor'] as EnemyKind[]);
     const n = this.scaleCount(count, false);
     if (kind === 'transport') {
       return this.buildTransportWave();
     }
     if (kind === 'meteor') {
-      return { at: 0, kind, count: Math.min(4, n), x: 270, spread: 280, formation: 'line', interval: 280, opts: { driftX: randInt(-22, 22) } };
+      return { at: 0, kind, count: Math.min(4, n), x: 270, spread: 280, formation: 'line', interval: 280, opts: { driftX: this.randInt(-22, 22) } };
     }
     const formations: NonNullable<StageWave['formation']>[] = sides ? ['sides', 'diagL', 'diagR'] : ['line', 'sides', 'diagL', 'diagR'];
-    const formation = pick(formations);
-    const x = formation === 'diagL' ? randInt(100, 160) : formation === 'diagR' ? randInt(380, 440) : 270;
+    const formation = this.pick(formations);
+    const x = formation === 'diagL' ? this.randInt(100, 160) : formation === 'diagR' ? this.randInt(380, 440) : 270;
     return {
       at: 0,
       kind,
       count: n,
       x,
-      spread: randInt(180, 280),
+      spread: this.randInt(180, 280),
       formation,
-      interval: randInt(130, 210),
+      interval: this.randInt(130, 210),
     };
   }
 
   private buildTransportWave(): StageWave {
-    const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+    const dir: 1 | -1 = this.rng() < 0.5 ? 1 : -1;
     return {
       at: 0,
       kind: 'transport',
       count: 1,
       x: dir === 1 ? -70 : 610,
-      y: randInt(115, 165),
-      opts: { direction: dir, speedX: randInt(86, 100) },
+      y: this.randInt(115, 165),
+      opts: { direction: dir, speedX: this.randInt(86, 100) },
     };
   }
 
   private buildGroundWave(count: number): StageWave {
-    const kind = pick(this.pool.ground);
+    const kind = this.pick(this.pool.ground);
     const ot = this._overtimeLevel;
     const bump = ot > 0 ? 1 : 0;
     switch (kind) {
       case 'oilTank':
-        return { at: 0, kind, count: Math.min(5, 3 + bump), x: 270, spread: 200 + randInt(0, 80), formation: 'line', interval: 200, tag: 'chain' };
+        return { at: 0, kind, count: Math.min(5, 3 + bump), x: 270, spread: 200 + this.randInt(0, 80), formation: 'line', interval: 200, tag: 'chain' };
       case 'tank':
-        return { at: 0, kind, count: Math.min(4, 2 + bump), x: 270, spread: randInt(220, 300), formation: 'line', interval: 370 };
+        return { at: 0, kind, count: Math.min(4, 2 + bump), x: 270, spread: this.randInt(220, 300), formation: 'line', interval: 370 };
       case 'turret':
-        return { at: 0, kind, count: Math.min(3, 2), x: 270, spread: randInt(280, 340), formation: 'line', interval: 270 };
+        return { at: 0, kind, count: Math.min(3, 2), x: 270, spread: this.randInt(280, 340), formation: 'line', interval: 270 };
       case 'hiddenTurret':
         return { at: 0, kind, count: 2, x: 270, spread: 300, formation: 'sides', interval: 290, opts: { disguised: true } };
       case 'energyTower':
-        return { at: 0, kind, count: 1, x: randInt(90, 450), tag: 'tower' };
+        return { at: 0, kind, count: 1, x: this.randInt(90, 450), tag: 'tower' };
       case 'runwayPlane':
         return { at: 0, kind, count: Math.min(3, 2 + bump), x: 126, y: 800, formation: 'column', interval: 440 };
       case 'submarine':
         return { at: 0, kind, count: Math.min(3, 2), x: 270, spread: 250, formation: 'sides', interval: 470 };
       case 'destroyer':
-        return { at: 0, kind, count: 1, x: randInt(230, 310), y: -120 };
+        return { at: 0, kind, count: 1, x: this.randInt(230, 310), y: -120 };
       case 'trainCar':
         return { at: 0, kind, count: 4, x: 660, y: 140, spread: 280, formation: 'line', interval: 0, tag: 'train' };
       case 'gravityNode':
-        return { at: 0, kind, count: 1, x: Math.random() < 0.5 ? 84 : 456, y: 215, noDensity: true };
+        return { at: 0, kind, count: 1, x: this.rng() < 0.5 ? 84 : 456, y: 215, noDensity: true };
       default:
         return { at: 0, kind, count, x: 270, spread: 240, formation: 'line', interval: 300 };
     }
   }
 
   private buildHeavyWave(): StageWave {
-    const kind = pick(this.pool.heavyAir);
+    const kind = this.pick(this.pool.heavyAir);
     if (kind === 'transport') return this.buildTransportWave();
     if (kind === 'gunship') {
-      return { at: 0, kind, count: 1, x: pick([150, 270, 390]) };
+      return { at: 0, kind, count: 1, x: this.pick([150, 270, 390]) };
     }
     return { at: 0, kind, count: this._overtimeLevel > 0 ? 2 : 1, x: 270, spread: 220, formation: 'line', interval: 460 };
   }
 
   private buildEliteWave(index: number): StageWave {
-    const name: TemplateName = (['eliteStrike', 'heavyEscort', 'eliteStrike', 'groundPush'] as TemplateName[])[index % 4];
-    // Elite entries are triggered as a bundle via a synthetic multi-wave dispatch.
+    const name: TemplateName = (['eliteStrike', 'heavyEscort', 'flankRaid', 'groundPush'] as TemplateName[])[index % 4];
     this.lastTemplate = name;
-    return { at: 0, kind: '__bundle__' as EnemyKind, count: 0 };
+    return { at: 0, kind: '__bundle__' as EnemyKind, count: 0, tag: name };
   }
 
   private makeEnvEvent(elite = false): StageEnvironmentEvent {
@@ -639,19 +651,19 @@ export class StageDirector {
     const ev: StageEnvironmentEvent = { at: 0, type };
     switch (type) {
       case 'lavaVent':
-        ev.count = elite ? randInt(2, 3) : 1;
+        ev.count = elite ? this.randInt(2, 3) : 1;
         break;
       case 'iceCrack':
-        ev.x = randInt(90, 450);
+        ev.x = this.randInt(90, 450);
         break;
       case 'energyRing':
-        ev.x = randInt(110, 430);
+        ev.x = this.randInt(110, 430);
         break;
       case 'medalRain':
-        ev.count = elite ? randInt(12, 16) : randInt(8, 11);
+        ev.count = elite ? this.randInt(12, 16) : this.randInt(8, 11);
         break;
       case 'meteorShower':
-        ev.count = elite ? randInt(3, 4) : 2;
+        ev.count = elite ? this.randInt(3, 4) : 2;
         break;
     }
     return ev;
@@ -660,7 +672,12 @@ export class StageDirector {
   private triggerWave(wave: StageWave): void {
     // Elite-phase bundles expand into a full combined-arms strike.
     if ((wave.kind as string) === '__bundle__') {
-      this.applyTemplate('eliteStrike', true);
+      let tpl = (wave.tag as TemplateName) || 'eliteStrike';
+      const tactic = this.scene.aiDirector.counterTactic;
+      if (tactic === 'FLANK_RAID') tpl = 'flankRaid';
+      else if (tactic === 'AGILE_SWEEP') tpl = 'swarmScatter';
+      else if (tactic === 'ARMOR_WALL') tpl = 'heavyEscort';
+      this.applyTemplate(tpl, true);
       return;
     }
     if (this.pending.length >= MAX_PENDING) return;
@@ -670,7 +687,7 @@ export class StageDirector {
       count = Math.ceil(count * Math.min(1.6, this.density));
     }
     const mods = this.scene.aiDirector.modifiers;
-    if (this.scene.aiDirector.currentPhase === 'PEAK' && !wave.noDensity && count < 12 && Math.random() < mods.eliteChance) {
+    if (this.scene.aiDirector.currentPhase === 'PEAK' && !wave.noDensity && count < 12 && this.rng() < mods.eliteChance) {
       count += 1;
     }
     count = Math.max(1, Math.min(12, count));

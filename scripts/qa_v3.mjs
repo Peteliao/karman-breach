@@ -582,6 +582,458 @@ async function main() {
   check('Page B 全程无控制台错误', !errors.some((e) => e.startsWith('B')), errors.filter((e) => e.startsWith('B')).slice(0, 3).join(' || '));
   await pageB.close();
 
+  /* ================================================================ */
+  /*  Page C — 确定性白盒回归（固定随机流 / 无帧竞争）                   */
+  /* ================================================================ */
+  const pageC = await browser.newPage({ viewport: { width: 600, height: 1000 } });
+  watchErrors(pageC, 'C');
+  await pageC.addInitScript(() => {
+    try {
+      localStorage.removeItem('karman-ai-director-v1');
+      localStorage.removeItem('karman-checkpoint-v1');
+    } catch { /* ignore */ }
+  });
+  await pageC.goto(`${url}?debug=1&auto=1&mode=campaign&stage=0&preset=min15`, { waitUntil: 'load' });
+  await waitScene(pageC, 'GameScene');
+  await sleep(700);
+  await pageC.evaluate(() => {
+    const gs = window.__karmanGame.scene.getScene('GameScene');
+    gs.scene.pause();
+    gs.director.active = false;
+    gs.run.lives = 5;
+    gs.player.grantInvincible(gs.time.now, 999999);
+    // Minimal fake scene: beginRun() only needs time.now / time.addEvent().
+    window.__qaFreshAI = (difficulty = 'normal', stageId = 'stage1_desert') => {
+      const ai = gs.aiDirector;
+      ai.setLockedCurve(false);
+      ai.resetProfile();
+      ai.setRng(Math.random);
+      const scene = { time: { now: 10000, addEvent: () => ({ remove() {} }) } };
+      ai.beginRun(scene, { mode: 'campaign', difficulty, stageId });
+      return { ai, scene };
+    };
+    // Deterministic LCG for reproducible random streams.
+    window.__qaSeed = (seed) => {
+      let s = seed >>> 0;
+      return () => {
+        s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+        return s / 4294967296;
+      };
+    };
+  });
+
+  const baseDropState = {
+    lives: 3, maxLives: 3, bombs: 3, shield: 1, weaponLevel: 3, missilePodLevel: 0,
+    overdriveActive: false, lifeShards: 0, medalChain: 0, recentDamageMs: 99999,
+    expectedWeaponLevel: 4, supportActive: false, copilotActive: false,
+    stageProgress: 0.5, crystalBonus: 0,
+  };
+  const baseDropCtx = { isElite: false, isGround: false, bossPart: false, bossKill: false, killValue: 10, x: 270, y: 300 };
+
+  /* 1. 跨局遥测归零 + maxCombo 爬升 */
+  const d1 = await pageC.evaluate(() => {
+    const { ai, scene } = window.__qaFreshAI('normal');
+    ai.telemetry.kills = 12;
+    ai.telemetry.graze = 8;
+    ai.telemetry.maxCombo = 17;
+    ai.telemetry.damageEvents = 4;
+    ai.beginRun(scene, { mode: 'campaign', difficulty: 'normal', stageId: 'stage1_desert' });
+    const zero = { kills: ai.telemetry.kills, graze: ai.telemetry.graze, maxCombo: ai.telemetry.maxCombo, damageEvents: ai.telemetry.damageEvents };
+    const sync = (c) => ai.syncTelemetry(10000, 3, 3, 0, 1, 'red', false, c, true, false, 1, 0, 42000);
+    sync(12); const m1 = ai.telemetry.maxCombo;
+    sync(5); const m2 = ai.telemetry.maxCombo;
+    sync(20); const m3 = ai.telemetry.maxCombo;
+    return { zero, m1, m2, m3 };
+  });
+  check(
+    '确定性1：跨局遥测归零（kills/graze/maxCombo/damageEvents=0）+ 高连击 maxCombo 正确爬升不回退',
+    Object.values(d1.zero).every((v) => v === 0) && d1.m1 === 12 && d1.m2 === 12 && d1.m3 === 20,
+    JSON.stringify(d1),
+  );
+
+  /* 2. 锁定曲线完全冻结 */
+  const d2 = await pageC.evaluate(() => {
+    const { ai } = window.__qaFreshAI('normal');
+    ai.setLockedCurve(true);
+    const prof = ai.profile;
+    const p = prof.difficultyProfiles[prof.difficulty];
+    p.historicalSkillEWMA = 0.63;
+    p.clearStreak = 2;
+    p.failStreak = 1;
+    p.bossLethalityMap = { bossX: { lethality: 0.7, encounters: 2, kills: 1 } };
+    p.stageDangerMap = { stage1_desert: { danger: 0.4, runs: 3, deaths: 1 } };
+    const snap = () => JSON.stringify({
+      h: p.historicalSkillEWMA, b: p.bossLethalityMap, s: p.stageDangerMap, c: p.clearStreak, f: p.failStreak,
+    });
+    const before = snap();
+    ai.onBossDefeated('bossX');
+    ai.onBossFailed('bossX');
+    ai.onStageCleared('stage1_desert');
+    ai.finishRun(true, 'stage1_desert');
+    return { before, after: snap() };
+  });
+  check(
+    '确定性2：锁定曲线下 onBossDefeated/onBossFailed/onStageCleared/finishRun 对档案零写入',
+    d2.before === d2.after,
+    d2.after.slice(0, 220),
+  );
+
+  /* 3. 跨关配额递进与防重入 */
+  const d3 = await pageC.evaluate(() => {
+    const { ai } = window.__qaFreshAI('normal');
+    ai.onActStart(5, 0);
+    ai.oneUpUsed = 2;
+    ai.pendingOneUps = 0;
+    ai.onStageCleared('stage1_desert');
+    const clearedAfterStage1 = ai.clearedStageActs;
+    ai.prepareStage('stage2_jungle', 'boss2', false);
+    const totalStage2 = ai.oneUpQuotaTotal;
+    const leftStage2 = ai.oneUpQuotaLeft;
+    ai.onStageCleared('stage2_jungle');
+    const c1 = ai.clearedStageActs;
+    ai.onStageCleared('stage2_jungle');
+    const c2 = ai.clearedStageActs;
+    return { clearedAfterStage1, totalStage2, leftStage2, c1, c2, actNumber: ai.actNumber };
+  });
+  check(
+    '确定性3：跨关配额不锁死（Stage1 5 幕 → Stage2 oneUpQuotaTotal≥4/left>0）+ 同关重复通关不重复累计',
+    d3.clearedAfterStage1 === 5 && d3.totalStage2 >= 4 && d3.leftStage2 === 2 && d3.c1 === 6 && d3.c2 === 6,
+    JSON.stringify(d3),
+  );
+
+  /* 4. 决战表态生效与跨关清空 */
+  const d4 = await pageC.evaluate(() => {
+    const { ai } = window.__qaFreshAI('normal');
+    ai.onActStart(5, 0);
+    const before = ai.artillery.bossHpMult;
+    ai.notePreference('raise', false);
+    ai.applyFinalBossPreference();
+    const after = ai.artillery.bossHpMult;
+    const actBias = ai.actBias;
+    const pendingAfterFinal = ai.pendingBias;
+    ai.notePreference('lower', false);
+    const pendingBeforeStage = ai.pendingBias;
+    ai.prepareStage('stage2_jungle', 'boss2', false);
+    return { before, after, actBias, pendingAfterFinal, pendingBeforeStage, pendingAfterStage: ai.pendingBias };
+  });
+  check(
+    '确定性4：决战前表态立即作用于终极 Boss（bossHpMult 抬升）+ 跨关 pendingBias 清空',
+    d4.after > d4.before && d4.actBias === 'raise' && d4.pendingAfterFinal === ''
+      && d4.pendingBeforeStage === 'lower' && d4.pendingAfterStage === '',
+    JSON.stringify(d4),
+  );
+
+  /* 5. PI 对称 / 抗饱和 / 零底噪 */
+  const d5 = await pageC.evaluate(() => {
+    const { ai } = window.__qaFreshAI('normal');
+    ai.phase = 'PEAK';
+    ai.intensity = 1;
+    ai.telemetry.bossActive = false;
+    ai.resetV3State(false);
+    for (let i = 0; i < 6; i++) ai.noteEnemyTtl(20000, false);
+    ai.processTtkWindow();
+    const slowIntegral = ai.ttkIntegral;
+    const slowPi = ai.ttkPiTerm;
+
+    ai.resetV3State(false);
+    ai.syncTelemetry(10000, 3, 3, 0, 6, 'purple', false, 0, false, false, 1, 0, 42000, false, false, 24, 0, 0, 270, 800, 0, 24);
+    for (let i = 0; i < 6; i++) ai.noteEnemyTtl(200, false);
+    ai.processTtkWindow();
+    const fastIntegral = ai.ttkIntegral;
+    const fastPi = ai.ttkPiTerm;
+    const fastHp = ai.modifiers.enemyHpMult;
+    const cap = ai.spec.hpClamp[1];
+
+    ai.resetV3State(false);
+    ai.telemetry.bossActive = false;
+    for (let i = 0; i < 2; i++) ai.noteEnemyTtl(880, false);
+    ai.processTtkWindow();
+    return {
+      slowIntegral, slowPi, fastIntegral, fastPi, fastHp, cap,
+      targetMs: ai.lastTargetTtlMs, avgMs: ai.lastAvgTtlMs, stomp: ai.stompScore,
+    };
+  });
+  check(
+    '确定性5：PI 极端慢窗口不砸穿积分（>=-0.3）+ 血量触顶后正误差不抬高积分 + avg=target 时 stompScore=0',
+    d5.slowIntegral >= -0.3 && d5.slowIntegral >= -0.6
+      && d5.fastIntegral === 0 && d5.fastPi > 0 && d5.targetMs === 880 && d5.avgMs === 880 && d5.stomp === 0,
+    JSON.stringify(d5),
+  );
+
+  /* 6. 无伤高压赏金雨 */
+  const d6 = await pageC.evaluate((state) => {
+    const { ai, scene } = window.__qaFreshAI('normal');
+    scene.time.now = 50000;
+    ai.phase = 'PEAK';
+    ai.phaseRemainingMs = 500;
+    ai.phaseBeforeRescue = 'BUILD_UP';
+    ai.resetV3State(false);
+    ai.telemetry.bossActive = false;
+    ai.syncTelemetry(50000, 3, 3, 0, 1, 'red', false, 0, false, false, 1, 0, 42000, false, false, 1, 8, 0, 270, 700, 30, 1);
+    ai.sample();
+    const pendingBeforeDrop = ai.relaxShowerPending;
+    const logs = ai.getDebugState().logs.join(' | ');
+    const decision = ai.decideDrops(
+      { isElite: false, isGround: false, bossPart: false, bossKill: false, killValue: 20, x: 270, y: 300 },
+      state,
+    );
+    return {
+      phase: ai.currentPhase, peakScore: ai.peakCombatScore, pendingBeforeDrop,
+      shower: decision.shower, logged: logs.includes('战利品雨'),
+    };
+  }, baseDropState);
+  check(
+    '确定性6：PEAK 无伤高压（8 敌 + 30 弹）切入 RELAX 放行战利品雨（含真实峰值判定）',
+    d6.phase === 'RELAX' && d6.pendingBeforeDrop === true && d6.shower === true && d6.logged === true,
+    JSON.stringify(d6),
+  );
+
+  /* 7. 预算一致性与保底边界 */
+  const d7 = await pageC.evaluate(({ state, ctx }) => {
+    const { ai, scene } = window.__qaFreshAI('normal');
+    ai.setRng(() => 0);
+    const stMissile = { ...state, missilePodLevel: 3, expectedWeaponLevel: 6 };
+    let missileCount = 0;
+    let crystalCount = 0;
+    let dropped = 0;
+    for (let i = 0; i < 100; i++) {
+      ai.resetCategoryCaps();
+      ai.budget = 120;
+      ai.budgetMax = 120;
+      ai.budgetOverflow = 0;
+      ai.sinceUpgradeMs = ai.spec.upgradePityMs;
+      ai.pityInFlightUntilMs = 0;
+      const d = ai.decideDrops(ctx, stMissile);
+      if (d.count > 0) {
+        dropped += 1;
+        for (let k = 0; k < d.count; k++) if (d.items[k] === 'MISSILE_POD') missileCount += 1;
+        if (d.items[0] === 'CRYSTAL_WEAPON') crystalCount += 1;
+      }
+    }
+
+    // Budget = 0 still allows quota-bound ONE_UP; missing it never injects budget.
+    const b2 = window.__qaFreshAI('normal');
+    const ai2 = b2.ai;
+    ai2.setRng(() => 0);
+    ai2.resetCategoryCaps();
+    ai2.budget = 0;
+    ai2.budgetMax = 120;
+    ai2.budgetOverflow = 0;
+    const lowUp = ai2.decideDrops(ctx, { ...state, lives: 1, maxLives: 3, weaponLevel: 1, expectedWeaponLevel: 2 });
+    const oneUpDropped = lowUp.count > 0 ? lowUp.items[0] : '';
+    const budgetAfterDrop = ai2.budget;
+    const pendingUp = ai2.pendingOneUps;
+    ai2.noteLootMissed('ONE_UP');
+    const budgetAfterMiss = ai2.budget;
+    const pendingAfterMiss = ai2.pendingOneUps;
+
+    // Regular non-medal drop miss refunds both category quota and budget.
+    const b3 = window.__qaFreshAI('normal');
+    const ai3 = b3.ai;
+    ai3.setRng(() => 0);
+    ai3.resetCategoryCaps();
+    ai3.budget = 60;
+    ai3.budgetMax = 120;
+    ai3.budgetOverflow = 0;
+    const normal = ai3.decideDrops(ctx, state);
+    const normalItem = normal.count > 0 ? normal.items[0] : '';
+    const budgetAfterNormal = ai3.budget;
+    const actAfterNormal = ai3.categories.weapon.actBudget;
+    const minuteAfterNormal = ai3.categories.weapon.minuteBudget;
+    ai3.noteLootMissed(normalItem || 'CRYSTAL_WEAPON');
+    const restored = {
+      budget: ai3.budget,
+      act: ai3.categories.weapon.actBudget,
+      actMax: ai3.categories.weapon.actBudgetMax,
+      minute: ai3.categories.weapon.minuteBudget,
+    };
+    void scene;
+    return {
+      missileCount, crystalCount, dropped,
+      oneUpDropped, budgetAfterDrop, pendingUp, budgetAfterMiss, pendingAfterMiss,
+      normalItem, budgetAfterNormal, actAfterNormal, minuteAfterNormal, restored,
+    };
+  }, { state: baseDropState, ctx: baseDropCtx });
+  check(
+    '确定性7：POD 满级+pity 100 次不掉 MISSILE_POD 且保底落 CRYSTAL_WEAPON；budget=0 时 1UP 仍触发且漏接不注水；普通漏接退还配额与预算',
+    d7.missileCount === 0 && d7.crystalCount === 100 && d7.dropped === 100
+      && d7.oneUpDropped === 'ONE_UP' && d7.budgetAfterDrop === 0 && d7.pendingUp === 1
+      && d7.budgetAfterMiss === 0 && d7.pendingAfterMiss === 0
+      && d7.normalItem === 'CRYSTAL_WEAPON' && d7.budgetAfterNormal === 40
+      && d7.actAfterNormal === 6 && d7.restored.budget === 60
+      && d7.restored.act === d7.restored.actMax && d7.restored.minute === 3,
+    JSON.stringify(d7),
+  );
+
+  /* 8. Boss 稳态功率隔离 */
+  const d8 = await pageC.evaluate(() => {
+    const { ai } = window.__qaFreshAI('normal');
+    const sync = (temp, base) => ai.syncTelemetry(
+      10000, 3, 3, 0, 6, 'purple', true, 0, false, false, 1, 0, 42000,
+      false, true, temp, 0, 0, 270, 800, 0, base,
+    );
+    sync(20, 3);
+    ai.recomputeModifiers();
+    const hpBurst = ai.artillery.bossHpMult;
+    sync(1, 3);
+    ai.recomputeModifiers();
+    const hpCalm = ai.artillery.bossHpMult;
+    const basePower3 = ai.basePlayerPowerEstimate;
+    sync(20, 1);
+    ai.recomputeModifiers();
+    const hpBase1 = ai.artillery.bossHpMult;
+    return { hpBurst, hpCalm, hpBase1, basePower3 };
+  });
+  check(
+    '确定性8：Boss 稳态功率隔离（OVERDRIVE/副驾瞬时功率不拉高 bossHpMult，仅随 basePlayerPower 缩放）',
+    Math.abs(d8.hpBurst - d8.hpCalm) < 1e-9 && d8.hpBurst > d8.hpBase1 * 1.5 && d8.basePower3 === 3,
+    JSON.stringify(d8),
+  );
+
+  /* 9. 空屏快进穿透与精英多样性 */
+  const d9 = await pageC.evaluate(() => {
+    const gs = window.__karmanGame.scene.getScene('GameScene');
+    const SD = gs.director.constructor;
+    const logs = [];
+    const fakeScene = {
+      aiDirector: {
+        telemetry: { emptyScreenMs: 1500 },
+        currentPhase: 'BUILD_UP',
+        counterTactic: 'NONE',
+        modifiers: { spawnRateMult: 1, eliteChance: 0 },
+        stompUrgency: 0,
+        logDecision: (t) => logs.push(t),
+      },
+      isBossEncounterActive: () => false,
+      stageClearActive: false,
+      run: { gameOver: false },
+      triggerEnvironment: () => {},
+      spawnSupplyCache: () => {},
+      spawnBounty: () => {},
+      triggerWeatherRage: () => {},
+      triggerBlitzSquad: () => {},
+      startMiniBoss: () => {},
+      spawnWaveEnemy: () => {},
+      activeEnemyCount: () => 0,
+    };
+    const mk = () => {
+      const sd = new SD(fakeScene);
+      sd.setRng(window.__qaSeed(42));
+      return sd;
+    };
+    const sd = mk();
+    sd.active = true;
+    sd.bossRush = false;
+    sd.miniBossStarted = false;
+    sd.stoppedForFinal = false;
+    sd.entries = [
+      { at: 15000, type: 'env', env: { at: 0, type: 'medalRain' }, done: false },
+      { at: 18000, type: 'supply', done: false },
+      { at: 22000, type: 'supply', done: false },
+      { at: 26000, type: 'wave', wave: { at: 0, kind: 'scout', count: 1 }, done: false },
+      { at: 145000, type: 'miniboss', done: false },
+    ];
+    sd._actTimeMs = 20000;
+    sd.deliveredWaves = 1;
+    sd.lastFastForwardAt = -99999;
+    sd.fastForwardCount = 0;
+    sd.update(0, 16);
+    const waveEntry = sd.entries.find((e) => e.type === 'wave');
+    const mini = sd.entries.find((e) => e.type === 'miniboss');
+    const caseA = {
+      waveAt: waveEntry?.at, miniAt: mini?.at, miniDone: !!mini?.done,
+      ffCount: sd.fastForwardCount, ffLog: logs.some((l) => l.includes('快进')),
+    };
+
+    logs.length = 0;
+    const sd2 = mk();
+    sd2.active = true;
+    sd2.bossRush = false;
+    sd2._actTimeMs = 20000;
+    sd2.entries = [{ at: 145000, type: 'miniboss', done: false }];
+    sd2.deliveredWaves = 1;
+    sd2.lastFastForwardAt = -99999;
+    sd2.fastForwardCount = 0;
+    sd2.update(0, 16);
+    const mini2 = sd2.entries[0];
+    const caseB = { ffCount: sd2.fastForwardCount, miniDone: !!mini2.done, miniAt: mini2.at };
+
+    const tags = [0, 1, 2, 3].map((i) => sd.buildEliteWave(i).tag);
+    const distinct = new Set(tags).size === 4;
+    const consecutiveOk = tags.every((t, i) => i === 0 || t !== tags[i - 1]);
+    return { caseA, caseB, tags, distinct, consecutiveOk };
+  });
+  check(
+    '确定性9：波前含过期/env/supply 条目时仍快进拉近波次且中 Boss 不可跳过 + 精英 4 波模板不连续重复',
+    d9.caseA.waveAt === 21500 && d9.caseA.miniAt === 145000 && d9.caseA.miniDone === false
+      && d9.caseA.ffCount === 1 && d9.caseA.ffLog === true
+      && d9.caseB.ffCount === 0 && d9.caseB.miniDone === false && d9.caseB.miniAt === 145000
+      && d9.distinct && d9.consecutiveOk,
+    JSON.stringify(d9),
+  );
+
+  /* 10. TacticalPilot 优先级与方向符号 */
+  const d10 = await pageC.evaluate(() => {
+    const gs = window.__karmanGame.scene.getScene('GameScene');
+    gs.enemyBullets.clearAll();
+    gs.beams.length = 0;
+    for (const e of gs.enemies.getChildren()) if (e.active) e.deactivate();
+    for (const p of gs.pickups.getChildren()) if (p.active) p.setActive(false).setVisible(false);
+    const TP = gs.tacticalPilot.constructor;
+    const pilot = new TP();
+    const px = 350;
+    const py = 500;
+    const snap = (o) => ({ vx: o.vx, vy: o.vy, dodgeX: o.dodgeX, dodgeY: o.dodgeY, threat: o.threatLevel });
+    pilot.reset();
+    const base = snap(pilot.compute(gs, px, py, 'autopilot', 0.5));
+    const shootOne = (bx, by, angleDeg) => {
+      gs.enemyBullets.clearAll();
+      const b = gs.enemyShot(bx, by, angleDeg, 200, false);
+      return b ? { vx: b.body?.velocity.x ?? 0, vy: b.body?.velocity.y ?? 0 } : null;
+    };
+
+    // 迎面 vs 飞离身后：同一位置同一距离，切向分量方向相反且迎面显著更大。
+    const apVel = shootOne(px - 20, py, 0);
+    pilot.reset();
+    const ap = snap(pilot.compute(gs, px, py, 'autopilot', 0.5));
+    const flVel = shootOne(px - 20, py, 180);
+    pilot.reset();
+    const fl = snap(pilot.compute(gs, px, py, 'autopilot', 0.5));
+    const apDy = ap.vy - base.vy;
+    const flDy = fl.vy - base.vy;
+
+    // 迎面子弹 + 激活激光并存：激光 1100 优先于子弹 680，fx 与 dodge 同向偏向激光。
+    gs.beams.length = 0;
+    shootOne(px - 180, py, 0);
+    pilot.reset();
+    const bulletOnly = snap(pilot.compute(gs, px, py, 'autopilot', 0.5));
+    gs.beams.push({
+      x1: px, y1: py - 200, x2: px, y2: py + 200,
+      width: 24, warnMs: 0, activeMs: 5000, age: 100, color: 0xffffff, hit: false,
+    });
+    pilot.reset();
+    const combined = snap(pilot.compute(gs, px, py, 'autopilot', 0.5));
+    const bulletDx = bulletOnly.vx - base.vx;
+    const combinedDx = combined.vx - base.vx;
+    gs.beams.length = 0;
+    gs.enemyBullets.clearAll();
+    return {
+      apVel, flVel, apDy, flDy, bulletDx, combinedDx,
+      bulletDodgeX: bulletOnly.dodgeX, combinedDodgeX: combined.dodgeX, combinedDodgeY: combined.dodgeY,
+    };
+  });
+  check(
+    '确定性10：TacticalPilot 迎面子弹切向分量＞飞离身后（符号修正）；激光+子弹并存时 fx/dodge 同向优先避激光',
+    d10.apVel && d10.apVel.vx > 0 && d10.flVel && d10.flVel.vx < 0
+      && d10.apDy > 0 && Math.abs(d10.flDy) > 0 && d10.apDy > Math.abs(d10.flDy) * 5
+      && d10.bulletDx > 0 && d10.combinedDx < 0
+      && d10.bulletDodgeX > 0 && d10.combinedDodgeX < -0.5,
+    JSON.stringify(d10),
+  );
+
+  check('Page C 全程无控制台错误', !errors.some((e) => e.startsWith('C')), errors.filter((e) => e.startsWith('C')).slice(0, 3).join(' || '));
+  await pageC.close();
+
   await browser.close();
   await new Promise((r) => server.httpServer.close(r));
   const failed = results.filter((r) => !r.pass);

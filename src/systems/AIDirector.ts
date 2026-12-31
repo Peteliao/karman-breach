@@ -298,6 +298,10 @@ export interface DirectorSnapshot {
   /** V2: a stance picked but not yet consumed by an act start. */
   pendingBias?: DifficultyPreference | '';
   categories?: Record<string, { actBudget: number; actBudgetMax: number; minuteBudget: number; lastMs: number; minuteStartMs: number }>;
+  /** V3：检查点恢复保持 PI 连续性 */
+  ttkIntegral?: number;
+  /** 整轮战役已通关关卡累计幕数，用于跨关配额递进 */
+  clearedStageActs?: number;
 }
 
 /** Fair global active enemy bullet soft caps by difficulty. */
@@ -342,7 +346,7 @@ const TARGET_TTL_HEAVY_MS = 2500;  // 中型/炮艇 1.8~3.2s
 const TARGET_TTL_ELITE_MS = 3800;  // 精英/重甲 2.8~4.8s
 /** Minimum fresh TTK samples inside one 2s window before the PI integral may move. */
 const TTK_MIN_SAMPLES = 2;
-const PI_INTEGRAL_GAIN = 0.30;
+const PI_INTEGRAL_GAIN = 0.22;
 const PI_ERROR_DEADBAND = 0.12;
 /** V3: per-second kill-budget intake cap — mass slaying can no longer instantly max the budget. */
 const KILL_BUDGET_PER_SEC = 12;
@@ -573,9 +577,28 @@ export class AIDirector {
   private tension = 0.25;
   private intensity = 1;
 
+  private rng: () => number = Math.random;
+  private lastSampleAt = -1;
+  private hasRunSession = false;
+  private runFinalized = false;
+  private stageClearedRecorded = false;
+  private clearedStageActs = 0;
+
   // ---- V3 closed-loop state ----
   /** Normalized player power (Lv.1 = 1). Synced from GameScene.estimatePlayerDps()/baseline. */
   private playerPowerEstimate = 1;
+  /** Steady-state (no OVERDRIVE/support) player power for Boss artillery linkage. */
+  private basePlayerPowerEstimate = 1;
+  private activeEnemyBullets = 0;
+  private peakCombatScore = 0;
+  private skillSum = 0;
+  private skillSamples = 0;
+  private windowEliteTtlSumMs = 0;
+  private windowEliteTtlCount = 0;
+  private budgetOverflow = 0;
+  private pityInFlightUntilMs = 0;
+  private phaseBeforeRescueRemainingMs = 8000;
+  private rewardTacticHoldUntilMs = 0;
   /** PI integral accumulator of the TTK error (>0 = dying too fast -> raise meatiness). */
   private ttkIntegral = 0;
   /** Latest blended PI term feeding enemyHpMult. */
@@ -591,7 +614,6 @@ export class AIDirector {
   private lastLoggedPi = 0;
   /** stompScore: 1 = the player wipes waves far faster than the target TTK. */
   private stompScore = 0;
-  private emptyScore = 0;
   /** Per-second kill-budget intake limiter. */
   private killBudgetAccum = 0;
   private killBudgetWindowStart = 0;
@@ -636,11 +658,9 @@ export class AIDirector {
   // Fixed-size circular buffer of recent hit timestamps (last 20s)
   private damageTimes = new Float64Array(16);
   private damageCursor = 0;
-  private damageTotal = 0;
   private lastSampleKills = 0;
   private lastSampleGraze = 0;
   private lastSampleWeapons = new Float64Array(3);
-  private sampleCount = 0;
 
   // Loot budget + pity timers
   private budget = 60;
@@ -715,6 +735,32 @@ export class AIDirector {
     this.historicalSkill = this.profile.difficultyProfiles[this.profile.difficulty].historicalSkillEWMA;
   }
 
+  /** 注入可复现随机源（供 QA 与回放使用）。 */
+  setRng(fn: () => number): void {
+    this.rng = fn;
+  }
+
+  /** Base loot-budget cost of a drop category. */
+  private dropCost(cat: CategoryKey): number {
+    return cat === 'score' ? 6 : 20;
+  }
+
+  /** V2 #5: proportional low-life read (Hard 1-life cap is not "low life" at full HP). */
+  private isLowLife(): boolean {
+    const spec = this.spec;
+    const lifeRatio = this.telemetry.lives / Math.max(1, spec.lives);
+    return lifeRatio <= 0.35 || (this.telemetry.lives <= 1 && spec.id !== 'hard');
+  }
+
+  /** Append one candidate weight to the preallocated scratch buffers. */
+  private pushDropWeight(kind: LootKind, w: number, now: number, ignoreBudget: boolean): void {
+    if (w > 0.001 && this.canDrop(kind, now, ignoreBudget)) {
+      this.weightItems[this.weightCount] = kind;
+      this.weightValues[this.weightCount] = w;
+      this.weightCount += 1;
+    }
+  }
+
   /* ---------------------------------------------------------------- */
   /*  Profile persistence & settings                                   */
   /* ---------------------------------------------------------------- */
@@ -786,7 +832,8 @@ export class AIDirector {
   get autopilotQuotaTotal(): number {
     if (this.runMode === 'bossRush') return 1;
     const base = AUTOPILOT_QUOTA[this.spec.id];
-    return Math.min(AUTOPILOT_GLOBAL_CAP[this.spec.id], base + Math.floor(this.actsCompleted / 2));
+    const totalActsDone = this.clearedStageActs + Math.max(0, this.actNumber - 1);
+    return Math.min(AUTOPILOT_GLOBAL_CAP[this.spec.id], base + Math.floor(totalActsDone / 2));
   }
 
   get autopilotQuotaLeft(): number {
@@ -796,7 +843,8 @@ export class AIDirector {
   /** ONE_UP quota: +1 chance per 2 completed acts, capped globally per difficulty. */
   get oneUpQuotaTotal(): number {
     const base = this.spec.rescueMaxPerStage;
-    return Math.min(ONE_UP_GLOBAL_CAP[this.spec.id], base + Math.floor(this.actsCompleted / 2));
+    const totalActsDone = this.clearedStageActs + Math.max(0, this.actNumber - 1);
+    return Math.min(ONE_UP_GLOBAL_CAP[this.spec.id], base + Math.floor(totalActsDone / 2));
   }
 
   get oneUpQuotaLeft(): number {
@@ -856,25 +904,46 @@ export class AIDirector {
   }): void {
     this.scene = scene;
     this.runActive = true;
+    this.hasRunSession = true;
+    this.runFinalized = false;
+    this.stageClearedRecorded = false;
     this.runMode = opts.mode;
     this.stageId = opts.stageId;
     this.setDifficulty(opts.difficulty);
 
+    // 清零单例 telemetry 全部单局累计字段，杜绝重试/第2局污染
+    const t = this.telemetry;
+    t.kills = 0;
+    t.graze = 0;
+    t.combo = 0;
+    t.maxCombo = 0;
+    t.comboActive = false;
+    t.damageEvents = 0;
+    t.enemyTtlSumMs = 0;
+    t.enemyTtlCount = 0;
+    t.heavyTtlSumMs = 0;
+    t.heavyTtlCount = 0;
+    t.bossActive = false;
+    t.bossHpRatio = 1;
+    t.bossElapsedMs = 0;
+
     const p = this.activeProfile();
     this.historicalSkill = this.profile.lockedCurve ? 0.5 : p.historicalSkillEWMA;
     this.liveSkill = clamp(0.34 + this.historicalSkill * 0.32, 0, 1);
+    this.skillSum = this.liveSkill;
+    this.skillSamples = 1;
     this.tension = 0.22;
     this.intensity = this.computeIntensity();
     this.phase = 'BUILD_UP';
     this.phaseBeforeRescue = 'BUILD_UP';
     this.phaseRemainingMs = 14000;
+    this.phaseBeforeRescueRemainingMs = 14000;
+    this.lastSampleAt = -1;
     this.damageTimes.fill(-999999);
     this.damageCursor = 0;
-    this.damageTotal = 0;
     this.lastSampleKills = 0;
     this.lastSampleGraze = 0;
     this.lastSampleWeapons.fill(0);
-    this.sampleCount = 0;
     this.runKillsStart = 0;
     this.runGrazeStart = 0;
     this.runDamageStart = 0;
@@ -885,6 +954,7 @@ export class AIDirector {
     this.relaxShowerPending = false;
     this.lastPhaseBeforeSample = 'BUILD_UP';
     this.stageDangerRuns = 0;
+    this.clearedStageActs = 0;
     this.actNumber = 1;
     this.overtimeLevel = 0;
     this.actsCompleted = 0;
@@ -895,6 +965,8 @@ export class AIDirector {
     this.blitzTriggered = 0;
     this.t3Active = 0;
     this.lastAssignedTier = 1;
+    this.budgetOverflow = 0;
+    this.pityInFlightUntilMs = 0;
     this.resetV3State(false);
     this.resetCategoryCaps();
     this.logs = ['', '', ''];
@@ -908,21 +980,26 @@ export class AIDirector {
     this.sampleTimer = scene.time.addEvent({ delay: SAMPLE_MS, loop: true, callback: this.sample, callbackScope: this });
   }
 
-  prepareStage(stageId: string, bossId?: string): void {
+  prepareStage(stageId: string, bossId?: string, resumed = false): void {
     this.stageId = stageId;
     this.stageBossId = bossId ?? '';
+    this.stageClearedRecorded = false;
     // Stage transitions clear all pickups, so no 1UP / autopilot chip from the previous stage remains in flight.
     this.pendingOneUps = 0;
     this.pendingAutopilot = 0;
     this.budget = this.spec.id === 'easy' ? 80 : 60;
     this.budgetMax = 120;
+    this.budgetOverflow = 0;
+    this.pityInFlightUntilMs = 0;
     this.sinceUpgradeMs = 0;
     this.sinceSustainMs = 0;
     this.sinceSupportMs = 0;
     this.rescueUsedThisStage = 0;
     this.rescueDropCooldown = 0;
-    this.stageDangerSample = 0;
-    this.stageDangerRuns += 1;
+    if (!resumed) {
+      this.stageDangerSample = 0;
+      this.stageDangerRuns += 1;
+    }
     this.stageDangerWarned = false;
     this.eliteRolls = 0;
     this.actNumber = 1;
@@ -930,6 +1007,7 @@ export class AIDirector {
     this.actsCompleted = 0;
     this.elitePressure = false;
     this.actBiasChoice = 'maintain';
+    this.pendingBias = ''; // 防止上一关决战前的表态泄露至下一关
     this.blitzPlanned = 0;
     this.blitzTriggered = 0;
     this.t3Active = 0;
@@ -981,42 +1059,44 @@ export class AIDirector {
 
   /** Outermost recursive update: folds the finished run back into the persistent profile. */
   finishRun(victory: boolean, stageId: string): void {
-    if (!this.runActive) return;
+    if (!this.hasRunSession || this.runFinalized) return;
+    this.runFinalized = true;
     const p = this.activeProfile();
     const survival = clamp(this.telemetry.lives / Math.max(1, this.spec.lives), 0, 1);
+    const avgSkill = this.skillSamples > 0 ? this.skillSum / this.skillSamples : this.liveSkill;
     const comboScore = clamp(this.telemetry.maxCombo / 30, 0, 1);
-    const grazeScore = clamp((this.telemetry.graze - this.runGrazeStart) / Math.max(1, this.runMode === 'endless' ? 180 : 90), 0, 1);
-    const killScore = clamp((this.telemetry.kills - this.runKillsStart) / Math.max(1, this.runMode === 'endless' ? 220 : 110), 0, 1);
-    const runSkill = clamp(this.liveSkill * 0.36 + survival * 0.24 + comboScore * 0.16 + grazeScore * 0.12 + killScore * 0.12, 0, 1);
+    const runSkill = clamp(avgSkill * 0.55 + survival * 0.25 + comboScore * 0.10 + (victory ? 0.10 : 0), 0, 1);
     const telemetryPaused = this.telemetry.autopilotActive;
 
-    // Historical skill EWMA with alpha = 0.25 (paused if the run ends under autopilot control).
-    if (!telemetryPaused) {
+    if (!telemetryPaused && !this.profile.lockedCurve) {
       p.historicalSkillEWMA = clamp(p.historicalSkillEWMA * (1 - EWMA_HISTORY_ALPHA) + runSkill * EWMA_HISTORY_ALPHA, 0, 1);
-      // Tuning bias iterates toward player mastery while bounded by [-0.12, +0.12]
-      if (!this.profile.lockedCurve) {
-        const drift = (runSkill - 0.5) * 0.05 + (victory ? 0.015 : -0.02);
-        p.tuningBias = clamp(p.tuningBias + drift, -0.12, 0.12);
+      const drift = (runSkill - 0.5) * 0.05 + (victory ? 0.015 : -0.02);
+      p.tuningBias = clamp(p.tuningBias + drift, -0.12, 0.12);
+      if (victory) {
+        p.clearStreak += 1;
+        p.failStreak = 0;
       } else {
-        p.tuningBias = 0;
+        p.failStreak += 1;
+        p.clearStreak = 0;
+      }
+      if (!(victory && this.stageClearedRecorded)) {
+        const hitScore = clamp((this.telemetry.damageEvents - this.runDamageStart) / 16, 0, 1);
+        const danger = clamp(this.tension * 0.55 + (victory ? 0.10 : 0.35) + hitScore * 0.35, 0, 1);
+        this.recordStageDanger(stageId, danger, !victory);
+      }
+    } else if (this.profile.lockedCurve) {
+      p.tuningBias = 0;
+    }
+
+    // weaponPreference 改用占比 EWMA（带下限 0.25），永不锁死武器颜色
+    const totalSamples = this.lastSampleWeapons[0] + this.lastSampleWeapons[1] + this.lastSampleWeapons[2];
+    if (totalSamples > 0) {
+      for (let i = 0; i < 3; i++) {
+        const w = WEAPON_TYPES[i];
+        const share = (this.lastSampleWeapons[i] / totalSamples) * 3.0;
+        p.weaponPreference[w] = clamp(p.weaponPreference[w] * 0.72 + share * 0.28, 0.25, 2.5);
       }
     }
-    if (victory) {
-      p.clearStreak += 1;
-      p.failStreak = 0;
-    } else {
-      p.failStreak += 1;
-      p.clearStreak = 0;
-    }
-
-    // Weapon preference from sampled weapon usage (weighted with upgrades)
-    for (let i = 0; i < 3; i++) {
-      const w = WEAPON_TYPES[i];
-      p.weaponPreference[w] += this.lastSampleWeapons[i] * 0.5 + (this.telemetry.weaponType === w ? 0.5 : 0);
-    }
-
-    const danger = clamp(this.tension * 0.6 + (victory ? 0.1 : 0.55) + (this.telemetry.damageEvents - this.runDamageStart) * 0.06, 0, 1);
-    this.recordStageDanger(stageId, danger, !victory);
 
     this.profile.generation += 1;
     this.saveProfile();
@@ -1024,12 +1104,17 @@ export class AIDirector {
   }
 
   onStageCleared(stageId: string): void {
+    if (this.stageClearedRecorded) return;
+    this.stageClearedRecorded = true;
+    this.clearedStageActs += this.actNumber;
+    if (this.profile.lockedCurve) return;
     const danger = clamp(this.tension * 0.5 + (this.stageDangerSample / Math.max(1, this.stageDangerRuns)) * 0.5, 0, 1);
     this.recordStageDanger(stageId, danger, false);
     this.saveProfile();
   }
 
   onBossDefeated(bossId: string): void {
+    if (this.profile.lockedCurve) return;
     const p = this.activeProfile();
     const entry = p.bossLethalityMap[bossId] ?? { lethality: 0.5, encounters: 0, kills: 0 };
     entry.encounters += 1;
@@ -1041,6 +1126,7 @@ export class AIDirector {
 
   /** Called when the player loses a run while the boss is still alive. */
   onBossFailed(bossId: string): void {
+    if (this.profile.lockedCurve) return;
     const p = this.activeProfile();
     const entry = p.bossLethalityMap[bossId] ?? { lethality: 0.5, encounters: 0, kills: 0 };
     entry.encounters += 1;
@@ -1068,19 +1154,25 @@ export class AIDirector {
   private resetV3State(keepPower: boolean): void {
     if (!keepPower) {
       this.playerPowerEstimate = 1;
+      this.basePlayerPowerEstimate = 1;
       this.telemetry.playerEstimatedDps = 1;
+      this.ttkIntegral = 0;
+    } else {
+      this.ttkIntegral *= 0.5;
     }
-    this.ttkIntegral = 0;
-    this.ttkPiTerm = 0;
+    this.ttkPiTerm = clamp(this.ttkIntegral, -0.55, 2.4);
     this.windowTtlSumMs = 0;
     this.windowTtlCount = 0;
     this.windowHeavyTtlSumMs = 0;
     this.windowHeavyTtlCount = 0;
+    this.windowEliteTtlSumMs = 0;
+    this.windowEliteTtlCount = 0;
     this.lastAvgTtlMs = -1;
     this.lastTargetTtlMs = TARGET_TTL_LIGHT_MS;
     this.lastLoggedPi = 0;
     this.stompScore = 0;
-    this.emptyScore = 0;
+    this.peakCombatScore = 0;
+    this.activeEnemyBullets = 0;
     this.killBudgetAccum = 0;
     this.killBudgetWindowStart = 0;
     this.tensionPeakSinceRelax = 0;
@@ -1090,6 +1182,7 @@ export class AIDirector {
     this.lastZoneAtMs = -1;
     this.tactic = 'NONE';
     this.tacticNextAt = 0;
+    this.rewardTacticHoldUntilMs = 0;
     this.overdriveFlashMs = 0;
     this.copilotFlashMs = 0;
     this.rewardWaveRequest = '';
@@ -1099,6 +1192,26 @@ export class AIDirector {
     this.telemetry.activeEnemyCount = 0;
     this.telemetry.bottomCampRatio = 0;
     this.telemetry.zoneBias = 0;
+  }
+
+  private consumePendingBias(context: 'nextAct' | 'finalBoss'): void {
+    if (!this.pendingBias) return;
+    this.actBiasChoice = this.pendingBias;
+    this.pendingBias = '';
+    const tag = context === 'finalBoss' ? '决战表态生效' : '表态生效';
+    this.pushLog(
+      this.actBiasChoice === 'lower'
+        ? `[${tag}：敌方强度 −15% · 补给上探 · 积分 ×0.85]`
+        : this.actBiasChoice === 'raise'
+          ? `[${tag}：高强度压迫 / 稀有卡上探 · 积分 ×1.35]`
+          : `[${tag}：沿用 AI 导演递归曲线 · 积分 ×1.0]`,
+    );
+  }
+
+  /** 选「迎战终极首领」前调用，使最后一次表态直接作用于终极 Boss。 */
+  applyFinalBossPreference(): void {
+    this.consumePendingBias('finalBoss');
+    this.recomputeModifiers();
   }
 
   /**
@@ -1112,19 +1225,9 @@ export class AIDirector {
     this.actsCompleted = this.actNumber - 1;
     this.pendingOneUps = 0;
     this.pendingAutopilot = 0;
-    // V2 #8: consume the stance the player picked after the previous act —
-    // it shapes exactly this act (enemy strength / loot / score / blitz / tiers).
-    if (this.pendingBias) {
-      this.actBiasChoice = this.pendingBias;
-      this.pendingBias = '';
-      this.pushLog(
-        this.actBiasChoice === 'lower'
-          ? '[表态生效：下一幕敌方强度 −15% · 补给上探 · 积分 ×0.85]'
-          : this.actBiasChoice === 'raise'
-            ? '[表态生效：突袭/强化阶梯/稀有卡上探 · 积分 ×1.35]'
-            : '[表态生效：沿用 AI 导演递归曲线 · 积分 ×1.0]',
-      );
-    }
+    // 注：每幕开始前 startMiniBoss() 已执行 clearRemainingEnemies() 清空杂兵
+    this.t3Active = 0;
+    this.consumePendingBias('nextAct');
     this.planBlitz();
     const caps = CATEGORY_CAPS[this.spec.id];
     const now = this.scene?.time.now ?? 0;
@@ -1139,10 +1242,11 @@ export class AIDirector {
       c.minuteBudget = caps[key].minuteBudget;
       c.minuteStartMs = now;
     }
+    this.recomputeModifiers();
     this.budget = this.budgetMax;
     if (this.actBiasChoice === 'lower') {
-      // "降低压力" also means richer supplies for the next act.
-      this.budget = Math.min(this.budgetMax + 80, this.budget + 42);
+      this.budgetOverflow = Math.min(80, this.budgetOverflow + 42);
+      this.budget = Math.min(this.budgetMax + this.budgetOverflow, this.budget + 42);
     }
     this.pushLog(`[ACT ${this.actNumber}${this.overtimeLevel > 0 ? ` · OT-${this.overtimeLevel} ×${(1 + 0.5 * this.overtimeLevel).toFixed(1)}` : ''} → 幕预算补满 · 1UP ${this.oneUpQuotaLeft}/${this.oneUpQuotaTotal} · 托管 ${this.autopilotQuotaLeft}/${this.autopilotQuotaTotal}]`);
   }
@@ -1181,36 +1285,39 @@ export class AIDirector {
   /* ---------------------------------------------------------------- */
 
   noteKill(weight = 1): void {
-    this.telemetry.kills += weight;
-    // V3: per-second intake cap — one-second mass slaying can no longer instantly
-    // flood the budget (the old +2.6×rewardMult per kill snowballed at 10+ kills/s).
+    const w = Math.max(0.1, weight);
+    this.telemetry.kills += w;
     const now = this.scene?.time.now ?? 0;
     if (now - this.killBudgetWindowStart >= 1000) {
       this.killBudgetWindowStart = now;
       this.killBudgetAccum = 0;
     }
-    const gain = 2.6 * this.modifiers.rewardMult;
+    // 预算入账倍率封顶 1.5，使预算限流与高倍率 RELAX 掉落奖励解耦
+    const gain = 2.2 * Math.min(2, w) * Math.min(1.5, this.modifiers.rewardMult);
     const used = Math.min(gain, Math.max(0, KILL_BUDGET_PER_SEC - this.killBudgetAccum));
     this.killBudgetAccum += used;
-    this.budget = Math.min(this.budgetMax, this.budget + used);
+    this.budget = Math.min(this.budgetMax + this.budgetOverflow, this.budget + used);
   }
 
   /**
    * V3: records real survival time from "entered the arena (damage unlocked)"
-   * to "destroyed", split by mob vs heavy/elite class — the heart of the TTK
+   * to "destroyed", split by mob / heavy / elite class — the heart of the TTK
    * closed-loop controller.
    */
-  noteEnemyTtl(ttlMs: number, heavy: boolean): void {
+  noteEnemyTtl(ttlMs: number, heavy: boolean, isElite = false): void {
     if (!Number.isFinite(ttlMs) || ttlMs < 0 || ttlMs > 60000) return;
     this.telemetry.enemyTtlSumMs += ttlMs;
     this.telemetry.enemyTtlCount += 1;
-    if (heavy) {
+    if (heavy && !isElite) {
       this.telemetry.heavyTtlSumMs += ttlMs;
       this.telemetry.heavyTtlCount += 1;
     }
     this.windowTtlSumMs += ttlMs;
     this.windowTtlCount += 1;
-    if (heavy) {
+    if (isElite) {
+      this.windowEliteTtlSumMs += ttlMs;
+      this.windowEliteTtlCount += 1;
+    } else if (heavy) {
       this.windowHeavyTtlSumMs += ttlMs;
       this.windowHeavyTtlCount += 1;
     }
@@ -1264,8 +1371,7 @@ export class AIDirector {
     this.telemetry.damageEvents += 1;
     this.damageTimes[this.damageCursor] = nowMs;
     this.damageCursor = (this.damageCursor + 1) % this.damageTimes.length;
-    this.damageTotal += 1;
-    this.stageDangerSample += 0.25;
+    this.stageDangerSample = Math.min(this.stageDangerRuns * 4, this.stageDangerSample + 0.25);
     this.tension = clamp(this.tension + 0.18, 0, 1);
   }
 
@@ -1278,6 +1384,7 @@ export class AIDirector {
     autopilotActive = false, copilotActive = false,
     playerPower = 1, activeEnemyCount = 0, emptyScreenMs = 0,
     playerX = -1, playerY = -1,
+    activeEnemyBullets = 0, basePlayerPower = -1,
   ): void {
     const t = this.telemetry;
     t.lives = lives;
@@ -1287,6 +1394,7 @@ export class AIDirector {
     t.weaponType = weaponType;
     t.powerBoost = powerBoost;
     t.combo = combo;
+    if (combo > t.maxCombo) t.maxCombo = combo;
     t.comboActive = comboActive;
     t.bossActive = bossActive;
     t.bossHpRatio = bossHpRatio;
@@ -1299,8 +1407,13 @@ export class AIDirector {
       t.playerEstimatedDps = playerPower;
       this.playerPowerEstimate = clamp(playerPower, 0.35, 24);
     }
+    this.basePlayerPowerEstimate = basePlayerPower > 0
+      ? clamp(basePlayerPower, 0.35, 24)
+      : this.playerPowerEstimate;
     t.activeEnemyCount = activeEnemyCount;
     t.emptyScreenMs = emptyScreenMs;
+    this.activeEnemyBullets = Math.max(0, activeEnemyBullets);
+
     if (playerX >= 0 && !autopilotActive) {
       const dtMs = this.lastZoneAtMs < 0 ? 0 : clamp(nowMs - this.lastZoneAtMs, 0, 250);
       this.lastZoneAtMs = nowMs;
@@ -1328,14 +1441,16 @@ export class AIDirector {
   private sample(): void {
     if (!this.runActive || !this.scene) return;
     const now = this.scene.time.now;
+    const deltaMs = this.lastSampleAt < 0 ? SAMPLE_MS : clamp(now - this.lastSampleAt, 250, 6000);
+    this.lastSampleAt = now;
+    const dt = deltaMs / 1000;
     const t = this.telemetry;
-    const dt = SAMPLE_MS / 1000;
     const spec = this.spec;
 
-    // 0. V3 closed-loop TTK processing (fresh stompScore before skill scoring)
+    // 0. V3 TTK 闭环（Boss 战自动冻结小怪积分）
     this.processTtkWindow();
 
-    // 1. Telemetry normalization (kills/sec, combo ratio, graze/sec, safety, resources, boss DPS)
+    // 1. 遥测归一化
     const killRate = Math.max(0, t.kills - this.lastSampleKills) / dt;
     this.lastSampleKills = t.kills;
     const grazeRate = Math.max(0, t.graze - this.lastSampleGraze) / dt;
@@ -1343,9 +1458,8 @@ export class AIDirector {
     const recentHits = this.recentDamageCount(now);
     const telemetryPaused = t.autopilotActive;
 
-    // V3: OVERDRIVE / copilot "just fired up" flash decay + position hot-zone ratios
-    this.overdriveFlashMs = Math.max(0, this.overdriveFlashMs - SAMPLE_MS);
-    this.copilotFlashMs = Math.max(0, this.copilotFlashMs - SAMPLE_MS);
+    this.overdriveFlashMs = Math.max(0, this.overdriveFlashMs - deltaMs);
+    this.copilotFlashMs = Math.max(0, this.copilotFlashMs - deltaMs);
     const zoneWin = Math.max(1, this.zoneWindowMs);
     const bottomRatio = this.bottomCampMs / zoneWin;
     const leftRatio = this.zoneMs[0] / zoneWin;
@@ -1353,12 +1467,19 @@ export class AIDirector {
     const rightRatio = this.zoneMs[2] / zoneWin;
     t.bottomCampRatio = clamp(bottomRatio, 0, 1);
     t.zoneBias = clamp(rightRatio - leftRatio, -1, 1);
-    this.emptyScore = clamp(t.emptyScreenMs / 2500, 0, 1);
+
+    const bulletDensity = clamp(this.activeEnemyBullets / Math.max(1, this.enemyBulletCap * 0.55), 0, 1);
+    const combatLoad = clamp(
+      0.40 * clamp(t.activeEnemyCount / 6, 0, 1)
+      + 0.35 * bulletDensity
+      + 0.25 * clamp(grazeRate / 2.5 + killRate / 4.0, 0, 1),
+      0, 1,
+    );
+    if (this.phase === 'PEAK') {
+      this.peakCombatScore = Math.max(this.peakCombatScore, combatLoad);
+    }
 
     if (!telemetryPaused) {
-      // V3: kill-rate reference ceiling scales with act number / overtime / troop
-      // density — clearing a dense late-act swarm no longer reads the same as
-      // clearing a 3-scout warmup line.
       const killCap = clamp(
         1.8 + 0.35 * (this.actNumber - 1) + 0.45 * Math.min(4, this.overtimeLevel)
           + 1.2 * (this.modifiers.spawnRateMult - 1),
@@ -1366,19 +1487,33 @@ export class AIDirector {
       );
       const killScore = clamp(killRate / killCap, 0, 1);
       const comboRatio = clamp(t.combo / 18, 0, 1) * (t.comboActive ? 1 : 0.55);
-      // V3: enemies dying faster than the target TTK makes grazeRate ≈ 0 a STOMP
-      // signature, not a skill deficit — score the high-control read instead of
-      // punishing the player for over-killing.
       const grazeScore = Math.max(clamp(grazeRate / 3.0, 0, 1), this.stompScore * 0.9);
       const safetyScore = clamp(1 - recentHits / 4, 0, 1);
-      const resourceScore = clamp((t.lives / Math.max(1, spec.lives)) * 0.55 + (t.bombs / Math.max(1, spec.bombs)) * 0.25 + (t.weaponLevel / 6) * 0.20, 0, 1);
+      const resourceScore = clamp(
+        (t.lives / Math.max(1, spec.lives)) * 0.55
+        + (t.bombs / Math.max(1, spec.bombs)) * 0.25
+        + (t.weaponLevel / 6) * 0.20,
+        0, 1,
+      );
       const bossDps = t.bossActive
         ? clamp((1 - t.bossHpRatio) / Math.max(0.25, t.bossElapsedMs / Math.max(1, t.expectedBossMs)), 0, 1.25)
         : 0.5;
 
-      const rawSkill = 0.24 * killScore + 0.20 * comboRatio + 0.16 * grazeScore
-        + 0.18 * safetyScore + 0.12 * resourceScore + 0.10 * clamp(bossDps, 0, 1);
-      this.liveSkill = clamp(this.liveSkill + (rawSkill - this.liveSkill) * EWMA_LIVE_ALPHA, 0, 1);
+      if (t.bossActive) {
+        const bossRawSkill = 0.34 * clamp(bossDps, 0, 1)
+          + 0.22 * safetyScore
+          + 0.18 * grazeScore
+          + 0.14 * comboRatio
+          + 0.12 * resourceScore;
+        this.liveSkill = clamp(this.liveSkill + (bossRawSkill - this.liveSkill) * EWMA_LIVE_ALPHA, 0, 1);
+      } else if (!(t.activeEnemyCount === 0 && t.emptyScreenMs > 800)) {
+        const rawSkill = 0.24 * killScore + 0.20 * comboRatio + 0.16 * grazeScore
+          + 0.18 * safetyScore + 0.12 * resourceScore + 0.10 * clamp(bossDps, 0, 1);
+        this.liveSkill = clamp(this.liveSkill + (rawSkill - this.liveSkill) * EWMA_LIVE_ALPHA, 0, 1);
+      }
+
+      this.skillSum += this.liveSkill;
+      this.skillSamples += 1;
 
       const tensionRaw = clamp(
         0.16 + 0.32 * (1 - safetyScore) + 0.20 * (1 - resourceScore)
@@ -1388,97 +1523,117 @@ export class AIDirector {
       );
       this.tension = clamp(this.tension + (tensionRaw - this.tension) * EWMA_TENSION_ALPHA, 0, 1);
 
-      // Weapon usage sampling for outer profile
       const wi = t.weaponType === 'red' ? 0 : t.weaponType === 'blue' ? 1 : 2;
       this.lastSampleWeapons[wi] += 1;
-      this.sampleCount += 1;
     }
 
-    // 2. Pity timers & loot budget replenishment
-    this.sinceUpgradeMs += SAMPLE_MS;
-    this.sinceSustainMs += SAMPLE_MS;
-    this.sinceSupportMs += SAMPLE_MS;
-    this.rescueDropCooldown = Math.max(0, this.rescueDropCooldown - SAMPLE_MS);
+    // 2. 保底计时 & 预算补充
+    this.sinceUpgradeMs += deltaMs;
+    this.sinceSustainMs += deltaMs;
+    this.sinceSupportMs += deltaMs;
+    this.rescueDropCooldown = Math.max(0, this.rescueDropCooldown - deltaMs);
     this.budgetMax = 120 * this.modifiers.rewardMult;
-    this.budget = Math.min(this.budgetMax, this.budget + (this.phase === 'RELAX' ? 11 : 4.5) * this.modifiers.rewardMult);
+    this.budgetOverflow = Math.max(0, this.budgetOverflow - 4);
+    this.budget = Math.min(
+      this.budgetMax + this.budgetOverflow,
+      this.budget + (this.phase === 'RELAX' ? 11 : 4.5) * this.modifiers.rewardMult,
+    );
 
-    // 3. FlowPhase state machine & minute budget windows
+    // 3. FlowPhase 状态机（先更新峰值，再执行 RELAX 切换与门控判断）
+    this.tensionPeakSinceRelax = Math.max(this.tensionPeakSinceRelax, this.tension);
     this.lastPhaseBeforeSample = this.phase;
-    this.phaseRemainingMs -= SAMPLE_MS;
+    this.phaseRemainingMs -= deltaMs;
     this.updateFlowPhase(now, recentHits);
     this.refreshMinuteWindows(now);
     if (this.phase === 'RELAX' && this.lastPhaseBeforeSample !== 'RELAX') {
-      // V3: the loot shower only fires after a REAL pressure peak — empty-screen
-      // mop-up phases no longer hand out free reward rains.
-      if (this.tensionPeakSinceRelax >= RELAX_SHOWER_PEAK_THRESHOLD) {
+      const hadRealPeak = this.tensionPeakSinceRelax >= RELAX_SHOWER_PEAK_THRESHOLD
+        || this.peakCombatScore >= 0.45;
+      if (hadRealPeak) {
         this.relaxShowerPending = true;
-        this.pushLog(`[赏金期开启：真实高压峰值 ${this.tensionPeakSinceRelax.toFixed(2)} → 战利品雨放行]`);
+        this.pushLog(`[赏金期开启：高压峰值 ${Math.max(this.tensionPeakSinceRelax, this.peakCombatScore).toFixed(2)} → 战利品雨放行]`);
       } else {
         this.pushLog('[赏金期开启：空屏割草无真实高压 → 跳过战利品雨]');
       }
       this.tensionPeakSinceRelax = 0;
-    } else {
-      this.tensionPeakSinceRelax = Math.max(this.tensionPeakSinceRelax, this.tension);
+      this.peakCombatScore = 0;
     }
 
-    // 4. Recompute adaptive global intensity + modifiers (V3 PI closed loop inside)
+    // 4. 更新自适应强度与全部乘区
     this.intensity = this.computeIntensity();
     this.recomputeModifiers();
 
-    // 5. V3 dynamic tactical counter (every 8~12s) + reward-wave requests
+    // 5. V3 动态反制战术评估
     this.evaluateTactic(now, bottomRatio, centerRatio, leftRatio + rightRatio);
   }
 
   /**
-   * V3: consumes the 2s TTK window → stomp/empty scoring + PI update.
+   * V3: consumes the 2s TTK window → stomp scoring + PI update.
    * err > 0 means enemies die FASTER than the target TTK (raise meatiness);
    * err < 0 means the player is struggling (soften).
    */
   private processTtkWindow(): void {
     const n = this.windowTtlCount;
-    if (n > 0) {
+    if (n > 0 && !this.telemetry.bossActive) {
       const heavyShare = clamp(this.windowHeavyTtlCount / n, 0, 1);
+      const eliteShare = clamp(this.windowEliteTtlCount / n, 0, 1);
+      const lightShare = Math.max(0, 1 - heavyShare - eliteShare);
       const diffT = this.spec.id === 'easy' ? 1.1 : this.spec.id === 'hard' ? 0.9 : 1;
-      const target = (TARGET_TTL_LIGHT_MS * (1 - heavyShare) + TARGET_TTL_HEAVY_MS * heavyShare) * diffT;
+      const target = (
+        TARGET_TTL_LIGHT_MS * lightShare
+        + TARGET_TTL_HEAVY_MS * heavyShare
+        + TARGET_TTL_ELITE_MS * eliteShare
+      ) * diffT;
       const avg = this.windowTtlSumMs / n;
-      const err = (target - avg) / target;
+
+      const err = clamp((target - avg) / Math.max(target, avg), -1, 1);
       if (n >= TTK_MIN_SAMPLES && Math.abs(err) > PI_ERROR_DEADBAND) {
-        this.ttkIntegral = clamp(this.ttkIntegral + err * PI_INTEGRAL_GAIN, -0.6, 1.8);
+        const candidateIntegral = clamp(this.ttkIntegral + err * PI_INTEGRAL_GAIN, -0.6, 1.8);
+        const candidatePi = clamp(0.40 * err + candidateIntegral, -0.55, 2.4);
+        const previewHp = this.hpMultPreviewWith(candidatePi);
+        const satHigh = previewHp >= this.spec.hpClamp[1] && err > 0;
+        const satLow = previewHp <= this.spec.hpClamp[0] && err < 0;
+        if (!satHigh && !satLow) {
+          this.ttkIntegral = candidateIntegral;
+        }
       }
       this.ttkPiTerm = clamp(0.40 * err + this.ttkIntegral, -0.55, 2.4);
       this.lastAvgTtlMs = avg;
       this.lastTargetTtlMs = target;
-      // Explainable decision log when the PI dial materially moves.
+
       if (this.ttkPiTerm - this.lastLoggedPi > 0.28 && avg < target * 0.75) {
-        this.pushLog(`[TTK ${(avg / 1000).toFixed(2)}s 过快 → 敌机肉度抬升 ×${this.hpMultPreview().toFixed(1)}]`);
+        this.pushLog(`[TTK ${(avg / 1000).toFixed(2)}s 过快 → 敌机肉度抬升 ×${this.hpMultPreviewWith(this.ttkPiTerm).toFixed(1)}]`);
         this.lastLoggedPi = this.ttkPiTerm;
       } else if (this.lastLoggedPi - this.ttkPiTerm > 0.3) {
-        this.pushLog(`[TTK ${(avg / 1000).toFixed(2)}s 偏慢 → 敌机肉度回调 ×${this.hpMultPreview().toFixed(1)}]`);
+        this.pushLog(`[TTK ${(avg / 1000).toFixed(2)}s 偏慢 → 敌机肉度回调 ×${this.hpMultPreviewWith(this.ttkPiTerm).toFixed(1)}]`);
         this.lastLoggedPi = this.ttkPiTerm;
       }
-      this.stompScore = clamp(1 - avg / (target * 1.4), 0, 1);
+
+      this.stompScore = avg < target * 0.90
+        ? clamp((target * 0.90 - avg) / (target * 0.65), 0, 1)
+        : 0;
     } else {
-      // No fresh kills this window: relax the stomp read, keep the PI converged.
       this.stompScore = Math.max(0, this.stompScore - 0.2);
     }
     this.windowTtlSumMs = 0;
     this.windowTtlCount = 0;
     this.windowHeavyTtlSumMs = 0;
     this.windowHeavyTtlCount = 0;
+    this.windowEliteTtlSumMs = 0;
+    this.windowEliteTtlCount = 0;
   }
 
-  /** V3: what enemyHpMult the current PI + power state converges to (for logs). */
-  private hpMultPreview(): number {
+  private hpMultPreviewWith(piTerm: number): number {
     const base = this.phase === 'RESCUE' ? RESCUE_SPEC : PHASE_SPECS[this.phase];
     const powerK = Math.pow(clamp(this.playerPowerEstimate, 0.35, 24), 0.72);
-    const raw = base.enemyHp * powerK * (1 + this.ttkPiTerm) * (0.92 + 0.08 * this.intensity);
-    return clamp(raw, this.spec.hpClamp[0], this.spec.hpClamp[1]);
+    const biasStrength = this.actBiasChoice === 'lower' ? 0.85 : this.actBiasChoice === 'raise' ? 1.07 : 1;
+    return base.enemyHp * powerK * (1 + 0.04 * Math.min(6, this.overtimeLevel)) * biasStrength
+      * (1 + piTerm) * (0.92 + 0.08 * this.intensity);
   }
 
   /** V3: concurrent T3 (重装强化) ceiling scales with player power + live skill. */
   private t3ActiveCap(): number {
     const d = this.spec.id;
-    const pk = clamp((this.playerPowerEstimate - 1) / 9, 0, 1);
+    const pk = clamp((this.playerPowerEstimate - 1) / 18, 0, 1);
     const sk = clamp((this.liveSkill - 0.45) / 0.45, 0, 1);
     const k = clamp(0.5 * pk + 0.5 * sk, 0, 1);
     const base = d === 'easy' ? 2 : d === 'hard' ? 4 : 3;
@@ -1488,39 +1643,33 @@ export class AIDirector {
 
   /** V3: every 8~12s re-reads the player's behaviour and flips the counter-tactic. */
   private evaluateTactic(now: number, bottomRatio: number, centerRatio: number, sideRatio: number): void {
-    if (now < this.tacticNextAt) {
-      this.maybeRequestRewardWave(now);
+    this.maybeRequestRewardWave(now);
+    if (now < this.rewardTacticHoldUntilMs) {
+      this.tactic = 'REWARD_WAVE';
       return;
     }
-    this.tacticNextAt = now + 8000 + Math.random() * 4000;
+    if (now < this.tacticNextAt) return;
+    this.tacticNextAt = now + 8000 + this.rng() * 4000;
+
     const t = this.telemetry;
     let next: CounterTactic = 'NONE';
-    if (this.overdriveFlashMs > 0 || this.copilotFlashMs > 0) {
-      // 玩家刚开启 OVERDRIVE / AI_COPILOT：不压制也不空屏，立刻补刷高价值赏金编队
-      next = 'REWARD_WAVE';
-    } else if (bottomRatio >= 0.5 && centerRatio >= 0.45 && sideRatio < 0.42) {
-      // 长期缩在中路底部 → 左右侧翼/斜角俯冲编队逼活跃走位
+    const cornerCamp = bottomRatio >= 0.56 && (centerRatio >= 0.42 || Math.abs(t.zoneBias) >= 0.45);
+    if (cornerCamp || (bottomRatio >= 0.50 && sideRatio < 0.42)) {
       next = 'FLANK_RAID';
     } else if (t.weaponType === 'blue') {
-      // 直线穿透激光扫场 → 横向高速散开编队，让直穿炮不再一穿五
+      // 电弧激光 Lv.1 起即为直线贯穿光束 → 整段等级都切入敏捷散开编队
       next = 'AGILE_SWEEP';
     } else if (t.weaponType === 'purple' || (t.weaponType === 'red' && t.weaponLevel >= 4)) {
-      // 紫电追踪 / 宽散弹割草 → 提升护盾重甲舰/地面堡垒比例，鼓励集火破盾
       next = 'ARMOR_WALL';
-    } else if (bottomRatio >= 0.62) {
-      next = 'FLANK_RAID';
     }
+
     if (next !== this.tactic) {
       this.tactic = next;
       if (next === 'AGILE_SWEEP') this.pushLog('[识别直线激光割草 → 切入敏捷散开编队]');
-      else if (next === 'FLANK_RAID') this.pushLog('[识别中路底部蹲守 → 切入侧翼反蹲编队]');
+      else if (next === 'FLANK_RAID') this.pushLog('[识别底部蹲守 → 切入侧翼反蹲编队]');
       else if (next === 'ARMOR_WALL') this.pushLog('[识别追踪/宽散弹割草 → 提升重甲护盾编队]');
-      else if (next === 'REWARD_WAVE') this.pushLog('[爆发火力开启 → 补刷高价值赏金编队]');
       else this.pushLog('[反制解除 → 回归常规波次组合]');
     }
-    // Reward waves (celebration / dominating bounty) may fire inside any window.
-    this.maybeRequestRewardWave(now);
-    // Hot-zone window resets for the next tactic period.
     this.zoneMs.fill(0);
     this.bottomCampMs = 0;
     this.zoneWindowMs = 0;
@@ -1534,10 +1683,12 @@ export class AIDirector {
       this.lastRewardWaveAt = now;
       this.overdriveFlashMs = 0;
       this.copilotFlashMs = 0;
+      this.tactic = 'REWARD_WAVE';
+      this.rewardTacticHoldUntilMs = now + 8000;
+      this.pushLog('[爆发火力开启 → 补刷高价值赏金编队]');
       return;
     }
-    // 碾压态：少送狂暴，改为刷出赏金精英反制波让爆发火力有的放矢
-    if (this.liveSkill > 0.80 && this.telemetry.weaponLevel >= 5 && this.stompScore > 0.6 && Math.random() < 0.30) {
+    if (this.liveSkill > 0.80 && this.telemetry.weaponLevel >= 5 && this.stompScore > 0.6 && this.rng() < 0.30) {
       this.rewardWaveRequest = 'bounty';
       this.lastRewardWaveAt = now;
     }
@@ -1566,14 +1717,14 @@ export class AIDirector {
   }
 
   private updateFlowPhase(now: number, recentHits: number): void {
-    const inDanger = this.telemetry.lives <= 1 && recentHits >= 2;
+    const inDanger = this.isLowLife() && recentHits >= 2;
     const rescueAllowed = this.rescueUsedThisStage < this.spec.rescueMaxPerStage
       && now - this.lastRescueAt >= this.spec.rescueCooldownMs;
 
     if (this.phase === 'RESCUE') {
       if (this.phaseRemainingMs <= 0) {
         this.phase = this.phaseBeforeRescue;
-        this.phaseRemainingMs = 8000;
+        this.phaseRemainingMs = this.phaseBeforeRescueRemainingMs;
         this.pushLog('[救场结束 -> 恢复战场节奏]');
       }
       return;
@@ -1581,9 +1732,10 @@ export class AIDirector {
 
     if (inDanger && rescueAllowed) {
       this.phaseBeforeRescue = this.phase;
+      this.phaseBeforeRescueRemainingMs = Math.max(4000, this.phaseRemainingMs);
       if (this.phase === 'RELAX') this.relaxShowerPending = false;
       this.phase = 'RESCUE';
-      this.phaseRemainingMs = 4000 + Math.random() * 2000;
+      this.phaseRemainingMs = 4000 + this.rng() * 2000;
       this.rescueUsedThisStage += 1;
       this.lastRescueAt = now;
       this.sinceSupportMs = 0;
@@ -1595,16 +1747,17 @@ export class AIDirector {
     if (this.phase === 'BUILD_UP') {
       this.phase = 'PEAK';
       const scale = this.stageDangerWarned ? 0.85 : 1;
-      this.phaseRemainingMs = (8000 + Math.random() * 6000) * scale;
+      this.phaseRemainingMs = (8000 + this.rng() * 6000) * scale;
       this.pushLog('[蓄势完成 -> 切入 PEAK 精英压制]');
     } else if (this.phase === 'PEAK') {
       this.phase = 'RELAX';
-      this.phaseRemainingMs = 5000 + Math.random() * 3000;
-      this.budget = Math.min(this.budgetMax + 60, this.budget + 36);
+      this.phaseRemainingMs = 5000 + this.rng() * 3000;
+      this.budgetOverflow = Math.min(60, this.budgetOverflow + 36);
+      this.budget = Math.min(this.budgetMax + this.budgetOverflow, this.budget + 36);
       this.pushLog('[PEAK 结束 -> 切入 RELAX 赏金期]');
     } else {
       this.phase = 'BUILD_UP';
-      this.phaseRemainingMs = 12000 + Math.random() * 8000;
+      this.phaseRemainingMs = 12000 + this.rng() * 8000;
       this.relaxShowerPending = false;
       this.pushLog('[赏金期结束 -> 恢复 BUILD_UP 施压]');
     }
@@ -1652,32 +1805,24 @@ export class AIDirector {
       2.2,
     );
 
-    // ---- V2 #5: AI-controlled buff persistence ----
+    // V2 #5：全部采用平滑插值，并改用比例低血量 isLowLife()
     const t = this.telemetry;
-    const frustrated = this.phase === 'RESCUE' || this.tension > 0.62 || t.lives <= 1;
-    const dominating = this.liveSkill > 0.80 && t.weaponLevel >= 5;
-    m.buffDurationMult = frustrated
-      ? clamp(1.15 + 0.15 * clamp((this.tension - 0.5) / 0.5, 0, 1), 1.15, 1.30)
-      : dominating
-        ? clamp(0.90 - 0.12 * clamp((this.liveSkill - 0.80) / 0.20, 0, 1), 0.78, 0.90)
-        : 1;
+    const inLowLife = this.isLowLife();
+    const frustratedK = this.phase === 'RESCUE' ? 1
+      : clamp((this.tension - 0.50) / 0.25, 0, 1) * (inLowLife ? 1 : 0.70);
+    const dominatingK = clamp((this.liveSkill - 0.70) / 0.25, 0, 1) * (t.weaponLevel >= 5 ? 1 : 0.40);
+    const biasDur = this.actBiasChoice === 'lower' ? 1.06 : this.actBiasChoice === 'raise' ? 0.94 : 1;
+    m.buffDurationMult = clamp((1 + 0.26 * frustratedK - 0.18 * dominatingK) * biasDur, 0.78, 1.30);
 
-    // ---- V2 #5: AI-controlled enemy missile homing + aim scatter ----
-    const struggling = this.phase === 'RESCUE' || spec.id === 'easy' || this.liveSkill < 0.42 || t.lives <= 1;
-    const cruising = this.liveSkill > 0.72 && (this.phase === 'PEAK' || spec.id === 'hard');
-    if (struggling) {
-      // 险象环生的擦弹体验：导弹转弯更慢、瞄准自带 ±10°~18° 散偏，但绝不保证命中。
-      const k = clamp(this.liveSkill / 0.42, 0, 1);
-      m.enemyMissileTurnRateMult = 0.55 + 0.20 * k;
-      m.aimScatterDeg = 18 - 8 * k;
-    } else if (cruising) {
-      // 游刃有余：转弯加速、散偏收敛，但上限仍被 ENEMY_MISSILE_MAX_TURN 卡死。
-      const k = clamp((this.liveSkill - 0.72) / 0.28, 0, 1);
-      m.enemyMissileTurnRateMult = clamp(1.0 + 0.35 * k, 1.0, 1.35);
-      m.aimScatterDeg = clamp(5 - 3 * k, 2, 5);
+    if (this.phase === 'RESCUE' || spec.id === 'easy' || inLowLife) {
+      const k = clamp(this.liveSkill / 0.55, 0, 1);
+      m.enemyMissileTurnRateMult = 0.55 + 0.22 * k;
+      m.aimScatterDeg = 18 - 7 * k;
     } else {
-      m.enemyMissileTurnRateMult = 0.85;
-      m.aimScatterDeg = 7;
+      const k = clamp((this.liveSkill - 0.35) / 0.65, 0, 1);
+      const peakBoost = this.phase === 'PEAK' || spec.id === 'hard' ? 0.14 : 0;
+      m.enemyMissileTurnRateMult = clamp(0.72 + 0.50 * k + peakBoost, 0.55, 1.35);
+      m.aimScatterDeg = clamp(12 - 10 * k - (this.phase === 'PEAK' ? 1 : 0), 2, 18);
     }
     if (this.actBiasChoice === 'raise') m.aimScatterDeg = clamp(m.aimScatterDeg - 1, 2, 18);
     else if (this.actBiasChoice === 'lower') m.aimScatterDeg = clamp(m.aimScatterDeg + 2, 2, 18);
@@ -1697,32 +1842,26 @@ export class AIDirector {
     const art = this.artillery;
     const specId = this.spec.id;
     const skill = clamp(this.liveSkill, 0, 1);
-    const t = this.telemetry;
-    const struggling = this.phase === 'RESCUE' || t.lives <= 1;
+    const struggling = this.phase === 'RESCUE' || this.isLowLife();
     const raise = this.actBiasChoice === 'raise';
     const lower = this.actBiasChoice === 'lower';
 
-    // --- persistence: HP envelope per difficulty (V3: bossHpMult follows
-    // playerPower^0.68 so endgame bosses stay epic against god builds — never a
-    // 3-second melt, never a 2-minute scrape) ---
-    const powerBoss = Math.pow(clamp(this.playerPowerEstimate, 0.35, 24), 0.68);
+    // 使用不含临时 OVERDRIVE/临时支援的稳态基线功率
+    const powerBoss = Math.pow(clamp(this.basePlayerPowerEstimate, 0.35, 24), 0.68);
     const hpBase = (specId === 'easy' ? 0.86 : specId === 'hard' ? 1.0 : 0.92)
       * (0.82 + 0.18 * skill) * powerBoss;
     let hp = hpBase * (raise ? 1.1 : lower ? 0.87 : 1);
     if (struggling) hp *= 0.85;
     art.bossHpMult = clamp(hp, this.spec.bossHpClamp[0], this.spec.bossHpClamp[1]);
 
-    // --- armour / shield regeneration at phase transitions (dominators only) ---
     let regen = clamp((skill - 0.6) * 0.11, 0, 0.05) * (raise ? 1.35 : lower ? 0.5 : 1);
     if (struggling) regen = 0;
-    art.bossRegenFrac = regen;
+    art.bossRegenFrac = Math.min(0.06, regen);
 
-    // --- phase pacing: quicker re-engagement for dominators ---
     let pace = clamp(1.14 - 0.22 * skill, 0.85, 1.18) * (raise ? 0.9 : lower ? 1.1 : 1);
     if (struggling) pace = Math.min(1.2, pace * 1.12);
     art.phasePaceMult = clamp(pace, 0.82, 1.24);
 
-    // --- trajectory shaping ---
     const stanceAmp = raise ? 1.1 : lower ? 0.86 : 1;
     art.sineAmpMult = clamp((0.9 + 0.28 * skill) * stanceAmp, 0.7, 1.4);
     art.sineFreqMult = clamp((0.88 + 0.24 * skill) * (raise ? 1.06 : lower ? 0.92 : 1), 0.72, 1.34);
@@ -1814,8 +1953,8 @@ export class AIDirector {
       second -= 0.25;
     }
     let n = 0;
-    if (Math.random() < clamp(first, 0.15, 0.98)) n += 1;
-    if (n > 0 && Math.random() < clamp(second, 0.05, 0.9)) n += 1;
+    if (this.rng() < clamp(first, 0.15, 0.98)) n += 1;
+    if (n > 0 && this.rng() < clamp(second, 0.05, 0.9)) n += 1;
     this.blitzPlanned = n;
     this.blitzTriggered = 0;
   }
@@ -1855,8 +1994,14 @@ export class AIDirector {
     }
     t2 = clamp(t2, 0, 0.75);
     t3 = clamp(t3, 0, 0.35);
+    const tierCap = 0.85;
+    if (t2 + t3 > tierCap) {
+      const k = tierCap / (t2 + t3);
+      t2 *= k;
+      t3 *= k;
+    }
     let tier: 1 | 2 | 3 = 1;
-    const r = Math.random();
+    const r = this.rng();
     if (r < t3) tier = 3;
     else if (r < t3 + t2) tier = 2;
     if (tier < minTier) tier = minTier;
@@ -1900,7 +2045,7 @@ export class AIDirector {
     if (this.actBiasChoice === 'raise') c += 0.12;
     if (this.actBiasChoice === 'lower') c *= 0.5;
     if (this.spec.id === 'easy') c *= 0.7;
-    return clamp(c, 0.08, 0.5);
+    return clamp(c, 0.08, 0.58);
   }
 
   /** Mini-boss carries a shield from act 2 / overtime / hard. */
@@ -1912,7 +2057,7 @@ export class AIDirector {
   rollElite(): boolean {
     this.eliteRolls += 1;
     if (this.eliteRolls % 2 === 0) return false; // avoid back-to-back elites
-    return Math.random() < this.modifiers.eliteChance;
+    return this.rng() < this.modifiers.eliteChance;
   }
 
   /* ---------------------------------------------------------------- */
@@ -1921,10 +2066,15 @@ export class AIDirector {
 
   private weightItems: LootKind[] = new Array<LootKind>(16);
   private weightValues = new Float64Array(16);
+  private weightCount = 0;
 
-  private canDrop(kind: LootKind, now: number): boolean {
-    const c = this.categories[ITEM_CATEGORY[kind]];
-    return now - c.lastMs >= c.cooldownMs && c.actBudget > 0 && c.minuteBudget > 0;
+  private canDrop(kind: LootKind, now: number, ignoreBudget = false): boolean {
+    const cat = ITEM_CATEGORY[kind];
+    const c = this.categories[cat];
+    if (now - c.lastMs < c.cooldownMs || c.actBudget <= 0 || c.minuteBudget <= 0) return false;
+    const alwaysIgnore = cat === 'oneUp' || cat === 'aiTactical';
+    if (!ignoreBudget && !alwaysIgnore && this.budget < this.dropCost(cat)) return false;
+    return true;
   }
 
   private commitDrop(kind: LootKind, now: number): void {
@@ -1939,7 +2089,9 @@ export class AIDirector {
     c.minuteBudget = Math.max(0, c.minuteBudget - 1);
     if (kind === 'ONE_UP') this.pendingOneUps += 1;
     if (kind === 'AI_AUTOPILOT') this.pendingAutopilot += 1;
-    this.budget = Math.max(0, this.budget - (cat === 'score' ? 6 : 22));
+    if (cat !== 'oneUp' && cat !== 'aiTactical') {
+      this.budget = Math.max(0, this.budget - this.dropCost(cat));
+    }
   }
 
   /** Called by LootSystem when the player picks up an item: applies full cooldown, pity reset and 1UP quota. */
@@ -1969,6 +2121,7 @@ export class AIDirector {
 
   /** Called by LootSystem when a pickup drifts off-screen uncollected. */
   noteLootMissed(kind: LootKind): void {
+    const cat = ITEM_CATEGORY[kind];
     if (kind === 'ONE_UP') {
       if (this.pendingOneUps <= 0) return;
       this.pendingOneUps -= 1;
@@ -1980,6 +2133,11 @@ export class AIDirector {
       this.pendingAutopilot -= 1;
       this.refundCategoryBudget('aiTactical');
       this.pushLog('[AI 托管芯片漏接 · 配额已退还]');
+      return;
+    }
+    if (kind !== 'MEDAL') {
+      this.refundCategoryBudget(cat);
+      this.budget = Math.min(this.budgetMax + this.budgetOverflow, this.budget + this.dropCost(cat));
     }
   }
 
@@ -2023,86 +2181,68 @@ export class AIDirector {
     const danger = state.recentDamageMs < 7000 || phase === 'RESCUE';
     const dominating = this.liveSkill > 0.80 && state.weaponLevel >= 5;
     const antiFarm = this.rescueDropCooldown > 0;
-    const pityWeapon = this.sinceUpgradeMs >= spec.upgradePityMs;
-    const pitySustain = this.sinceSustainMs >= spec.sustainPityMs;
+    const pityWeapon = this.sinceUpgradeMs >= spec.upgradePityMs && this.categories.weapon.actBudget > 0;
+    const pitySustain = this.sinceSustainMs >= spec.sustainPityMs && this.categories.sustain.actBudget > 0;
     const shower = this.relaxShowerPending || ctx.isElite || ctx.bossPart || ctx.bossKill
-      || (phase === 'RELAX' && Math.random() < 0.20);
+      || (phase === 'RELAX' && this.rng() < 0.20);
     this.relaxShowerPending = false;
     d.shower = shower;
 
-    // Always award medals in a shower / RELAX phase; otherwise modest chance
     if (shower) {
-      d.medals = 6 + Math.floor(Math.random() * 5); // 6~10 fan medals
-    } else if (phase === 'RELAX' || ctx.killValue >= 260 || Math.random() < 0.22 * this.modifiers.rewardMult) {
-      d.medals = phase === 'RELAX' ? 2 + Math.floor(Math.random() * 2) : 1;
+      d.medals = 6 + Math.floor(this.rng() * 5);
+    } else if (phase === 'RELAX' || ctx.killValue >= 260 || this.rng() < 0.22 * this.modifiers.rewardMult) {
+      d.medals = phase === 'RELAX' ? 2 + Math.floor(this.rng() * 2) : 1;
     }
     d.medalValue = MEDAL_VALUES[Math.min(4, state.medalChain)];
 
-    // Utility weights per candidate item
-    let n = 0;
-    const add = (kind: LootKind, w: number) => {
-      if (w > 0.001 && this.canDrop(kind, now)) {
-        this.weightItems[n] = kind;
-        this.weightValues[n] = w;
-        n += 1;
-      }
-    };
+    const ignoreBudget = ctx.isElite || ctx.bossPart || ctx.bossKill || shower || pityWeapon || pitySustain;
+    this.weightCount = 0;
+
     const weaponGap = Math.max(0, state.expectedWeaponLevel - state.weaponLevel);
     const sustainMult = (dominating ? 0.3 : 1) * (1 + failStreak * 0.12 + bossCaution * 0.45);
     const supportMult = antiFarm ? 0.35 : 1;
     const riskMult = 1 + clearStreak * 0.06;
 
-    add('CRYSTAL_WEAPON', (1.0 + weaponGap * 1.3 + (pityWeapon ? 2.4 : 0)) * (state.weaponLevel < 6 ? 1 : 0.2 + state.crystalBonus) * (phase === 'RELAX' ? 1.35 : 1) * (1 + state.crystalBonus));
-    add('MISSILE_POD', 0.55 * (3 - state.missilePodLevel) * (state.weaponLevel >= 3 ? 1.35 : 0.8) + (pityWeapon ? 0.6 : 0));
-    // V3: dominating (碾压态) no longer doubles OVERDRIVE — the player is already
-    // raging, so weight drops hard and the director answers with bounty-elite
-    // counter waves (see maybeRequestRewardWave) instead of more frenzy.
-    add('OVERDRIVE', 0.32 * (!state.overdriveActive ? 1 : 0.1) * (dominating ? 0.35 : 1) * (state.weaponLevel >= 5 ? 1.5 : 1) * riskMult);
+    this.pushDropWeight('CRYSTAL_WEAPON', (1.0 + weaponGap * 1.3 + (pityWeapon ? 2.4 : 0)) * (state.weaponLevel < 6 ? 1 : 0.2 + state.crystalBonus) * (phase === 'RELAX' ? 1.35 : 1) * (1 + state.crystalBonus), now, ignoreBudget);
+    this.pushDropWeight('MISSILE_POD', state.missilePodLevel >= 3 ? 0 : (0.55 * (3 - state.missilePodLevel) * (state.weaponLevel >= 3 ? 1.35 : 0.8) + (pityWeapon ? 0.6 : 0)), now, ignoreBudget);
+    this.pushDropWeight('OVERDRIVE', 0.32 * (!state.overdriveActive ? 1 : 0.1) * (dominating ? 0.35 : 1) * (state.weaponLevel >= 5 ? 1.5 : 1) * riskMult, now, ignoreBudget);
 
-    add('SHIELD', (0.55 + (state.shield <= 0 ? 1.25 : 0) + (danger ? 1.9 : 0)) * sustainMult);
-    add('REPAIR_KIT', (0.42 + (state.lives < state.maxLives || state.shield <= 0 ? 1.3 : 0) + (danger ? 1.4 : 0) + (pitySustain ? 2.0 : 0)) * sustainMult);
-    add('LIFE_SHARD', (0.38 + state.lifeShards * 0.55 + (state.lives <= 2 ? 0.5 : 0)) * sustainMult);
-    add('ONE_UP', this.oneUpUsed + this.pendingOneUps < this.oneUpQuotaTotal && state.lives <= 2 && !antiFarm
-      ? 0.08 + (state.lives === 1 ? 0.22 : 0) + (ctx.bossKill ? 0.6 : 0) : 0);
-    // Never offer bomb charge once the player is already capped at 5 bombs.
-    add('BOMB_CELL', state.bombs >= 5 ? 0 : (0.45 + (state.bombs <= 1 ? 1.4 : state.bombs >= 4 ? -0.25 : 0) + (pitySustain ? 0.6 : 0)) * sustainMult);
+    this.pushDropWeight('SHIELD', (0.55 + (state.shield <= 0 ? 1.25 : 0) + (danger ? 1.9 : 0)) * sustainMult, now, ignoreBudget);
+    const fullHealthy = state.lives >= state.maxLives && state.shield > 0 && !danger;
+    this.pushDropWeight('REPAIR_KIT', fullHealthy ? 0 : (0.42 + (state.lives < state.maxLives || state.shield <= 0 ? 1.3 : 0) + (danger ? 1.4 : 0) + (pitySustain ? 2.0 : 0)) * sustainMult, now, ignoreBudget);
+    this.pushDropWeight('LIFE_SHARD', (0.38 + state.lifeShards * 0.55 + (state.lives <= 2 ? 0.5 : 0)) * sustainMult, now, ignoreBudget);
+    this.pushDropWeight('ONE_UP', this.oneUpUsed + this.pendingOneUps < this.oneUpQuotaTotal && state.lives <= 2 && !antiFarm
+      ? 0.08 + (state.lives === 1 ? 0.22 : 0) + (ctx.bossKill ? 0.6 : 0) : 0, now, ignoreBudget);
+    this.pushDropWeight('BOMB_CELL', state.bombs >= 5 ? 0 : (0.45 + (state.bombs <= 1 ? 1.4 : state.bombs >= 4 ? -0.25 : 0) + (pitySustain ? 0.6 : 0)) * sustainMult, now, ignoreBudget);
 
-    add('SUPPORT_WINGMAN', 0.42 * (!state.supportActive ? 1.4 : 0.15) * supportMult * (phase === 'BUILD_UP' ? 1.25 : 1));
-    add('SUPPORT_AIRSTRIKE', (0.38 + (danger ? 1.9 : 0) + (ctx.bossPart ? 0.8 : 0) + bossCaution * 0.35) * supportMult);
-    add('SUPPORT_ORBITAL', (0.32 + (dominating ? 1.4 : 0) + (ctx.isElite || ctx.bossPart ? 0.9 : 0)) * riskMult);
+    this.pushDropWeight('SUPPORT_WINGMAN', 0.42 * (!state.supportActive ? 1.4 : 0.15) * supportMult * (phase === 'BUILD_UP' ? 1.25 : 1), now, ignoreBudget);
+    this.pushDropWeight('SUPPORT_AIRSTRIKE', (0.38 + (danger ? 1.9 : 0) + (ctx.bossPart ? 0.8 : 0) + bossCaution * 0.35) * supportMult, now, ignoreBudget);
+    this.pushDropWeight('SUPPORT_ORBITAL', (0.32 + (dominating ? 1.4 : 0) + (ctx.isElite || ctx.bossPart ? 0.9 : 0)) * riskMult, now, ignoreBudget);
 
-    // AI mirror copilot: normal rare support weight on Easy/Normal, slightly lower on Hard;
-    // boosted in RESCUE or during long support droughts.
     const copilotBase = spec.id === 'hard' ? 0.26 : spec.id === 'normal' ? 0.34 : 0.38;
     const copilotBoost = (phase === 'RESCUE' ? 1.8 : 1)
       * (this.sinceSupportMs >= spec.sustainPityMs ? 1.6 : 1)
       * (state.copilotActive ? 0.22 : 1)
       * (phase === 'BUILD_UP' ? 1.15 : 1);
-    add('AI_COPILOT', copilotBase * copilotBoost * supportMult);
+    this.pushDropWeight('AI_COPILOT', copilotBase * copilotBoost * supportMult, now, ignoreBudget);
 
-    // AI tactical autopilot chip: Easy can encounter it (more when losing/low HP), Normal is very rare,
-    // Hard is fixed ultra-low 0.08 with no pity. Hard-capped by whole-run quota + 8s in-flight cooldown.
     const autoQuotaLeft = this.autopilotQuotaTotal - this.autopilotUsed - this.pendingAutopilot;
     let autopilotWeight = 0;
     if (autoQuotaLeft > 0) {
       if (spec.id === 'easy') {
-        autopilotWeight = 0.22
-          + (profile.failStreak >= 2 ? 0.34 : 0)
-          + (state.lives <= 2 ? 0.24 : 0)
-          + bossCaution * 0.15;
+        autopilotWeight = 0.22 + (profile.failStreak >= 2 ? 0.34 : 0) + (state.lives <= 2 ? 0.24 : 0) + bossCaution * 0.15;
       } else if (spec.id === 'normal') {
         autopilotWeight = 0.06 + (state.lives <= 1 ? 0.05 : 0);
       } else {
         autopilotWeight = 0.08;
       }
     }
-    add('AI_AUTOPILOT', autopilotWeight);
+    this.pushDropWeight('AI_AUTOPILOT', autopilotWeight, now, ignoreBudget);
 
-    add('MAGNET', 0.30 * (phase === 'RELAX' ? 2.6 : 1) * (shower ? 1.4 : 1));
-    add('CHRONO_CHIP', 0.24 * (danger || state.lives <= 1 ? 2.8 : dominating ? 1.4 : 0.7) * supportMult * (1 + bossCaution * 0.8));
+    this.pushDropWeight('MAGNET', 0.30 * (phase === 'RELAX' ? 2.6 : 1) * (shower ? 1.4 : 1), now, ignoreBudget);
+    this.pushDropWeight('CHRONO_CHIP', 0.24 * (danger || state.lives <= 1 ? 2.8 : dominating ? 1.4 : 0.7) * supportMult * (1 + bossCaution * 0.8), now, ignoreBudget);
 
-    // Dominating players get fewer defensive drops, more score/risk-reward items
-    // (V3: OVERDRIVE is excluded from the frenzy boost — it is already suppressed).
+    const n = this.weightCount;
     if (dominating) {
       for (let i = 0; i < n; i++) {
         const k = this.weightItems[i];
@@ -2111,16 +2251,16 @@ export class AIDirector {
       }
     }
 
-    // Roll for a core item: guaranteed on shower / pity / elite / boss part, else modest chance
+    const pityActive = (pityWeapon || pitySustain) && now >= this.pityInFlightUntilMs;
     const baseChance = ctx.isElite || ctx.bossPart || ctx.bossKill ? 1
       : shower ? 0.92
-        : pityWeapon || pitySustain ? 0.85
+        : pityActive ? 0.85
           : clamp(0.10 * this.modifiers.rewardMult + ctx.killValue / 2600, 0.06, 0.40);
 
-    if (n > 0 && Math.random() < baseChance) {
+    if (n > 0 && this.rng() < baseChance) {
       let total = 0;
       for (let i = 0; i < n; i++) total += this.weightValues[i];
-      let pick = Math.random() * total;
+      let pick = this.rng() * total;
       let chosenIdx = n - 1;
       let chosen: LootKind = this.weightItems[n - 1];
       for (let i = 0; i < n; i++) {
@@ -2134,31 +2274,42 @@ export class AIDirector {
       this.commitDrop(chosen, now);
       d.items[0] = chosen;
       d.count = 1;
-      // Elites and loot showers may also grant a second utility item from budget (excluding the already chosen one)
-      if ((shower || ctx.isElite) && this.budget >= 22 && Math.random() < 0.45) {
-        const total2 = total - this.weightValues[chosenIdx];
+      if (pityActive) {
+        this.pityInFlightUntilMs = now + 3500;
+        if (pityWeapon) this.sinceUpgradeMs = Math.max(0, spec.upgradePityMs - 8000);
+        if (pitySustain) this.sinceSustainMs = Math.max(0, spec.sustainPityMs - 8000);
+      }
+
+      if ((shower || ctx.isElite) && this.budget >= 20 && this.rng() < 0.45) {
+        let total2 = 0;
+        for (let i = 0; i < n; i++) {
+          if (i !== chosenIdx && this.canDrop(this.weightItems[i], now, ignoreBudget)) {
+            total2 += this.weightValues[i];
+          }
+        }
         if (total2 > 0) {
-          let pick2 = Math.random() * total2;
+          let pick2 = this.rng() * total2;
           let second: LootKind | null = null;
           for (let i = 0; i < n; i++) {
-            if (i === chosenIdx) continue;
+            if (i === chosenIdx || !this.canDrop(this.weightItems[i], now, ignoreBudget)) continue;
             pick2 -= this.weightValues[i];
             if (pick2 <= 0) { second = this.weightItems[i]; break; }
           }
-          if (second && this.canDrop(second, now)) {
+          if (second) {
             this.commitDrop(second, now);
             d.items[1] = second;
             d.count = 2;
           }
         }
       }
+
       if (chosen === 'ONE_UP') d.reason = '1UP 绝境续命';
       else if (chosen === 'AI_AUTOPILOT') d.reason = 'AI 战术托管芯片';
       else if (chosen === 'AI_COPILOT') d.reason = 'AI 镜像副驾';
       else if (ITEM_CATEGORY[chosen] === 'support') d.reason = `呼叫支援：${chosen}`;
       else if (shower) d.reason = `赏金战利品雨：${chosen}`;
       else if (ctx.isElite) d.reason = `精英厚赏：${chosen}`;
-      else if (pityWeapon || pitySustain) d.reason = `保底投放：${chosen}`;
+      else if (pityActive) d.reason = `保底投放：${chosen}`;
       else d.reason = `实用度决策：${chosen}`;
       this.pushLog(`[${d.shower ? '战利品雨' : '掉落'} ${d.reason}${d.medals > 0 ? ` + 勋章×${d.medals}` : ''}]`);
     } else if (d.medals >= 6) {
@@ -2176,7 +2327,7 @@ export class AIDirector {
       p.purple + (this.telemetry.weaponType === 'purple' ? 0.6 : 0),
     ];
     const total = weights[0] + weights[1] + weights[2];
-    let r = Math.random() * total;
+    let r = this.rng() * total;
     if ((r -= weights[0]) < 0) return 0;
     if ((r -= weights[1]) < 0) return 1;
     return 2;
@@ -2222,6 +2373,8 @@ export class AIDirector {
       actBiasChoice: this.actBiasChoice,
       pendingBias: this.pendingBias,
       categories,
+      ttkIntegral: this.ttkIntegral,
+      clearedStageActs: this.clearedStageActs,
     };
   }
 
@@ -2274,6 +2427,13 @@ export class AIDirector {
         c.lastMs = now - 999999;
         c.minuteStartMs = now;
       }
+    }
+    if (Number.isFinite(Number(snap.ttkIntegral))) {
+      this.ttkIntegral = clampNum(snap.ttkIntegral, -0.6, 1.8, 0);
+      this.ttkPiTerm = clamp(this.ttkIntegral, -0.55, 2.4);
+    }
+    if (Number.isFinite(Number(snap.clearedStageActs))) {
+      this.clearedStageActs = Math.max(0, Math.floor(Number(snap.clearedStageActs)));
     }
     this.recomputeModifiers();
     this.pushLog(`[读档恢复 · ACT ${this.actNumber}${this.overtimeLevel > 0 ? ` · OT-${this.overtimeLevel}` : ''} · ${this.phase}]`);
