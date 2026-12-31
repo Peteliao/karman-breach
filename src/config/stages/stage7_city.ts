@@ -12,8 +12,16 @@ export const stage7City: StageConfig = {
     enemyBulletPalette: { normal: '#ffd24a', heavy: '#ff445f', outlineDark: false },
     enemyTint: 0xb8aee8,
     layers: [
-      { key: 's7_far', scrollMultiplier: 0.28, depth: DEPTH.BG_FAR },
-      { key: 's7_near', scrollMultiplier: 1.0, depth: DEPTH.BG_GROUND },
+      { key: 's7_far', scrollMultiplier: 0.22, depth: DEPTH.BG_FAR, role: 'L1_FAR' },
+      { key: 's7_mid', scrollMultiplier: 0.56, depth: DEPTH.BG_FAR + 4, alpha: 0.86, role: 'L2_MID' },
+      { key: 's7_near', scrollMultiplier: 1.0, depth: DEPTH.BG_GROUND, role: 'L3_GROUND' },
+      { key: 's7_fore', scrollMultiplier: 1.48, depth: DEPTH.BG_FORE, alpha: 0.88, role: 'L4_FORE' },
+    ],
+    mapEvents: [
+      { atMs: 5800, type: 'holoFlicker', durationMs: 3600 },
+      { atMs: 15000, type: 'droneFlyby', durationMs: 4200 },
+      { atMs: 25500, type: 'holoFlicker', durationMs: 3800 },
+      { atMs: 36000, type: 'droneFlyby', durationMs: 4200 },
     ],
     weather: { type: 'stars', intervalMs: 5000 },
     skyTint: { from: 0xb44dff, to: 0x4ff3ff },

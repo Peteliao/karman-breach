@@ -381,6 +381,153 @@ function stage1(scene: Phaser.Scene): void {
     }
   });
   finish(scene, 's1_near', 'sand', 102, { desaturate: 0.22, darken: 0.18 });
+
+  // ---- L2 midground: abandoned outpost, radar towers, wind-scoured mesas ----
+  tex(scene, 's1_mid', W, H, (c) => {
+    const r = rnd(103);
+    // Warm sand-haze shelves between far dunes and the main battlefield.
+    for (let i = 0; i < 7; i++) {
+      const y = 65 + i * 140 + (r() - 0.5) * 30;
+      wrapY(c, y, (dy) => {
+        softCloud(c, 60 + r() * 420, y + dy, 210 + r() * 80, 46, 'rgba(246,178,104,0.20)', 0.42);
+        softCloud(c, 60 + r() * 420, y + dy + 18, 190, 34, 'rgba(56,26,26,0.32)', 0.38);
+      }, 90);
+    }
+    // Layered wind-eroded ridge silhouettes (seamless vertically).
+    for (let i = 0; i < 5; i++) {
+      const y = 95 + i * 195 + r() * 35;
+      const ph = r() * TAU;
+      wrapY(c, y, (dy) => {
+        c.beginPath();
+        c.moveTo(0, y + dy + 42);
+        for (let x = 0; x <= W; x += 18) {
+          const crest = Math.sin((x / W) * TAU + ph) * 22 + Math.sin(x * 0.021 + ph * 1.7) * 9;
+          c.lineTo(x, y + dy + crest);
+        }
+        c.lineTo(W, y + dy + 60);
+        c.closePath();
+        c.fillStyle = i % 2 ? 'rgba(86,44,38,0.40)' : 'rgba(122,62,44,0.34)';
+        c.fill();
+        c.strokeStyle = 'rgba(255,200,138,0.20)';
+        c.lineWidth = 1.4;
+        c.stroke();
+      }, 100);
+    }
+    // Abandoned military outpost structures: hangars, fuel silos, radar masts.
+    for (let i = 0; i < 6; i++) {
+      const side = i % 2 === 0 ? 40 + r() * 115 : W - 155 + r() * 115;
+      const y = 120 + i * 140 + r() * 40;
+      wrapY(c, y, (dy) => {
+        const yy = y + dy;
+        if (i % 3 === 0) {
+          // Radar mast + tilted dish
+          matteRect(c, side + 18, yy - 44, 7, 62, 2, '#4a2a26', 'rgba(255,205,150,0.28)');
+          c.save();
+          c.translate(side + 22, yy - 44);
+          c.rotate(-0.45);
+          c.strokeStyle = 'rgba(255,208,154,0.32)';
+          c.lineWidth = 2;
+          c.beginPath();
+          c.ellipse(0, 0, 19, 7, 0, 0, TAU);
+          c.stroke();
+          c.restore();
+          c.fillStyle = 'rgba(255,170,96,0.55)';
+          c.beginPath();
+          c.arc(side + 22, yy - 44, 2.2, 0, TAU);
+          c.fill();
+        } else if (i % 3 === 1) {
+          // Half-buried hangar with ribbed roof
+          mattePoly(c, [side - 12, yy + 18, side + 4, yy - 22, side + 86, yy - 22, side + 102, yy + 18], '#5e322a', 'rgba(255,206,150,0.24)', 'rgba(28,12,14,0.32)');
+          c.strokeStyle = 'rgba(38,18,18,0.38)';
+          c.lineWidth = 1.5;
+          for (let k = 1; k < 4; k++) {
+            const x = side - 12 + k * 28;
+            c.beginPath();
+            c.moveTo(x, yy + 16);
+            c.lineTo(x + 12, yy - 20);
+            c.stroke();
+          }
+        } else {
+          // Twin fuel silos + pipe bridge
+          for (const ox of [0, 30]) {
+            matteRect(c, side + ox, yy - 30, 24, 48, 8, '#58302a', 'rgba(255,202,146,0.26)');
+            c.strokeStyle = 'rgba(255,202,146,0.18)';
+            c.lineWidth = 1;
+            c.beginPath();
+            c.arc(side + ox + 12, yy - 30, 10, Math.PI, TAU);
+            c.stroke();
+          }
+          c.strokeStyle = 'rgba(64,32,28,0.6)';
+          c.lineWidth = 3;
+          c.beginPath();
+          c.moveTo(side + 24, yy - 12);
+          c.lineTo(side + 30, yy - 12);
+          c.stroke();
+        }
+        // Sand drift banking against the base of the structure.
+        softCloud(c, side + 42, yy + 22, 70, 16, 'rgba(220,146,88,0.42)', 0.42);
+      }, 110);
+    }
+    // Wind-carved diagonal sand streaks
+    for (let i = 0; i < 28; i++) {
+      const x = r() * W;
+      const y = r() * H;
+      wrapY(c, y, (dy) => {
+        line(c, x, y + dy, x + 50 + r() * 90, y + dy + 12 + r() * 18, 'rgba(255,214,158,0.13)', 0.9 + r());
+      }, 35);
+    }
+  });
+  finish(scene, 's1_mid', 'sand', 103, { desaturate: 0.25, darken: 0.22, noiseAlpha: 0.45 });
+
+  // ---- L4 foreground: fast-passing edge rocks, dune crests, broken struts ----
+  // Left transparent on purpose: only silhouettes near screen edges plus faint
+  // speed streaks, so player hitbox and enemy bullets stay unobstructed.
+  tex(scene, 's1_fore', W, H, (c) => {
+    const r = rnd(104);
+    for (let i = 0; i < 8; i++) {
+      const left = i % 2 === 0;
+      const y = 60 + i * 118 + r() * 45;
+      wrapY(c, y, (dy) => {
+        const yy = y + dy;
+        const reach = 70 + r() * 62;
+        const edge = left ? -8 : W + 8;
+        const s = left ? 1 : -1;
+        c.beginPath();
+        c.moveTo(edge, yy - 42);
+        c.lineTo(edge + s * reach * 0.42, yy - 26);
+        c.lineTo(edge + s * reach, yy + 6);
+        c.lineTo(edge + s * reach * 0.55, yy + 34);
+        c.lineTo(edge, yy + 46);
+        c.closePath();
+        c.fillStyle = 'rgba(38,18,18,0.68)';
+        c.fill();
+        c.strokeStyle = 'rgba(255,194,124,0.34)';
+        c.lineWidth = 1.6;
+        c.beginPath();
+        c.moveTo(edge + s * reach * 0.42, yy - 26);
+        c.lineTo(edge + s * reach, yy + 6);
+        c.stroke();
+        // Jagged shard / broken rebar growing out of the foreground rock.
+        if (i % 3 === 1) {
+          c.strokeStyle = 'rgba(48,24,22,0.78)';
+          c.lineWidth = 3.4;
+          c.beginPath();
+          c.moveTo(edge + s * reach * 0.5, yy - 12);
+          c.lineTo(edge + s * reach * 0.68, yy - 56);
+          c.lineTo(edge + s * reach * 0.52, yy - 74);
+          c.stroke();
+        }
+      }, 95);
+    }
+    // Very faint fast dust ribbons crossing the centre for flight-speed cues.
+    for (let i = 0; i < 14; i++) {
+      const x = r() * W;
+      const y = r() * H;
+      wrapY(c, y, (dy) => {
+        line(c, x, y + dy, x + 110 + r() * 130, y + dy + 16, 'rgba(255,214,160,0.07)', 1.6);
+      }, 30);
+    }
+  });
 }
 
 /* ================================================================== */
@@ -1881,6 +2028,478 @@ function title(scene: Phaser.Scene): void {
   });
 }
 
+/* ================================================================== */
+/*  L2 MIDGROUND + L4 FOREGROUND — STAGES 02..08 & EX                  */
+/*  Staggered scroll speeds create true flight depth; L4 stays at the   */
+/*  screen edges so bullet/hitbox readability is never compromised.     */
+/* ================================================================== */
+
+interface EdgeForeStyle {
+  fill: string;
+  rim: string;
+  streak: string;
+  seed: number;
+  count?: number;
+  reach?: [number, number];
+  accent?: 'leaf' | 'girder' | 'foam' | 'ice' | 'basalt' | 'neon' | 'shard' | 'cloud';
+}
+
+/** Shared L4 edge-silhouette builder with themed accents and sparse speed streaks. */
+function drawEdgeFore(c: Ctx, style: EdgeForeStyle): void {
+  const r = rnd(style.seed);
+  const count = style.count ?? 7;
+  const [minReach, maxReach] = style.reach ?? [64, 124];
+  for (let i = 0; i < count; i++) {
+    const left = i % 2 === 0;
+    const y = 55 + i * (H / count) + (r() - 0.5) * 42;
+    wrapY(c, y, (dy) => {
+      const yy = y + dy;
+      const reach = minReach + r() * (maxReach - minReach);
+      const edge = left ? -10 : W + 10;
+      const s = left ? 1 : -1;
+      c.beginPath();
+      c.moveTo(edge, yy - 38);
+      c.lineTo(edge + s * reach * 0.4, yy - 24);
+      c.lineTo(edge + s * reach, yy + 4);
+      c.lineTo(edge + s * reach * 0.52, yy + 34);
+      c.lineTo(edge, yy + 44);
+      c.closePath();
+      c.fillStyle = style.fill;
+      c.fill();
+      c.strokeStyle = style.rim;
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.moveTo(edge + s * reach * 0.4, yy - 24);
+      c.lineTo(edge + s * reach, yy + 4);
+      c.stroke();
+
+      switch (style.accent) {
+        case 'leaf': {
+          // Hanging vine + broad leaf silhouette
+          line(c, edge + s * reach * 0.55, yy - 10, edge + s * reach * 0.42, yy - 82, style.fill, 3);
+          softCloud(c, edge + s * reach * 0.45, yy - 80, 22, 11, style.rim, 0.28);
+          break;
+        }
+        case 'girder': {
+          // Steel strut + amber warning chevron
+          c.strokeStyle = style.rim;
+          c.lineWidth = 3;
+          c.beginPath();
+          c.moveTo(edge + s * reach * 0.35, yy - 16);
+          c.lineTo(edge + s * reach * 0.72, yy - 62);
+          c.stroke();
+          for (let k = 0; k < 3; k++) {
+            line(c, edge + s * (14 + k * 12), yy + 10, edge + s * (22 + k * 12), yy + 22, style.rim, 2);
+          }
+          break;
+        }
+        case 'foam': {
+          // Crashing wave crest + spray dots
+          c.strokeStyle = style.rim;
+          c.lineWidth = 2.4;
+          c.beginPath();
+          c.moveTo(edge + s * reach * 0.25, yy - 20);
+          c.quadraticCurveTo(edge + s * reach * 0.9, yy - 44, edge + s * (reach + 22), yy + 10);
+          c.stroke();
+          for (let k = 0; k < 4; k++) circle(c, edge + s * (reach * (0.6 + k * 0.14)), yy - 26 - r() * 24, 1.8 + r() * 2, style.rim);
+          break;
+        }
+        case 'ice': {
+          // Jagged crystal spike
+          mattePoly(c, [edge + s * reach * 0.45, yy - 8, edge + s * reach * 0.72, yy - 78, edge + s * reach * 0.86, yy - 12], style.fill, style.rim, 'rgba(10,26,44,0.2)');
+          break;
+        }
+        case 'basalt': {
+          // Glowing slag crack
+          line(c, edge + s * reach * 0.42, yy - 16, edge + s * reach * 0.78, yy - 58, style.rim, 2.2);
+          glowHex(c, edge + s * reach * 0.7, yy - 42, 18, 0xff6a2a, 0.22, 'lighter');
+          break;
+        }
+        case 'neon': {
+          // Neon edge strip + billboard bracket
+          line(c, edge + s * reach * 0.32, yy - 16, edge + s * reach * 0.9, yy + 2, style.rim, 2.6);
+          matteRect(c, edge + (left ? 8 : -44), yy - 54, 36, 18, 3, style.fill, style.rim);
+          break;
+        }
+        case 'shard': {
+          // Angular asteroid shard
+          mattePoly(c, [edge + s * reach * 0.3, yy - 18, edge + s * reach * 0.74, yy - 52, edge + s * reach, yy + 2, edge + s * reach * 0.58, yy + 24], style.fill, style.rim, 'rgba(2,4,12,0.3)');
+          break;
+        }
+        case 'cloud': {
+          // Golden cloud bank + temple eave corner
+          softCloud(c, edge + s * reach * 0.55, yy - 18, reach * 0.72, 32, style.rim, 0.22);
+          line(c, edge, yy - 44, edge + s * reach * 0.86, yy - 30, style.rim, 2.2);
+          break;
+        }
+      }
+    }, 95);
+  }
+  // Sparse low-alpha speed ribbons across the centre (flight cue, never obscures bullets).
+  for (let i = 0; i < 12; i++) {
+    const x = r() * W;
+    const y = r() * H;
+    wrapY(c, y, (dy) => line(c, x, y + dy, x + 100 + r() * 120, y + dy + 14, style.streak, 1.4), 30);
+  }
+}
+
+function extraStage2(scene: Phaser.Scene): void {
+  // L2: canopy shadow bands + stepped jungle temple terraces + distant falls
+  tex(scene, 's2_mid', W, H, (c) => {
+    const r = rnd(203);
+    for (let i = 0; i < 9; i++) {
+      const y = 60 + i * 108 + (r() - 0.5) * 24;
+      wrapY(c, y, (dy) => {
+        softCloud(c, 90 + r() * 360, y + dy, 220, 48, 'rgba(6,36,28,0.42)', 0.5);
+        line(c, -10, y + dy, W + 10, y + dy + 18, 'rgba(120,220,150,0.10)', 2);
+      }, 70);
+    }
+    for (let i = 0; i < 5; i++) {
+      const left = i % 2 === 0;
+      const x = left ? 36 + r() * 110 : W - 150 + r() * 110;
+      const y = 110 + i * 185;
+      wrapY(c, y, (dy) => {
+        const yy = y + dy;
+        // Ancient stepped stone terrace half-swallowed by the jungle
+        for (let tier = 0; tier < 3; tier++) {
+          matteRect(c, x + tier * 8, yy + tier * 24, 118 - tier * 18, 22, 3, 'rgba(34,58,48,0.72)', 'rgba(150,225,170,0.20)');
+        }
+        // Stone relief circle carved into the façade
+        c.strokeStyle = 'rgba(150,225,170,0.24)';
+        c.lineWidth = 1.4;
+        circle(c, x + 46, yy + 62, 13, 'none', 'rgba(150,225,170,0.24)', 1.4);
+        softCloud(c, x + 60, yy - 10, 70, 26, 'rgba(30,96,62,0.45)', 0.42);
+      }, 120);
+    }
+    // Hanging lianas between canopy tiers
+    for (let i = 0; i < 14; i++) {
+      const x = r() * W;
+      const y = r() * H;
+      wrapY(c, y, (dy) => line(c, x, y + dy, x + (r() - 0.5) * 24, y + dy + 70 + r() * 80, 'rgba(24,78,54,0.45)', 1.4), 180);
+    }
+  });
+  finish(scene, 's2_mid', 'jungle', 203, { desaturate: 0.2, darken: 0.2, noiseAlpha: 0.45 });
+
+  // L4: edge fronds + hanging vines + drifting leaves
+  tex(scene, 's2_fore', W, H, (c) => {
+    drawEdgeFore(c, {
+      fill: 'rgba(6,30,24,0.78)', rim: 'rgba(110,225,150,0.36)', streak: 'rgba(160,255,190,0.07)',
+      seed: 204, count: 8, reach: [76, 130], accent: 'leaf',
+    });
+    const r = rnd(2041);
+    for (let i = 0; i < 10; i++) {
+      const x = r() * W;
+      const y = r() * H;
+      wrapY(c, y, (dy) => {
+        c.fillStyle = 'rgba(150,240,160,0.14)';
+        c.beginPath();
+        c.ellipse(x, y + dy, 4 + r() * 3, 2, r() * 3, 0, TAU);
+        c.fill();
+      }, 10);
+    }
+  });
+}
+
+function extraStage3(scene: Phaser.Scene): void {
+  // L2: hangars, missile silos, radar towers, smokestacks
+  tex(scene, 's3_mid', W, H, (c) => {
+    const r = rnd(303);
+    for (let i = 0; i < 6; i++) {
+      const left = i % 2 === 0;
+      const x = left ? 24 + r() * 130 : W - 165 + r() * 130;
+      const y = 90 + i * 155 + r() * 30;
+      wrapY(c, y, (dy) => {
+        const yy = y + dy;
+        if (i % 3 === 0) {
+          // Radar tower + dish
+          mattePoly(c, [x + 34, yy + 40, x + 46, yy - 64, x + 58, yy + 40], 'rgba(36,48,52,0.82)', 'rgba(180,205,205,0.18)', 'rgba(6,12,16,0.3)');
+          c.strokeStyle = 'rgba(180,205,205,0.32)';
+          c.lineWidth = 2;
+          c.beginPath();
+          c.ellipse(x + 52, yy - 64, 22, 8, -0.35, 0, TAU);
+          c.stroke();
+          glowHex(c, x + 52, yy - 64, 12, 0xff5a3c, 0.38, 'lighter');
+        } else if (i % 3 === 1) {
+          // Ribbed hangar with amber lit doorway
+          mattePoly(c, [x - 10, yy + 44, x + 12, yy - 26, x + 124, yy - 26, x + 146, yy + 44], 'rgba(40,52,56,0.82)', 'rgba(180,205,205,0.18)', 'rgba(4,10,14,0.35)');
+          c.strokeStyle = 'rgba(10,18,22,0.5)';
+          c.lineWidth = 1.6;
+          for (let k = 1; k < 5; k++) line(c, x - 10 + k * 31, yy + 42, x + 12 + k * 25, yy - 24, 'rgba(10,18,22,0.45)', 1.6);
+          c.fillStyle = 'rgba(255,196,70,0.22)';
+          c.fillRect(x + 44, yy + 6, 52, 36);
+        } else {
+          // Twin missile silos + vent pipes
+          for (const ox of [0, 38]) {
+            matteRect(c, x + ox, yy - 22, 30, 62, 4, 'rgba(38,50,54,0.84)', 'rgba(180,205,205,0.2)');
+            c.fillStyle = 'rgba(255,196,70,0.28)';
+            c.fillRect(x + ox + 8, yy - 26, 14, 4);
+          }
+          matteRect(c, x + 82, yy - 48, 16, 88, 3, 'rgba(30,40,44,0.8)', 'rgba(180,205,205,0.14)');
+          softCloud(c, x + 90, yy - 68, 32, 18, 'rgba(120,135,140,0.32)', 0.35);
+        }
+      }, 120);
+    }
+    for (let i = 0; i < 20; i++) line(c, r() * W, r() * H, r() * W, r() * H, 'rgba(160,190,190,0.05)', 1);
+  });
+  finish(scene, 's3_mid', 'concrete', 303, { desaturate: 0.22, darken: 0.2, noiseAlpha: 0.45 });
+
+  tex(scene, 's3_fore', W, H, (c) => {
+    drawEdgeFore(c, {
+      fill: 'rgba(8,16,20,0.76)', rim: 'rgba(255,196,70,0.42)', streak: 'rgba(255,205,120,0.07)',
+      seed: 304, count: 7, reach: [70, 120], accent: 'girder',
+    });
+  });
+}
+
+function extraStage4(scene: Phaser.Scene): void {
+  // L2: distant fleet silhouettes, squall shelves, wave ridges
+  tex(scene, 's4_mid', W, H, (c) => {
+    const r = rnd(403);
+    for (let i = 0; i < 8; i++) {
+      const y = 60 + i * 122 + (r() - 0.5) * 24;
+      wrapY(c, y, (dy) => {
+        softCloud(c, 120 + r() * 300, y + dy, 230, 40, i % 2 ? 'rgba(70,130,175,0.34)' : 'rgba(6,22,44,0.44)', 0.45);
+        line(c, -10, y + dy, W + 10, y + dy + Math.sin(i) * 16, 'rgba(150,210,245,0.16)', 2);
+      }, 70);
+    }
+    const ships: [number, number, number][] = [[96, 220, 1], [420, 520, 0.8], [140, 780, 0.7]];
+    for (const [x, y, s] of ships) {
+      wrapY(c, y, (dy) => {
+        c.save();
+        c.translate(x, y + dy);
+        c.scale(s, s);
+        mattePoly(c, [-62, 12, -48, -10, 46, -10, 62, 12, 48, 22, -52, 22], 'rgba(16,34,54,0.78)', 'rgba(150,205,240,0.22)', 'rgba(2,10,22,0.3)');
+        matteRect(c, -16, -36, 32, 28, 3, 'rgba(22,42,64,0.82)', 'rgba(150,205,240,0.2)');
+        line(c, 0, -36, 0, -66, 'rgba(150,205,240,0.42)', 2);
+        glowHex(c, 0, -66, 9, 0xffe14a, 0.32, 'lighter');
+        line(c, -78, 24, 78, 24, 'rgba(205,240,255,0.26)', 2);
+        c.restore();
+      }, 110);
+    }
+  });
+  finish(scene, 's4_mid', 'ocean', 403, { desaturate: 0.18, darken: 0.18, noiseAlpha: 0.45 });
+
+  tex(scene, 's4_fore', W, H, (c) => {
+    drawEdgeFore(c, {
+      fill: 'rgba(4,22,44,0.74)', rim: 'rgba(200,240,255,0.48)', streak: 'rgba(170,220,255,0.07)',
+      seed: 404, count: 7, reach: [76, 128], accent: 'foam',
+    });
+  });
+}
+
+function extraStage5(scene: Phaser.Scene): void {
+  // L2: faceted glacier ridges, icebergs, polar relay masts
+  tex(scene, 's5_mid', W, H, (c) => {
+    const r = rnd(503);
+    for (let i = 0; i < 7; i++) {
+      const y = 70 + i * 142 + r() * 30;
+      wrapY(c, y, (dy) => {
+        const yy = y + dy;
+        mattePoly(c, [-10, yy + 48, 70 + r() * 60, yy - 22, 180 + r() * 60, yy + 6, 290 + r() * 50, yy - 30, W + 10, yy + 48], 'rgba(160,206,232,0.36)', 'rgba(240,252,255,0.3)', 'rgba(30,70,108,0.2)');
+        softCloud(c, 80 + r() * 380, yy + 22, 200, 34, 'rgba(240,252,255,0.28)', 0.4);
+      }, 100);
+    }
+    for (const [x, y] of [[92, 300], [440, 710]] as [number, number][]) {
+      wrapY(c, y, (dy) => {
+        line(c, x, y + dy + 30, x, y + dy - 62, 'rgba(210,238,252,0.52)', 2.4);
+        c.strokeStyle = 'rgba(210,238,252,0.42)';
+        c.lineWidth = 1.6;
+        c.beginPath();
+        c.arc(x, y + dy - 62, 14, Math.PI, TAU);
+        c.stroke();
+        glowHex(c, x, y + dy - 66, 12, 0x6a2cff, 0.42, 'lighter');
+      }, 100);
+    }
+  });
+  finish(scene, 's5_mid', 'ice', 503, { desaturate: 0.16, darken: 0.16, noiseAlpha: 0.45 });
+
+  tex(scene, 's5_fore', W, H, (c) => {
+    drawEdgeFore(c, {
+      fill: 'rgba(22,48,76,0.72)', rim: 'rgba(220,248,255,0.5)', streak: 'rgba(225,248,255,0.08)',
+      seed: 504, count: 8, reach: [66, 112], accent: 'ice',
+    });
+  });
+}
+
+function extraStage6(scene: Phaser.Scene): void {
+  // L2: smelter towers, furnace silos, pipe bridges, molten cascades
+  tex(scene, 's6_mid', W, H, (c) => {
+    const r = rnd(603);
+    for (let i = 0; i < 6; i++) {
+      const left = i % 2 === 0;
+      const x = left ? 28 + r() * 120 : W - 160 + r() * 120;
+      const y = 90 + i * 158;
+      wrapY(c, y, (dy) => {
+        const yy = y + dy;
+        if (i % 2 === 0) {
+          // Furnace tower with glowing slotted windows
+          matteRect(c, x, yy - 56, 76, 104, 5, 'rgba(30,22,24,0.86)', 'rgba(180,130,110,0.2)');
+          for (let k = 0; k < 3; k++) {
+            c.fillStyle = 'rgba(255,140,50,0.42)';
+            c.fillRect(x + 12 + k * 21, yy - 40, 12, 18);
+          }
+          line(c, x + 38, yy - 56, x + 38, yy - 96, 'rgba(110,100,105,0.6)', 4);
+          glowHex(c, x + 38, yy - 96, 14, 0xff6a2a, 0.3, 'lighter');
+        } else {
+          // Molten pipe bridge + industrial silo
+          matteRect(c, x + 10, yy - 24, 54, 74, 12, 'rgba(28,20,22,0.86)', 'rgba(180,130,110,0.22)');
+          c.strokeStyle = 'rgba(140,120,120,0.55)';
+          c.lineWidth = 9;
+          c.beginPath();
+          c.moveTo(x + 64, yy + 10);
+          c.lineTo(x + 148, yy + 10);
+          c.lineTo(x + 148, yy + 66);
+          c.stroke();
+          line(c, x + 64, yy + 10, x + 148, yy + 10, 'rgba(255,120,40,0.35)', 2);
+        }
+        softCloud(c, x + 40, yy + 48, 90, 26, 'rgba(255,110,40,0.24)', 0.36);
+      }, 120);
+    }
+  });
+  finish(scene, 's6_mid', 'basalt', 603, { desaturate: 0.18, darken: 0.16, noiseAlpha: 0.45 });
+
+  tex(scene, 's6_fore', W, H, (c) => {
+    drawEdgeFore(c, {
+      fill: 'rgba(16,10,12,0.82)', rim: 'rgba(255,140,60,0.46)', streak: 'rgba(255,150,70,0.08)',
+      seed: 604, count: 8, reach: [66, 116], accent: 'basalt',
+    });
+  });
+}
+
+function extraStage7(scene: Phaser.Scene): void {
+  // L2: mid-rise towers, holographic panels, skybridges
+  tex(scene, 's7_mid', W, H, (c) => {
+    const r = rnd(703);
+    const accents = ['rgba(79,243,255,0.42)', 'rgba(255,79,216,0.42)', 'rgba(167,139,250,0.42)'];
+    for (let i = 0; i < 10; i++) {
+      const left = i % 2 === 0;
+      const x = left ? 18 + r() * 150 : W - 172 + r() * 150;
+      const y = 50 + i * 98 + r() * 24;
+      const accent = accents[i % 3];
+      wrapY(c, y, (dy) => {
+        const yy = y + dy;
+        const w = 78 + r() * 54;
+        matteRect(c, x, yy, w, 128, 4, 'rgba(14,12,42,0.82)', 'rgba(150,190,255,0.16)');
+        // Window grid + holographic vertical banner
+        for (let wy = yy + 12; wy < yy + 112; wy += 18) {
+          for (let wx = x + 10; wx < x + w - 12; wx += 16) {
+            c.fillStyle = r() > 0.62 ? accent : 'rgba(140,170,255,0.08)';
+            c.fillRect(wx, wy, 8, 6);
+          }
+        }
+        c.fillStyle = accent;
+        c.fillRect(x + w - 12, yy + 18, 6, 74);
+        line(c, x + 18, yy, x + 18, yy - 28, 'rgba(160,200,255,0.45)', 1.6);
+        glowHex(c, x + 18, yy - 28, 7, 0xff4d5e, 0.42, 'lighter');
+      }, 150);
+    }
+    for (let i = 0; i < 4; i++) {
+      const y = 150 + i * 225;
+      wrapY(c, y, (dy) => {
+        matteRect(c, 60, y + dy, W - 120, 12, 2, 'rgba(16,14,46,0.86)', 'rgba(79,243,255,0.24)');
+        line(c, 60, y + dy + 7, W - 60, y + dy + 7, 'rgba(79,243,255,0.26)', 1.6);
+      }, 25);
+    }
+  });
+  finish(scene, 's7_mid', 'neon', 703, { desaturate: 0.18, darken: 0.18, noiseAlpha: 0.45 });
+
+  tex(scene, 's7_fore', W, H, (c) => {
+    drawEdgeFore(c, {
+      fill: 'rgba(6,6,22,0.8)', rim: 'rgba(79,243,255,0.48)', streak: 'rgba(180,120,255,0.09)',
+      seed: 704, count: 7, reach: [68, 118], accent: 'neon',
+    });
+  });
+}
+
+function extraStage8(scene: Phaser.Scene): void {
+  // L2: restrained distant station trusses + cruiser silhouettes (keeps negative space)
+  tex(scene, 's8_mid', W, H, (c) => {
+    const r = rnd(805);
+    const landmarks: [number, number, number][] = [[76, 250, 0.9], [454, 620, 0.75], [110, 820, 0.65]];
+    for (const [x, y, s] of landmarks) {
+      wrapY(c, y, (dy) => {
+        c.save();
+        c.translate(x, y + dy);
+        c.scale(s, s);
+        // Distant destroyer hull + truss arm
+        mattePoly(c, [-44, 6, -26, -10, 26, -10, 44, 6, 28, 16, -28, 16], 'rgba(18,24,42,0.72)', 'rgba(120,170,230,0.22)', 'rgba(2,4,12,0.3)');
+        line(c, -20, -10, -20, -34, 'rgba(120,170,230,0.36)', 2);
+        line(c, -56, -28, 56, -28, 'rgba(90,120,170,0.34)', 3);
+        glowHex(c, 0, -6, 10, 0xffa64a, 0.32, 'lighter');
+        c.restore();
+      }, 110);
+    }
+    for (let i = 0; i < 12; i++) {
+      const x = r() * W;
+      const y = r() * H;
+      wrapY(c, y, (dy) => circle(c, x, y + dy, 1 + r() * 2.4, 'rgba(80,96,128,0.36)', 'rgba(150,190,240,0.18)', 0.8), 15);
+    }
+  });
+  finish(scene, 's8_mid', 'space', 805, { desaturate: 0.14, darken: 0.12, noiseAlpha: 0.4 });
+
+  // L4: sparse edge asteroid shards + ion streaks
+  tex(scene, 's8_fore', W, H, (c) => {
+    drawEdgeFore(c, {
+      fill: 'rgba(8,12,24,0.76)', rim: 'rgba(150,200,255,0.36)', streak: 'rgba(140,200,255,0.06)',
+      seed: 806, count: 5, reach: [52, 94], accent: 'shard',
+    });
+  });
+}
+
+function extraStageEX(scene: Phaser.Scene): void {
+  // L2: distant floating spires, golden energy rings, cloud shelves
+  tex(scene, 'sEX_mid', W, H, (c) => {
+    const r = rnd(903);
+    for (let i = 0; i < 6; i++) {
+      const left = i % 2 === 0;
+      const x = left ? 48 + r() * 120 : W - 170 + r() * 120;
+      const y = 100 + i * 155;
+      wrapY(c, y, (dy) => {
+        const yy = y + dy;
+        // Distant temple spire + layered floating plinth
+        mattePoly(c, [x - 52, yy + 24, x + 52, yy + 24, x + 34, yy + 44, x, yy + 62, x - 36, yy + 44], 'rgba(96,116,140,0.52)', 'rgba(255,236,180,0.26)', 'rgba(20,36,58,0.16)');
+        for (let tier = 0; tier < 3; tier++) {
+          const w = 64 - tier * 14;
+          mattePoly(c, [x - w / 2, yy + 20 - tier * 22, x + w / 2, yy + 20 - tier * 22, x, yy - 22 - tier * 22], 'rgba(150,128,96,0.55)', 'rgba(255,236,180,0.28)', 'rgba(30,36,56,0.16)');
+        }
+        glowHex(c, x, yy - 66, 22, 0xffd76a, 0.34, 'lighter');
+        // Concentric golden energy ring behind the spire
+        c.strokeStyle = 'rgba(255,224,140,0.28)';
+        c.lineWidth = 1.6;
+        c.beginPath();
+        c.ellipse(x, yy - 12, 76, 24, 0, 0, TAU);
+        c.stroke();
+        softCloud(c, x, yy + 44, 90, 24, 'rgba(255,250,230,0.42)', 0.32);
+      }, 130);
+    }
+  });
+  finish(scene, 'sEX_mid', 'marble', 903, { desaturate: 0.16, darken: 0.15, noiseAlpha: 0.4 });
+
+  tex(scene, 'sEX_fore', W, H, (c) => {
+    drawEdgeFore(c, {
+      fill: 'rgba(22,48,68,0.52)', rim: 'rgba(255,224,150,0.44)', streak: 'rgba(255,230,160,0.08)',
+      seed: 904, count: 7, reach: [72, 122], accent: 'cloud',
+    });
+    const r = rnd(9041);
+    for (let i = 0; i < 22; i++) {
+      const x = r() * W;
+      const y = r() * H;
+      wrapY(c, y, (dy) => circle(c, x, y + dy, 1 + r() * 1.8, `rgba(255,232,160,${0.22 + r() * 0.3})`), 15);
+    }
+  });
+}
+
+const STAGE_EXTRA_BUILDERS: Record<string, (scene: Phaser.Scene) => void> = {
+  stage2_jungle: extraStage2,
+  stage3_base: extraStage3,
+  stage4_ocean: extraStage4,
+  stage5_arctic: extraStage5,
+  stage6_volcano: extraStage6,
+  stage7_city: extraStage7,
+  stage8_space: extraStage8,
+  stageEX_sky: extraStageEX,
+};
+
 const STAGE_BUILDERS: Record<string, (scene: Phaser.Scene) => void> = {
   stage1_desert: stage1,
   stage2_jungle: stage2,
@@ -1893,21 +2512,23 @@ const STAGE_BUILDERS: Record<string, (scene: Phaser.Scene) => void> = {
   stageEX_sky: stageEX,
 };
 
-export const STAGE_SCROLL_KEYS: Record<string, [string, string]> = {
-  stage1_desert: ['s1_far', 's1_near'],
-  stage2_jungle: ['s2_far', 's2_near'],
-  stage3_base: ['s3_far', 's3_near'],
-  stage4_ocean: ['s4_far', 's4_near'],
-  stage5_arctic: ['s5_far', 's5_near'],
-  stage6_volcano: ['s6_far', 's6_near'],
-  stage7_city: ['s7_far', 's7_near'],
-  stage8_space: ['s8_far', 's8_near'],
-  stageEX_sky: ['sEX_far', 'sEX_near'],
+export const STAGE_SCROLL_KEYS: Record<string, string[]> = {
+  stage1_desert: ['s1_far', 's1_mid', 's1_near'],
+  stage2_jungle: ['s2_far', 's2_mid', 's2_near'],
+  stage3_base: ['s3_far', 's3_mid', 's3_near'],
+  stage4_ocean: ['s4_far', 's4_mid', 's4_near'],
+  stage5_arctic: ['s5_far', 's5_mid', 's5_near'],
+  stage6_volcano: ['s6_far', 's6_mid', 's6_near'],
+  stage7_city: ['s7_far', 's7_mid', 's7_near'],
+  stage8_space: ['s8_far', 's8_mid', 's8_near'],
+  stageEX_sky: ['sEX_far', 'sEX_mid', 'sEX_near'],
 };
 
 export function ensureStageTextures(scene: Phaser.Scene, stageId: string): void {
   const builder = STAGE_BUILDERS[stageId];
   if (builder) builder(scene);
+  const extra = STAGE_EXTRA_BUILDERS[stageId];
+  if (extra) extra(scene);
   ensureSharedTextures(scene);
 }
 

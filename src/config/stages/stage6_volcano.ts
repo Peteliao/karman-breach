@@ -14,8 +14,16 @@ export const stage6Volcano: StageConfig = {
     enemyTint: 0xc49278,
     enemyAccent: 'lamp',
     layers: [
-      { key: 's6_far', scrollMultiplier: 0.28, depth: DEPTH.BG_FAR },
-      { key: 's6_near', scrollMultiplier: 1.0, depth: DEPTH.BG_GROUND },
+      { key: 's6_far', scrollMultiplier: 0.22, depth: DEPTH.BG_FAR, role: 'L1_FAR' },
+      { key: 's6_mid', scrollMultiplier: 0.58, depth: DEPTH.BG_FAR + 4, alpha: 0.86, role: 'L2_MID' },
+      { key: 's6_near', scrollMultiplier: 1.0, depth: DEPTH.BG_GROUND, role: 'L3_GROUND' },
+      { key: 's6_fore', scrollMultiplier: 1.52, depth: DEPTH.BG_FORE, alpha: 0.88, role: 'L4_FORE' },
+    ],
+    mapEvents: [
+      { atMs: 6000, type: 'lavaPlume', durationMs: 3600, x: 110 },
+      { atMs: 15500, type: 'emberSurge', durationMs: 4200 },
+      { atMs: 26000, type: 'lavaPlume', durationMs: 3800, x: 430 },
+      { atMs: 36000, type: 'heatHaze', durationMs: 4200 },
     ],
     fxLayers: [
       { key: 's6_glow', scrollMultiplier: 1.0, depth: DEPTH.BG_GROUND + 3, alpha: 0.7, blendMode: Phaser.BlendModes.ADD, motion: 'breathe' },

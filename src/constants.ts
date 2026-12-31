@@ -1,5 +1,5 @@
 /** Shown on the title screen and pause menu so players can confirm the live build. Keep in sync with package.json. */
-export const APP_VERSION = '1.6.1';
+export const APP_VERSION = '1.7.0';
 
 export const GAME_WIDTH = 540;
 /**
@@ -43,6 +43,8 @@ export const DEPTH = {
   BG_FAR: 0,
   BG_GROUND: 10,
   ENEMY_GROUND: 20,
+  /** L4 foreground parallax: occludes ground units, stays below player/bullets. */
+  BG_FORE: 28,
   SHADOW: 30,
   BG_WEATHER: 40,
   /** Cinematic soft vignette above weather, below all combat layers. */

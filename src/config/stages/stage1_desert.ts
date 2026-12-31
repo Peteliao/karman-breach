@@ -11,9 +11,20 @@ export const stage1Desert: StageConfig = {
     baseScrollSpeed: 150,
     enemyBulletPalette: { normal: '#ff4fd8', heavy: '#4ff3ff', outlineDark: false },
     enemyTint: 0xeed0a2,
+    // Five-layer map stack: L1 sky/dunes, L2 outpost/mesas, L3 battlefield,
+    // L4 fast edge foreground, L5 weather + EnvironmentDirector.
     layers: [
-      { key: 's1_far', scrollMultiplier: 0.28, depth: DEPTH.BG_FAR },
-      { key: 's1_near', scrollMultiplier: 1.0, depth: DEPTH.BG_GROUND },
+      { key: 's1_far', scrollMultiplier: 0.18, depth: DEPTH.BG_FAR, role: 'L1_FAR' },
+      { key: 's1_mid', scrollMultiplier: 0.56, depth: DEPTH.BG_FAR + 4, alpha: 0.84, driftX: -4, role: 'L2_MID' },
+      { key: 's1_near', scrollMultiplier: 1.0, depth: DEPTH.BG_GROUND, role: 'L3_GROUND' },
+      { key: 's1_fore', scrollMultiplier: 1.52, depth: DEPTH.BG_FORE, alpha: 0.88, role: 'L4_FORE' },
+    ],
+    // Decorative only: never spawns bullets, hitboxes or physics bodies.
+    mapEvents: [
+      { atMs: 6500, type: 'heatHaze', durationMs: 4200 },
+      { atMs: 14000, type: 'sandWall', durationMs: 5200 },
+      { atMs: 23000, type: 'debrisSweep', durationMs: 2400 },
+      { atMs: 34000, type: 'dustDevil', durationMs: 3800 },
     ],
     weather: { type: 'sandstorm', intervalMs: 7200 },
     skyTint: { from: 0xff8a3c, to: 0xff5a2a },

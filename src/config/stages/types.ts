@@ -183,6 +183,30 @@ export interface StageFxLayer {
   driftX?: number;
 }
 
+/** L1..L4 map depth roles; L5 is WeatherSystem + EnvironmentDirector. */
+export type MapLayerRole = 'L1_FAR' | 'L2_MID' | 'L3_GROUND' | 'L4_FORE';
+
+/** Purely decorative, non-colliding stage event (never touches bullet patterns). */
+export type MapVisualEventType =
+  // Desert (L1样板)
+  | 'sandWall' | 'heatHaze' | 'debrisSweep' | 'dustDevil'
+  // Jungle / Military base
+  | 'canopySweep' | 'waterfallMist' | 'radarSweep' | 'distantDetonation'
+  // Ocean / Arctic
+  | 'waveSurge' | 'seaLightning' | 'iceFracture' | 'whiteoutGust'
+  // Volcano / Neon city
+  | 'lavaPlume' | 'emberSurge' | 'holoFlicker' | 'droneFlyby'
+  // Orbit & deep space / Sky sanctuary
+  | 'meteorFlyby' | 'nebulaPulse' | 'energyRingBoot' | 'goldCloudSwell';
+
+export interface MapVisualEvent {
+  /** Stage elapsed time (ms) at which the ambient event fires. */
+  atMs: number;
+  type: MapVisualEventType;
+  durationMs?: number;
+  x?: number;
+}
+
 export interface StageThemeConfig {
   id: string;
   name: string;
@@ -202,7 +226,11 @@ export interface StageThemeConfig {
     driftX?: number;
     depth: number;
     blendMode?: Phaser.BlendModes;
+    /** Explicit 5-layer map role; legacy layers without it keep normal lit behaviour. */
+    role?: MapLayerRole;
   }[];
+  /** Non-gameplay ambient map events driven by scroll distance. */
+  mapEvents?: MapVisualEvent[];
   /** Additive animated atmosphere layers (bridge bounce, beacons, aurora, nebula). */
   fxLayers?: StageFxLayer[];
   /** Per-stage multiply tint applied to normal air enemies so they blend into the theatre. */

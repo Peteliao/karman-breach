@@ -1,7 +1,7 @@
 {
   "name": "karman-breach",
   "private": true,
-  "version": "1.6.1",
+  "version": "1.7.0",
   "license": "GPL-3.0-only",
   "description": "卡门线突围 - 纵版弹幕射击游戏 (Phaser 4 + Vite + TypeScript)",
   "type": "module",

@@ -13,8 +13,16 @@ export const stage3Base: StageConfig = {
     enemyBulletPalette: { normal: '#ff9a3c', heavy: '#8dff5c', outlineDark: false },
     enemyTint: 0xc2ccc0,
     layers: [
-      { key: 's3_far', scrollMultiplier: 0.3, depth: DEPTH.BG_FAR },
-      { key: 's3_near', scrollMultiplier: 1.0, depth: DEPTH.BG_GROUND },
+      { key: 's3_far', scrollMultiplier: 0.24, depth: DEPTH.BG_FAR, role: 'L1_FAR' },
+      { key: 's3_mid', scrollMultiplier: 0.58, depth: DEPTH.BG_FAR + 4, alpha: 0.86, role: 'L2_MID' },
+      { key: 's3_near', scrollMultiplier: 1.0, depth: DEPTH.BG_GROUND, role: 'L3_GROUND' },
+      { key: 's3_fore', scrollMultiplier: 1.50, depth: DEPTH.BG_FORE, alpha: 0.88, role: 'L4_FORE' },
+    ],
+    mapEvents: [
+      { atMs: 6000, type: 'radarSweep', durationMs: 4600 },
+      { atMs: 14500, type: 'distantDetonation', durationMs: 2400, x: 110 },
+      { atMs: 24500, type: 'radarSweep', durationMs: 4800 },
+      { atMs: 35500, type: 'distantDetonation', durationMs: 2600, x: 430 },
     ],
     fxLayers: [
       { key: 's3_beacons', scrollMultiplier: 1.0, depth: DEPTH.BG_GROUND + 4, alpha: 0.85, blendMode: Phaser.BlendModes.ADD, motion: 'pulse' },

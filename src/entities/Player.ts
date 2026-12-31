@@ -6,6 +6,7 @@ import { disablePooledBody } from '../core/PhysicsLifecycle';
 import { HdAssetLoader } from '../core/HdAssetLoader';
 import { quality } from '../core/Quality';
 import { addInternalGlow } from '../systems/PostFx';
+import type { WeaponVisualId } from '../systems/weapons/WeaponVisualProfile';
 import type { GameScene } from '../scenes/GameScene';
 import type { Bullet } from './Bullet';
 
@@ -295,6 +296,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
         if (this.awakenCharge >= need) {
           this.awakenCharge = 0;
           this.awakenTier += 1;
+          this.scene.weaponVisuals?.onAwaken(this.x, this.y, this.awakenTier);
           return 'awaken';
         }
         return 'charge';
@@ -561,6 +563,8 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
         accel: 120,
         targetGetter: this.scene.getHomingTarget,
         blend: Phaser.BlendModes.NORMAL,
+        visualId: 'missile',
+        visualTier: this.awakenTier,
       });
     }
     if (count === 1) this.podSide = -this.podSide;
@@ -580,16 +584,15 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     const golden = awaken > 0 ? 0xfff0b8 : undefined;
     const px = this.x;
     const py = this.y - 30;
-    const muzzleColor = awaken > 0 ? 0xffd76a : this.weaponType === 'blue' ? 0x8ef6ff : this.weaponType === 'purple' ? 0xd69bff : 0xffd27a;
-    this.scene.fx.spawnMuzzleFlash(
-      px,
-      py - 4,
-      -90,
-      (this.weaponType === 'blue' ? 0.72 : 0.9) + awaken * 0.06,
-      muzzleColor,
-    );
-    // Dynamic light: every volley pulses the pooled muzzle-flash light.
-    this.scene.lightRig?.notifyMuzzle(px, py - 4, muzzleColor, this.weaponType === 'blue' ? 0.8 : 1);
+    const visualId: WeaponVisualId = this.weaponType === 'blue' ? 'laser' : this.weaponType === 'purple' ? 'plasma' : 'vulcan';
+    // Six-stage visual pipeline: charge/emit handled by the visual controller;
+    // flight trails come from Bullet visual profiles; impact from GameScene.
+    this.scene.weaponVisuals?.onFire(visualId, px, py - 4, {
+      angleDeg: -90,
+      awakenTier: awaken,
+      scale: (this.weaponType === 'blue' ? 0.72 : 0.9) + awaken * 0.06,
+      level,
+    });
 
     if (this.weaponType === 'red') {
       const count = spec.count + (awaken >= 2 ? 1 : 0);
@@ -614,6 +617,8 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
           tint: golden,
           alignToVelocity: true,
           blend: Phaser.BlendModes.ADD,
+          visualId: 'vulcan',
+          visualTier: awaken,
         });
       }
       this.scene.audio.playSfx('shootRed');
@@ -634,6 +639,8 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
           scaleY: (beam.scaleY ?? 1) * (1 + 0.05 * awaken),
           tint: golden,
           blend: Phaser.BlendModes.ADD,
+          visualId: 'laser',
+          visualTier: awaken,
         });
       }
       this.scene.audio.playSfx('shootBlue');
@@ -661,6 +668,8 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
           turnRate: spec.turnRate ?? 6,
           targetGetter: this.scene.getHomingTarget,
           blend: Phaser.BlendModes.ADD,
+          visualId: 'plasma',
+          visualTier: awaken,
         });
       }
       this.scene.audio.playSfx('shootPurple');
@@ -694,6 +703,8 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
           targetGetter: this.weaponType === 'purple' ? this.scene.getHomingTarget : undefined,
           alignToVelocity: true,
           blend: Phaser.BlendModes.ADD,
+          visualId,
+          visualTier: awaken,
         });
       }
     }
@@ -705,7 +716,11 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     for (let i = 0; i < count; i++) {
       const off = count === 2 ? (i === 0 ? -22 : 22) : (i - 1) * 22;
       const a = -Math.PI / 2 + off * 0.012;
-      this.scene.fx.spawnMuzzleFlash(this.x + off, this.y - 12, -90, 0.6, 0xffb347);
+      this.scene.weaponVisuals?.onFire('missile', this.x + off, this.y - 12, {
+        angleDeg: -90,
+        awakenTier: this.awakenTier,
+        scale: 0.6,
+      });
       this.scene.playerBullets.spawn({
         owner: 'player',
         x: this.x + off,
@@ -722,6 +737,8 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
         accel: 170,
         targetGetter: this.scene.getHomingTarget,
         blend: Phaser.BlendModes.NORMAL,
+        visualId: 'missile',
+        visualTier: this.awakenTier,
       });
     }
     this.scene.audio.playSfx('missile');

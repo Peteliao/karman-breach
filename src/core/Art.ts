@@ -2298,6 +2298,123 @@ export function generateBosses(scene: Phaser.Scene): void {
       c.restore();
     }
   });
+  ensureBossDamageTextures(scene);
+}
+
+/**
+ * Procedural local-damage decals shared by all nine bosses:
+ *  - boss_dmg_crack : hull fracture + soot + ember seams (phase damage)
+ *  - boss_dmg_scorch: persistent crater left by a destroyed turret
+ *  - boss_dmg_core  : additive core-overload glow (exposed core / death)
+ *  - boss_dmg_part  : wounded turret plate cracks + warning lamp
+ */
+function ensureBossDamageTextures(scene: Phaser.Scene): void {
+  tex(scene, 'boss_dmg_crack', 160, 160, (c) => {
+    const cx = 80;
+    const cy = 80;
+    c.fillStyle = rgrad(c, cx, cy, 4, 74, [
+      [0, 'rgba(10,6,8,0.72)'],
+      [0.45, 'rgba(24,10,8,0.42)'],
+      [1, 'rgba(10,6,8,0)'],
+    ]);
+    c.beginPath();
+    c.arc(cx, cy, 74, 0, TAU);
+    c.fill();
+    for (let b = 0; b < 6; b++) {
+      const a = (b / 6) * TAU + 0.22;
+      const len = 42 + (b % 3) * 14;
+      c.beginPath();
+      c.moveTo(cx, cy);
+      let px = cx;
+      let py = cy;
+      for (let k = 1; k <= 5; k++) {
+        const u = k / 5;
+        const jitter = Math.sin(b * 7.3 + k * 3.1) * 11 * u;
+        px = cx + Math.cos(a) * len * u - Math.sin(a) * jitter;
+        py = cy + Math.sin(a) * len * u + Math.cos(a) * jitter;
+        c.lineTo(px, py);
+      }
+      c.strokeStyle = 'rgba(255,138,48,0.55)';
+      c.lineWidth = 3.4;
+      c.stroke();
+      c.strokeStyle = 'rgba(8,4,6,0.95)';
+      c.lineWidth = 1.8;
+      c.stroke();
+      if (b % 2 === 0) {
+        glowHex(c, px, py, 9, 0xff7a2a, 0.55, 'lighter');
+        circle(c, px, py, 1.6, '#ffe4a8');
+      }
+    }
+    glowHex(c, cx, cy, 26, 0xff6a2a, 0.35, 'lighter');
+  });
+
+  tex(scene, 'boss_dmg_scorch', 96, 96, (c) => {
+    c.fillStyle = rgrad(c, 48, 48, 2, 44, [
+      [0, 'rgba(4,3,5,0.92)'],
+      [0.5, 'rgba(22,10,8,0.68)'],
+      [0.82, 'rgba(160,56,20,0.28)'],
+      [1, 'rgba(160,56,20,0)'],
+    ]);
+    c.beginPath();
+    c.arc(48, 48, 44, 0, TAU);
+    c.fill();
+    c.strokeStyle = 'rgba(255,160,70,0.42)';
+    c.lineWidth = 1.6;
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * TAU + 0.3;
+      c.beginPath();
+      c.moveTo(48 + Math.cos(a) * 12, 48 + Math.sin(a) * 12);
+      c.lineTo(48 + Math.cos(a) * (28 + (k % 3) * 6), 48 + Math.sin(a) * (28 + (k % 3) * 6));
+      c.stroke();
+    }
+  });
+
+  tex(scene, 'boss_dmg_core', 120, 120, (c) => {
+    glowHex(c, 60, 60, 56, 0xffd76a, 0.72, 'lighter');
+    glowHex(c, 60, 60, 28, 0xffffff, 0.9, 'lighter');
+    circle(c, 60, 60, 14, rgrad(c, 60, 60, 1, 14, [
+      [0, 'rgba(255,255,255,1)'],
+      [0.45, 'rgba(255,230,150,0.9)'],
+      [1, 'rgba(255,120,40,0)'],
+    ]));
+    c.strokeStyle = 'rgba(255,232,170,0.55)';
+    c.lineWidth = 1.6;
+    for (const rad of [25, 38]) {
+      c.beginPath();
+      c.arc(60, 60, rad, 0, TAU);
+      c.stroke();
+    }
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * TAU;
+      line(c, 60 + Math.cos(a) * 18, 60 + Math.sin(a) * 18, 60 + Math.cos(a) * 50, 60 + Math.sin(a) * 50, 'rgba(255,215,106,0.45)', 1.5);
+    }
+  });
+
+  tex(scene, 'boss_dmg_part', 58, 58, (c) => {
+    c.fillStyle = rgrad(c, 29, 29, 3, 26, [
+      [0, 'rgba(14,8,8,0.62)'],
+      [0.65, 'rgba(28,12,8,0.35)'],
+      [1, 'rgba(28,12,8,0)'],
+    ]);
+    c.beginPath();
+    c.arc(29, 29, 26, 0, TAU);
+    c.fill();
+    c.strokeStyle = 'rgba(10,4,6,0.92)';
+    c.lineWidth = 2.2;
+    c.beginPath();
+    c.moveTo(10, 16);
+    c.lineTo(25, 26);
+    c.lineTo(20, 42);
+    c.moveTo(46, 14);
+    c.lineTo(33, 28);
+    c.lineTo(44, 40);
+    c.stroke();
+    c.strokeStyle = 'rgba(255,148,60,0.55)';
+    c.lineWidth = 1;
+    c.stroke();
+    glowHex(c, 29, 29, 10, 0xff5a3c, 0.58, 'lighter');
+    circle(c, 29, 29, 2, '#ffe4a8');
+  });
 }
 
 /** Small helper used inside the Ironclad drawing. */

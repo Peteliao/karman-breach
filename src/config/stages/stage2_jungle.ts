@@ -12,8 +12,16 @@ export const stage2Jungle: StageConfig = {
     enemyBulletPalette: { normal: '#ff3b4e', heavy: '#ffe14a', outlineDark: false },
     enemyTint: 0xb6cda0,
     layers: [
-      { key: 's2_far', scrollMultiplier: 0.24, depth: DEPTH.BG_FAR },
-      { key: 's2_near', scrollMultiplier: 1.0, depth: DEPTH.BG_GROUND },
+      { key: 's2_far', scrollMultiplier: 0.20, depth: DEPTH.BG_FAR, role: 'L1_FAR' },
+      { key: 's2_mid', scrollMultiplier: 0.55, depth: DEPTH.BG_FAR + 4, alpha: 0.86, driftX: -5, role: 'L2_MID' },
+      { key: 's2_near', scrollMultiplier: 1.0, depth: DEPTH.BG_GROUND, role: 'L3_GROUND' },
+      { key: 's2_fore', scrollMultiplier: 1.48, depth: DEPTH.BG_FORE, alpha: 0.88, role: 'L4_FORE' },
+    ],
+    mapEvents: [
+      { atMs: 6200, type: 'canopySweep', durationMs: 4400 },
+      { atMs: 15000, type: 'waterfallMist', durationMs: 4600 },
+      { atMs: 25500, type: 'canopySweep', durationMs: 4200 },
+      { atMs: 36000, type: 'waterfallMist', durationMs: 4800 },
     ],
     weather: { type: 'mist', intervalMs: 5000 },
     skyTint: { from: 0x5cffb0, to: 0xff8a3c },

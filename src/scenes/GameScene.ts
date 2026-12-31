@@ -20,6 +20,9 @@ import { ensureStageTextures, STAGE_SCROLL_KEYS } from '../core/BackgroundArt';
 import { quality } from '../core/Quality';
 import { HdAssetLoader, HD_READY_EVENT, type HdReadyPayload } from '../core/HdAssetLoader';
 import { ensureStageNormalMaps } from '../core/NormalMapGen';
+import { EnvironmentDirector } from '../core/map/EnvironmentDirector';
+import { WeaponVisualController } from '../systems/weapons/WeaponVisualController';
+import { BossDeathDirector, type BossDeathAnchors } from '../systems/boss/BossDeathDirector';
 import { LightRig } from '../systems/LightRig';
 import { RibbonTrailSystem } from '../systems/RibbonTrail';
 import { PostFx } from '../systems/PostFx';
@@ -265,6 +268,12 @@ export class GameScene extends Phaser.Scene {
   /** Camera-level shockwave + cloud-curtain stage transitions. */
   postFx!: PostFx;
   director!: StageDirector;
+  /** L5 decorative map events, fully isolated from bullet patterns. */
+  environmentDirector!: EnvironmentDirector;
+  /** Data-driven weapon visual pipeline (independent of damage/collision). */
+  weaponVisuals!: WeaponVisualController;
+  /** Layered Boss death choreography (pure VFX, cancellable). */
+  bossDeathDirector!: BossDeathDirector;
   lootSystem!: LootSystem;
   supportSystem!: SupportSystem;
   readonly perks = new PerkSystem();
@@ -289,7 +298,8 @@ export class GameScene extends Phaser.Scene {
   private skipPreferencePrompt = false;
   private autoShieldTimer = 0;
   private atmoTimer = 0;
-  private arcs: LightningArc[] = [];
+  /** Live chain-arc records consumed by the visual renderer (QA-accessible). */
+  arcs: LightningArc[] = [];
   private critPopupAt = -999;
   private bountyGfx!: Phaser.GameObjects.Graphics;
   private arcGfx!: Phaser.GameObjects.Graphics;
@@ -489,6 +499,7 @@ export class GameScene extends Phaser.Scene {
     });
     this.weather = new WeatherSystem(this);
     this.bg = new ParallaxBg(this);
+    this.environmentDirector = new EnvironmentDirector(this);
     this.shadows = new ShadowSystem(this);
     this.director = new StageDirector(this);
 
@@ -506,6 +517,8 @@ export class GameScene extends Phaser.Scene {
     this.hpGraphics = this.add.graphics().setDepth(DEPTH.EXPLOSION + 6);
     this.bountyGfx = this.add.graphics().setDepth(DEPTH.OVERLAY - 6);
     this.arcGfx = this.add.graphics().setDepth(DEPTH.EXPLOSION + 3).setBlendMode(Phaser.BlendModes.ADD);
+    this.weaponVisuals = new WeaponVisualController(this, this.arcGfx);
+    this.bossDeathDirector = new BossDeathDirector(this);
     this.autopilotGfx = this.add.graphics().setDepth(DEPTH.OVERLAY - 4).setBlendMode(Phaser.BlendModes.ADD);
     this.autopilotGfxDirty = false;
     // V2 #7: red edge-arrow overlay for blitz squad radio warnings.
@@ -642,6 +655,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private clearBossDeathTimers(): void {
+    this.bossDeathDirector?.cancel();
     for (const t of this.bossDeathTimers) t.remove(false);
     this.bossDeathTimers = [];
   }
@@ -698,6 +712,8 @@ export class GameScene extends Phaser.Scene {
     if (!opts.keepWeather) {
       this.weather.setStage(cfg.theme);
     }
+    this.environmentDirector.setStage(cfg.theme);
+    this.weaponVisuals?.reset();
     // Stage atmosphere: ambient light colour, feature light (lava / searchlight…)
     // and the four-stop colour grade used by ParallaxBg.
     this.lightRig.setStage(stageId);
@@ -2169,7 +2185,7 @@ export class GameScene extends Phaser.Scene {
     this.prefetchNextStage();
   }
 
-  onBossDefeated(boss: Boss): void {
+  onBossDefeated(boss: Boss, anchors?: BossDeathAnchors): void {
     if (this.run.gameOver || this.bossDeathFinalized || this.stageClearActive) return;
     const cfg = this.stageCfg.boss;
     this.bossDying = true;
@@ -2195,51 +2211,23 @@ export class GameScene extends Phaser.Scene {
     const gain = this.addScore(bonusBase, boss.x, boss.y - 40, false);
     this.fx.popupText(boss.x, boss.y - 30, `BOSS BREAK +${gain}`, '#ffe27a', 22);
 
-    const cinematic = !!cfg.cinematicDeath;
-    if (cinematic) {
-      this.fx.startSlowMotion(0.25, 760, () => this.finishBossDeath());
-    }
-
-    const waves = cinematic ? 7 : 5;
-    const span = cinematic ? 660 : 600;
-    // Unique themed death palette per boss (falls back to the bullet accent).
-    const deathColor = cfg.deathColor ?? cfg.accent;
-    for (let i = 0; i < waves; i++) {
-      const delay = (span / (waves - 1)) * i;
-      const t = this.time.delayedCall(delay, () => {
-        if (this.run.gameOver) return;
-        const ox = Phaser.Math.Between(-72, 72);
-        const oy = Phaser.Math.Between(-52, 52);
-        this.fx.spawnExplosion(boss.x + ox, boss.y + oy, 1.6 + Math.random() * 1.1, false, deathColor);
-        this.fx.pulseRing(boss.x + ox * 0.4, boss.y + oy * 0.4, deathColor, 0.2, 2.3, 440, 0.6);
-        // 连环子爆炸: theme-coloured secondary detonations drift outward.
-        if (i >= 2) {
-          for (let k = 0; k < 2; k++) {
-            this.time.delayedCall(90 + k * 80, () => {
-              if (this.run.gameOver) return;
-              this.fx.spawnExplosion(
-                boss.x + Phaser.Math.Between(-110, 110),
-                boss.y + Phaser.Math.Between(-70, 70),
-                0.7 + Math.random() * 0.5,
-                false,
-                deathColor,
-                true,
-              );
-            });
-          }
-        }
-        if (i % 2 === 0) this.audio.playSfx('explosion');
-        if (i === waves - 1) this.audio.playSfx('bossExplosion');
-      });
-      this.bossDeathTimers.push(t);
-    }
-    if (!cinematic) {
-      this.bossDeathTimers.push(this.time.delayedCall(920, () => this.finishBossDeath()));
-    }
+    // Cinematic bosses slow scene time so the four death beats read clearly;
+    // the director's FINALIZE beat drives finishBossDeath (no double finish).
+    if (cfg.cinematicDeath) this.fx.startSlowMotion(0.28, 940);
+    this.bossDeathDirector.start(
+      boss,
+      cfg,
+      anchors ?? boss.getDeathAnchors(),
+      (delayMs, cb) => {
+        this.bossDeathTimers.push(this.time.delayedCall(delayMs, cb));
+      },
+      () => this.finishBossDeath(),
+    );
   }
 
   private finishBossDeath(): void {
     if (this.bossDeathFinalized || this.run.gameOver) return;
+    this.bossDeathDirector.cancel();
     this.bossDeathFinalized = true;
     this.bossDying = false;
     this.boss.finishDeath();
@@ -2671,10 +2659,28 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  /** Directional hit sparks along the projectile's rebound vector (-vx, -vy ± 45°). */
-  private hitSparksFromBullet(b: Bullet, warm: boolean, count: number): void {
+  /** Directional hit sparks + profile-driven impact feedback along the rebound vector. */
+  private hitSparksFromBullet(b: Bullet, warm: boolean, count: number, suppressExplosion = false, isBoss = false): void {
     const body = b.body as Phaser.Physics.Arcade.Body | null;
-    this.fx.spawnHitSparks(b.x, b.y, body?.velocity.x ?? 0, body?.velocity.y ?? -300, warm, count);
+    const vx = body?.velocity.x ?? 0;
+    const vy = body?.velocity.y ?? -300;
+    if (b.owner === 'player' && this.weaponVisuals) {
+      const key = b.texture?.key ?? '';
+      const id = b.isMissile || key === 'pb_missile'
+        ? 'missile'
+        : key === 'pb_blue' || key === 'pb_blue_h'
+          ? 'laser'
+          : key === 'pb_purple'
+            ? 'plasma'
+            : 'vulcan';
+      this.weaponVisuals.onImpact(id, b.x, b.y, vx, vy, {
+        crit: count >= 6,
+        isBoss,
+        skipExplosion: suppressExplosion,
+      });
+      return;
+    }
+    this.fx.spawnHitSparks(b.x, b.y, vx, vy, warm, count);
   }
 
   /**
@@ -2797,7 +2803,7 @@ export class GameScene extends Phaser.Scene {
     const applied = e.takeDamage(dmg, b.x, b.y);
     this.killSourceCopilot = prevKillSource;
     if (applied > 0) {
-      this.hitSparksFromBullet(b, b.isMissile || crit, b.isMissile ? 5 : crit ? 6 : 3);
+      this.hitSparksFromBullet(b, b.isMissile || crit, b.isMissile ? 5 : crit ? 6 : 3, b.isMissile);
       this.critFeedback(b.x, b.y, crit);
       this.audio.playSfx('hit');
       this.tryChainArc(e, e.x, e.y, dmg);
@@ -2816,7 +2822,7 @@ export class GameScene extends Phaser.Scene {
     const { dmg, crit } = this.rollDamage(b.damage);
     const applied = boss.damageCore(dmg);
     if (applied > 0) {
-      this.hitSparksFromBullet(b, b.isMissile || crit, b.isMissile ? 5 : crit ? 6 : 3);
+      this.hitSparksFromBullet(b, b.isMissile || crit, b.isMissile ? 5 : crit ? 6 : 3, false, true);
       this.critFeedback(b.x, b.y, crit);
       this.audio.playSfx('hit');
     }
@@ -2838,6 +2844,7 @@ export class GameScene extends Phaser.Scene {
     const { dmg, crit } = this.rollDamage(b.damage);
     boss.damagePart(idx, dmg, b.x, b.y);
     this.killSourceCopilot = prevKillSource;
+    this.hitSparksFromBullet(b, b.isMissile || crit, b.isMissile ? 5 : crit ? 6 : 3, false, true);
     this.critFeedback(b.x, b.y, crit);
     this.audio.playSfx('hit');
     this.consumePlayerBullet(b);
@@ -2853,7 +2860,7 @@ export class GameScene extends Phaser.Scene {
     const { dmg, crit } = this.rollDamage(b.damage);
     const applied = mb.damageCore(dmg);
     if (applied > 0) {
-      this.hitSparksFromBullet(b, b.isMissile || crit, b.isMissile ? 5 : crit ? 6 : 3);
+      this.hitSparksFromBullet(b, b.isMissile || crit, b.isMissile ? 5 : crit ? 6 : 3, b.isMissile);
       this.critFeedback(b.x, b.y, crit);
       this.audio.playSfx('hit');
       if (b.isMissile) this.applyMissileAoe(b.x, b.y, dmg, null);
@@ -3058,6 +3065,7 @@ export class GameScene extends Phaser.Scene {
     const px = this.player.x;
     const py = this.player.y;
     this.fx.bomb(px, py);
+    this.weaponVisuals.onBomb(px, py);
     this.fx.whiteFlash(0.42, 190);
     this.fx.shake(420, 0.017);
     this.postFx?.triggerShock(0.03, 360);
@@ -3945,24 +3953,8 @@ export class GameScene extends Phaser.Scene {
         g.fillRect(x + 8, y + 5.2, Math.max(2, (w - 12) * frac), 2);
       }
     }
-    // Chain-arc lightning lines
-    const ag = this.arcGfx;
-    if (ag) {
-      ag.clear();
-      for (let i = this.arcs.length - 1; i >= 0; i--) {
-        const a = this.arcs[i];
-        a.age += delta;
-        if (a.age > 180) {
-          this.arcs.splice(i, 1);
-          continue;
-        }
-        const alpha = 1 - a.age / 180;
-        ag.lineStyle(3.4, a.color, 0.35 * alpha);
-        ag.lineBetween(a.x1, a.y1, a.x2, a.y2);
-        ag.lineStyle(1.4, 0xffffff, 0.9 * alpha);
-        ag.lineBetween(a.x1, a.y1, a.x2, a.y2);
-      }
-    }
+    // Chain-arc lightning is rendered by weaponVisuals.lightning (jagged
+    // segmented curves + forks); gs.arcs remains the canonical arc data.
   }
 
   update(time: number, delta: number): void {
@@ -3973,9 +3965,11 @@ export class GameScene extends Phaser.Scene {
       const drift = (this.stageCfg?.theme.baseScrollSpeed ?? 120) * 0.3 * dt;
       this.bg.update(drift, dt);
       this.weather.update(time, delta);
+      this.environmentDirector.reset();
       this.shadows.sync(time);
       this.beamGraphics.clear();
       this.tickBounties(delta, time);
+      this.weaponVisuals.update(time, delta);
       this.lightRig.update(time, delta);
       this.postFx.update(time);
       this.ribbons.update(time);
@@ -4014,6 +4008,9 @@ export class GameScene extends Phaser.Scene {
     this.bg.update(scrollDelta, dt);
     this.fx.update(scrollDelta);
     this.weather.update(time, delta);
+    this.environmentDirector.setBudget(this.weaponVisuals.budget);
+    this.environmentDirector.update(this.run.stageElapsedMs, scrollDelta, delta);
+    this.weaponVisuals.update(time, delta);
     this.director.update(scrollDelta, delta);
 
     // ---- V2 #7 blitz squad overlay + deadline ----
@@ -4410,6 +4407,7 @@ export class GameScene extends Phaser.Scene {
     audio.setReverbEnabled(prof.reverb);
     this.lightRig?.applyTier();
     this.bg?.refreshTier();
+    this.weaponVisuals?.refreshTier();
     this.postFx?.refreshTier();
     this.player?.refreshQualityFx();
     this.boss?.refreshQualityFx();
@@ -4456,6 +4454,11 @@ export class GameScene extends Phaser.Scene {
       },
       bgGrade: this.bg?.gradeActive() ?? false,
       bgLitLayers: this.bg?.litLayerCount() ?? 0,
+      mapLayers: this.bg?.layerRoles() ?? {},
+      mapEvents: this.environmentDirector?.debugState() ?? null,
+      weaponVisuals: this.weaponVisuals?.debugState() ?? null,
+      bossDamage: this.boss?.damageState() ?? null,
+      bossDeath: this.bossDeathDirector?.debugState() ?? null,
       hd: HdAssetLoader.status(),
       audio: audio.debugState(),
     };
@@ -4469,6 +4472,8 @@ export class GameScene extends Phaser.Scene {
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.input.keyboard?.off('keydown-E', this.onAutopilotKey, this);
     this.stopAutopilotForStageChange();
+    this.environmentDirector?.destroy();
+    this.weaponVisuals?.destroy();
     this.clearBounties(false);
     this.clearBlitzState();
     if (this.autopilotGfx?.scene) this.autopilotGfx.destroy();

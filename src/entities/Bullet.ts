@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { DEPTH, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
 import { disablePooledBody, enablePooledBody } from '../core/PhysicsLifecycle';
+import { getAwakeningVisual, WEAPON_VISUAL_PROFILES, type WeaponVisualId } from '../systems/weapons/WeaponVisualProfile';
 import type { GameScene } from '../scenes/GameScene';
 
 export type BulletOwner = 'player' | 'enemy';
@@ -62,6 +63,10 @@ export interface BulletFireOptions {
   /** Coloured trail particle accent + emission period (ms). */
   trailColor?: number;
   trailMs?: number;
+  /** Visual-only weapon profile id; never used by damage or collision code. */
+  visualId?: WeaponVisualId;
+  /** Visual-only awakening tier (0..3) for trail width / core tint. */
+  visualTier?: number;
 }
 
 export class Bullet extends Phaser.Physics.Arcade.Image {
@@ -98,6 +103,8 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
   private clusterDone = false;
   trailColor = 0;
   private trailMs = 0;
+  visualId: WeaponVisualId | null = null;
+  visualTier = 0;
 
   constructor(scene: Phaser.Scene, x: number, y: number, texture = 'pb_red') {
     super(scene, x, y, texture);
@@ -138,6 +145,8 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
     this.clusterDone = false;
     this.trailColor = opts.trailColor ?? 0;
     this.trailMs = opts.trailMs ?? 0;
+    this.visualId = opts.visualId ?? null;
+    this.visualTier = opts.visualTier ?? 0;
     if (opts.sine) {
       this.sine = {
         amp: opts.sine.amp,
@@ -197,6 +206,8 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
     this.boomerangAtAge = 0;
     this.boomerangActive = false;
     this.homingDelayMs = 0;
+    this.visualId = null;
+    this.visualTier = 0;
     this.clearTint();
     disablePooledBody(this);
   }
@@ -324,7 +335,17 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
     // ---- Mesh ribbon trails (silky bent energy bands, replaces dot trails) ----
     const gs = this.scene as unknown as GameScene | null | undefined;
     if (gs?.ribbons) {
-      if (this.owner === 'player' && this.isMissile) {
+      const profile = this.owner === 'player' && this.visualId
+        ? WEAPON_VISUAL_PROFILES[this.visualId]
+        : null;
+      if (profile && profile.trailType !== 'none') {
+        const aw = getAwakeningVisual(profile.weaponId, this.visualTier);
+        const budget = gs.weaponVisuals?.budget ?? 1;
+        const width = profile.trailWidth * aw.trailWidthMul * (0.65 + 0.35 * budget);
+        const color = this.visualTier > 0 ? aw.coreColor : profile.trailColor;
+        // MK-II/III widen and re-tint the ribbon; filaments are drawn by LaserRenderer.
+        gs.ribbons.feed(this, this.x, this.y, color, width, profile.trailLifeMs, 6);
+      } else if (this.owner === 'player' && this.isMissile) {
         gs.ribbons.feed(this, this.x, this.y, this.isHeavy ? 0xffd27a : 0xffa64a, this.isHeavy ? 17 : 12, 250, 6);
       } else if (this.trailColor !== 0) {
         gs.ribbons.feed(this, this.x, this.y, this.trailColor, 12, 210, 6);

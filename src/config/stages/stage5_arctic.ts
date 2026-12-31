@@ -14,8 +14,16 @@ export const stage5Arctic: StageConfig = {
     enemyTint: 0xc4dff2,
     enemyAccent: 'frost',
     layers: [
-      { key: 's5_far', scrollMultiplier: 0.24, depth: DEPTH.BG_FAR },
-      { key: 's5_near', scrollMultiplier: 1.0, depth: DEPTH.BG_GROUND },
+      { key: 's5_far', scrollMultiplier: 0.20, depth: DEPTH.BG_FAR, role: 'L1_FAR' },
+      { key: 's5_mid', scrollMultiplier: 0.56, depth: DEPTH.BG_FAR + 4, alpha: 0.84, role: 'L2_MID' },
+      { key: 's5_near', scrollMultiplier: 1.0, depth: DEPTH.BG_GROUND, role: 'L3_GROUND' },
+      { key: 's5_fore', scrollMultiplier: 1.50, depth: DEPTH.BG_FORE, alpha: 0.86, role: 'L4_FORE' },
+    ],
+    mapEvents: [
+      { atMs: 6200, type: 'iceFracture', durationMs: 3200, x: 140 },
+      { atMs: 15500, type: 'whiteoutGust', durationMs: 4600 },
+      { atMs: 27000, type: 'iceFracture', durationMs: 3200, x: 390 },
+      { atMs: 37000, type: 'whiteoutGust', durationMs: 4800 },
     ],
     fxLayers: [
       { key: 's5_aurora', scrollMultiplier: 0.16, depth: DEPTH.BG_FAR + 2, alpha: 0.6, blendMode: Phaser.BlendModes.ADD, motion: 'drift', driftX: 9 },

@@ -13,8 +13,16 @@ export const stageEXSky: StageConfig = {
     enemyTint: 0xffe9b8,
     enemyAccent: 'glow',
     layers: [
-      { key: 'sEX_far', scrollMultiplier: 0.22, depth: DEPTH.BG_FAR },
-      { key: 'sEX_near', scrollMultiplier: 0.95, depth: DEPTH.BG_GROUND },
+      { key: 'sEX_far', scrollMultiplier: 0.18, depth: DEPTH.BG_FAR, role: 'L1_FAR' },
+      { key: 'sEX_mid', scrollMultiplier: 0.52, depth: DEPTH.BG_FAR + 4, alpha: 0.84, role: 'L2_MID' },
+      { key: 'sEX_near', scrollMultiplier: 0.95, depth: DEPTH.BG_GROUND, role: 'L3_GROUND' },
+      { key: 'sEX_fore', scrollMultiplier: 1.42, depth: DEPTH.BG_FORE, alpha: 0.82, role: 'L4_FORE' },
+    ],
+    mapEvents: [
+      { atMs: 6000, type: 'energyRingBoot', durationMs: 4400 },
+      { atMs: 15500, type: 'goldCloudSwell', durationMs: 5000 },
+      { atMs: 26500, type: 'energyRingBoot', durationMs: 4600 },
+      { atMs: 37500, type: 'goldCloudSwell', durationMs: 5000 },
     ],
     weather: { type: 'clouds', intervalMs: 4200 },
     skyTint: { from: 0xffd76a, to: 0xff3b5c },

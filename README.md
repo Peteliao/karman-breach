@@ -142,11 +142,13 @@ karman-breach/
 │   ├── game.ts                # 游戏懒加载入口（点击官网按钮后启动）
 │   ├── pwa.ts                 # 离线缓存、离线徽标与手动确认更新
 │   ├── config/                # 关卡、敌机、武器、强化卡、时长预设配置
-│   ├── core/                  # 程序化纹理、背景美术、物理生命周期
+│   ├── core/                  # 程序化纹理、背景美术、物理生命周期、map/ 环境事件导演
 │   ├── entities/              # Player、Enemy、Boss、Bullet、Pickup 等
 │   ├── pools/                 # 子弹与掉落物对象池
 │   ├── scenes/                # Boot / Preload / Title / Game / HUD
 │   ├── systems/               # AI 导演、战利品、天气、音效、检查点、强化等
+│   │   ├── weapons/           # 数据驱动武器视觉 Profile 与六阶段视觉管线
+│   │   └── boss/              # Boss 分层死亡演出导演
 │   └── site/                  # 官网页面、分享图标、来源统计与配置
 └── scripts/
     ├── generate-share-image.mjs  # 生成分享预览图
@@ -168,6 +170,16 @@ karman-breach/
 - **外置高清素材热插拔**：把高清 WebP + `_n.webp` 法线图放进 `public/assets/hd/` 并在 `manifest.json` 登记即可无缝切换；缺失 / 失败静默回退、零报错。`assets/hd/**` **不会**进入首屏预缓存，而是由 Workbox `runtimeCaching` 按 `CacheFirst`（60 条 / 90 天）按关离线缓存。完整生图铁律、主角机 / 9 大 Boss / 9 关无缝地形提示词库见 [`public/assets/hd/PROMPTS.md`](./public/assets/hd/PROMPTS.md)；`npm run hd:pipeline` 可一键完成纯黑底抠图、炮口居中裁切、Sobel 法线烘焙、WebP 压缩（diffuse q82 / normal q90）与 `manifest.json` 同步。
 - **音频升级**：Web Audio 合成器新增 120→35 Hz Sub-bass 冲击层、0.35 s 程序化卷积混响与动态低通（受击 / 子弹时间压暗高频）；`manifest.json` 登记 CC0 OGG 采样后自动优先播放真实采样。
 - **许可合规**：程序化资产与外置素材的署名规范见 [`ASSETS_LICENSE.md`](./ASSETS_LICENSE.md)，外置素材投放说明见 [`public/assets/hd/README.md`](./public/assets/hd/README.md)。
+
+### 视觉战斗系统 2.0（v1.7+）
+
+在保留全部战斗数值、碰撞判定与既有渲染管线的前提下，升级地图纵深、武器辨识度与 Boss 战斗反馈：
+
+- **九关五层地图**：L1 远景 / L2 中景 / L3 主战场 / L4 近景（独立视差速度与遮挡关系，`DEPTH.BG_FORE` 位于地面单位之上、玩家与弹幕之下）/ L5 天气与环境事件。18 张新增程序化无缝中近景纹理挂接 Sobel 法线与 HD 热插拔；L1/L4 不受光、仅 L2/L3 受光（L3 自阴影），保持光照成本恒定。
+- **纯视觉环境事件导演**：`src/core/map/EnvironmentDirector.ts` 以单个池化 Graphics 管理 20 种主题事件（沙暴墙、树冠掠过、雷达扫描、巨浪涌来、冰裂、熔岩喷发、全息故障、陨石群、能量环启动等），与敌弹/伤害系统完全隔离，随画质档位与帧时间预算降级。
+- **数据驱动武器视觉**：`src/systems/weapons/` 为 6 类武器定义 Profile 与蓄能 → 发射 → 飞行 → 命中 → 爆炸 → 消散六阶段规范；电弧改为分段扰动+分叉+终点爆裂，激光新增蓄能环/双层光束/局部灼烧，导弹按 Profile 分级爆炸；MK-I~MK-III 具备独立发射几何、双丝带与觉醒形态动画。
+- **Boss 局部受损与分层死亡**：炮塔低血量叠加裂纹、摧毁后在机体留下永久焦痕并暴露核心，阶段推进压暗装甲并叠加结构裂纹；死亡改为炮塔链爆 → 装甲裂甲 → 核心过载 → 结构崩解四拍演出，复用 FxManager/LightRig/PostFx 并可随时中断清理。
+- **动态降级**：`WeaponVisualController` 以帧时间 EWMA 驱动 5 档视觉预算，配合命中特效节流保护对象池；绝不降低玩家弹幕可读性或改变碰撞判定。
 
 ---
 

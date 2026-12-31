@@ -12,8 +12,16 @@ export const stage4Ocean: StageConfig = {
     enemyBulletPalette: { normal: '#ffe14a', heavy: '#ff5a2a', outlineDark: false },
     enemyTint: 0xa8c6e0,
     layers: [
-      { key: 's4_far', scrollMultiplier: 0.2, depth: DEPTH.BG_FAR },
-      { key: 's4_near', scrollMultiplier: 1.0, depth: DEPTH.BG_GROUND },
+      { key: 's4_far', scrollMultiplier: 0.16, depth: DEPTH.BG_FAR, role: 'L1_FAR' },
+      { key: 's4_mid', scrollMultiplier: 0.52, depth: DEPTH.BG_FAR + 4, alpha: 0.88, driftX: 4, role: 'L2_MID' },
+      { key: 's4_near', scrollMultiplier: 1.0, depth: DEPTH.BG_GROUND, role: 'L3_GROUND' },
+      { key: 's4_fore', scrollMultiplier: 1.46, depth: DEPTH.BG_FORE, alpha: 0.88, role: 'L4_FORE' },
+    ],
+    mapEvents: [
+      { atMs: 6800, type: 'waveSurge', durationMs: 5200 },
+      { atMs: 16000, type: 'seaLightning', durationMs: 2200 },
+      { atMs: 26000, type: 'waveSurge', durationMs: 5000 },
+      { atMs: 37000, type: 'seaLightning', durationMs: 2400 },
     ],
     weather: { type: 'lightning', intervalMs: 4300 },
     skyTint: { from: 0x8cc8ff, to: 0xffe14a },

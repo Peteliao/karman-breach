@@ -22,6 +22,14 @@ interface BossPart {
   offsetY: number;
 }
 
+interface HullDecal {
+  image: Phaser.GameObjects.Image;
+  offsetX: number;
+  offsetY: number;
+  baseAlpha: number;
+  pulse: boolean;
+}
+
 type StreamKind = 'spiral' | 'twin' | 'cross' | 'lance' | 'sine';
 
 interface AttackStream {
@@ -47,6 +55,15 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
   state: 'idle' | 'enter' | 'active' | 'dying' | 'dead' = 'idle';
 
   private parts: BossPart[] = [];
+  /** Persistent hull decals (phase cracks, destroyed-turret craters, exposed core). */
+  private decals: HullDecal[] = [];
+  /** Wounded turret overlays keyed by part index. */
+  private partOverlays = new Map<number, Phaser.GameObjects.Image>();
+  private woundedParts = new Set<number>();
+  private destroyedPartOffsets: [number, number][] = [];
+  private themeTint = 0xffffff;
+  private hullTint = 0xffffff;
+  private emberFxCooldown = 0;
   private timers: Phaser.Time.TimerEvent[] = [];
   private stream: AttackStream | null = null;
   private attackTimer = 0;
@@ -90,6 +107,7 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
   setup(config: BossConfig, hpMultiplier = 1): void {
     this.clearTimers();
     this.stream = null;
+    this.clearDecals();
     this.destroyParts();
     this.config = config;
     this.maxHp = Math.round(config.hp * hpMultiplier);
@@ -105,6 +123,10 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     this.aimDeg = 90;
 
     const baseTint = this.scene.stageCfg?.theme.enemyTint ?? 0xffffff;
+    this.themeTint = baseTint;
+    this.hullTint = baseTint;
+    this.destroyedPartOffsets = [];
+    this.emberFxCooldown = 0;
     this.setData('baseTint', baseTint);
     this.clearTint();
     this.setTintMode(Phaser.TintModes.MULTIPLY);
@@ -172,6 +194,114 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
       this.scene.lightRig?.detach(c);
       if (c.scene) c.destroy();
     }
+  }
+
+  /* ---- Local damage visuals (purely visual; HP / hitbox untouched) ---- */
+
+  private clearDecals(): void {
+    for (const d of this.decals) if (d.image.scene) d.image.destroy();
+    this.decals = [];
+    for (const img of this.partOverlays.values()) if (img.scene) img.destroy();
+    this.partOverlays.clear();
+    this.woundedParts.clear();
+  }
+
+  private addHullDecal(
+    texture: string, ox: number, oy: number, alpha: number, pulse = false,
+    scale = 1, additive = false,
+  ): void {
+    const img = this.scene.add.image(this.x + ox, this.y + oy, texture)
+      .setDepth(DEPTH.BOSS + (additive ? 3 : 1))
+      .setScale(scale)
+      .setAlpha(alpha)
+      .setBlendMode(additive ? Phaser.BlendModes.ADD : Phaser.BlendModes.NORMAL);
+    this.decals.push({ image: img, offsetX: ox, offsetY: oy, baseAlpha: alpha, pulse });
+  }
+
+  private static multiplyTint(a: number, b: number): number {
+    const ar = (a >> 16) & 0xff;
+    const ag = (a >> 8) & 0xff;
+    const ab = a & 0xff;
+    const br = (b >> 16) & 0xff;
+    const bg = (b >> 8) & 0xff;
+    const bb = b & 0xff;
+    return ((ar * br / 255) << 16) | ((ag * bg / 255) << 8) | ((ab * bb / 255) | 0);
+  }
+
+  /** Darken the armoured hull as phases advance; keeps hitFlash's baseTint in sync. */
+  private applyPhaseDamageTint(): void {
+    const shade = this.phaseIndex >= 2 ? 0x988a86 : 0xc0b3ac;
+    this.hullTint = Boss.multiplyTint(this.themeTint, shade);
+    this.setData('baseTint', this.hullTint);
+    this.setTintMode(Phaser.TintModes.MULTIPLY);
+    this.setTint(this.hullTint);
+  }
+
+  private markPartWounded(index: number, part: BossPart): void {
+    if (this.woundedParts.has(index)) return;
+    this.woundedParts.add(index);
+    const overlay = this.scene.add.image(part.sprite.x, part.sprite.y, 'boss_dmg_part')
+      .setDepth(DEPTH.BOSS + 2)
+      .setAlpha(0.92);
+    this.partOverlays.set(index, overlay);
+    // Structural scorch tint on the surviving turret (hitFlash restores this tint).
+    const tint = Boss.multiplyTint(this.hullTint, 0xc4a294);
+    part.sprite.setTint(tint).setTintMode(Phaser.TintModes.MULTIPLY).setData('baseTint', tint);
+    this.scene.fx.hitSpark(part.sprite.x, part.sprite.y, 0xff9a3c, 4);
+  }
+
+  private removePartOverlay(index: number): void {
+    const img = this.partOverlays.get(index);
+    if (img) {
+      if (img.scene) img.destroy();
+      this.partOverlays.delete(index);
+    }
+  }
+
+  /** Exposed core glow once all turrets are gone or the final phase is reached. */
+  private revealCore(): void {
+    if (this.decals.some((d) => d.image.texture.key === 'boss_dmg_core')) return;
+    const [cx, cy] = this.config?.coreOffset ?? [0, 26];
+    this.addHullDecal('boss_dmg_core', cx, cy, 0.72, true, 1, true);
+    this.scene.lightRig?.flashExplosion(this.x + cx, this.y + cy, 1.4, 0xffd76a);
+  }
+
+  private syncDecals(now: number): void {
+    for (const d of this.decals) {
+      if (!d.image.scene) continue;
+      d.image.setPosition(this.x + d.offsetX, this.y + d.offsetY);
+      if (d.pulse) {
+        d.image.setAlpha(d.baseAlpha * (0.78 + 0.22 * Math.sin(now * 0.008)));
+      }
+    }
+    for (const [i, img] of this.partOverlays) {
+      const part = this.parts[i];
+      if (part?.alive && img.scene) {
+        img.setPosition(part.sprite.x, part.sprite.y);
+        img.setRotation(part.sprite.rotation * 0.4);
+      }
+    }
+  }
+
+  /** Diagnostic snapshot for QA: local damage state without touching gameplay. */
+  damageState(): { phaseIndex: number; woundedParts: number; destroyedParts: number; decals: number; hullTint: number } {
+    return {
+      phaseIndex: this.phaseIndex,
+      woundedParts: this.woundedParts.size,
+      destroyedParts: this.destroyedPartOffsets.length,
+      decals: this.decals.length,
+      hullTint: this.hullTint,
+    };
+  }
+
+  /** Anchors for the layered death choreography (captured before bodies disable). */
+  getDeathAnchors(): { core: { x: number; y: number }; livingParts: { x: number; y: number }[]; destroyedParts: { x: number; y: number }[] } {
+    const [cx, cy] = this.config?.coreOffset ?? [0, 26];
+    return {
+      core: { x: this.x + cx, y: this.y + cy },
+      livingParts: this.parts.filter((p) => p.alive).map((p) => ({ x: p.sprite.x, y: p.sprite.y })),
+      destroyedParts: this.destroyedPartOffsets.map(([ox, oy]) => ({ x: this.x + ox, y: this.y + oy })),
+    };
   }
 
   private addTimer(delayMs: number, cb: () => void): void {
@@ -263,9 +393,13 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     part.hp -= amount;
     this.scene.fx.hitSpark(hitX, hitY, this.config?.accent ?? 0x7ef5ff, 3);
     this.flashHit(part.sprite);
+    if (part.hp <= part.maxHp * 0.65) this.markPartWounded(index, part);
     if (part.hp <= 0) {
       part.alive = false;
       part.hp = 0;
+      this.removePartOverlay(index);
+      this.destroyedPartOffsets.push([part.offsetX, part.offsetY]);
+      this.addHullDecal('boss_dmg_scorch', part.offsetX, part.offsetY, 0.88, false, 1.05);
       const px = part.sprite.x;
       const py = part.sprite.y;
       const accent = this.config?.accent;
@@ -284,6 +418,7 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
       this.scene.onBossPartDestroyed(px, py);
       const remaining = this.partAliveCount();
       if (remaining === 0) {
+        this.revealCore();
         this.scene.fx.popupText(this.x, this.y + 40, '核心暴露!', '#ffe27a', 22);
         this.scene.audio.playSfx('secret');
         this.scene.events.emit(EVENTS.TOAST, { text: '装甲炮台已全部摧毁 · 核心暴露，伤害全开！', color: '#ffe27a' });
@@ -310,6 +445,11 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
         if (heal > 0) this.hp = Math.min(this.maxHp, this.hp + heal);
       }
       this.attackIndex = 0;
+      // Visible structural degradation: hull darkening + fracture decals + exposed core.
+      this.applyPhaseDamageTint();
+      const [cx, cy] = this.config?.coreOffset ?? [0, 26];
+      this.addHullDecal('boss_dmg_crack', cx, cy, 0.55 + 0.18 * this.phaseIndex, false, 1 + 0.14 * this.phaseIndex);
+      if (this.phaseIndex >= this.phases.length - 1 || this.partAliveCount() === 0) this.revealCore();
       const ph = this.phase;
       const acc = this.config?.accent ?? 0xffd76a;
       // Phase ceremony: convert the whole bullet field into golden medal bursts / clear it.
@@ -789,10 +929,18 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     this.updatePartsPosition();
     this.updatePartsVisual();
 
+    this.syncDecals(this.scene.time.now);
     // Crippled Boss core and damaged turret parts emit black smoke + arc sparks
     const now = this.scene.time.now;
     const fx = this.scene.fx;
-    if (this.hp <= this.maxHp * 0.5) fx.emitDamageSmoke(this.x, this.y, now, `boss${this.fxKey}`);
+    if (this.hp <= this.maxHp * 0.5) {
+      fx.emitDamageSmoke(this.x, this.y, now, `boss${this.fxKey}`);
+      if (now - this.emberFxCooldown > 260 && quality.tier !== 'saver') {
+        this.emberFxCooldown = now;
+        const [cx, cy] = this.config?.coreOffset ?? [0, 26];
+        fx.hitSpark(this.x + cx + Phaser.Math.Between(-22, 22), this.y + cy + Phaser.Math.Between(-18, 18), 0xff8a3c, 2);
+      }
+    }
     for (let i = 0; i < this.parts.length; i++) {
       const part = this.parts[i];
       if (part.alive && part.hp <= part.maxHp * 0.5) {
@@ -821,20 +969,23 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     this.clearTimers();
     this.stream = null;
     disablePooledBody(this);
+    // Capture surviving / destroyed turret coordinates before the choreography
+    // takes over; the death director detonates them in staggered layers.
+    const anchors = this.getDeathAnchors();
     for (const part of this.parts) {
       if (part.alive) {
         part.alive = false;
-        this.scene.fx.explosion(part.sprite.x, part.sprite.y, 1.5, this.config?.accent);
         disablePooledBody(part.sprite);
       }
     }
-    this.scene.onBossDefeated(this);
+    this.scene.onBossDefeated(this, anchors);
   }
 
   /** Called by GameScene once the death cinematic completes or on cleanup. */
   finishDeath(): void {
     this.state = 'dead';
     this.clearTimers();
+    this.clearDecals();
     this.destroyParts();
     disablePooledBody(this);
     this.clearTint();
@@ -847,6 +998,7 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     this.state = 'idle';
     this.clearTimers();
     this.stream = null;
+    this.clearDecals();
     this.destroyParts();
     disablePooledBody(this);
     this.clearTint();

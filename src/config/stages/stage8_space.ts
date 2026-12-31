@@ -14,8 +14,16 @@ export const stage8Space: StageConfig = {
     enemyTint: 0xbba8e8,
     enemyAccent: 'energy',
     layers: [
-      { key: 's8_far', scrollMultiplier: 0.12, depth: DEPTH.BG_FAR },
-      { key: 's8_near', scrollMultiplier: 0.58, depth: DEPTH.BG_GROUND },
+      { key: 's8_far', scrollMultiplier: 0.10, depth: DEPTH.BG_FAR, role: 'L1_FAR' },
+      { key: 's8_mid', scrollMultiplier: 0.42, depth: DEPTH.BG_FAR + 4, alpha: 0.82, role: 'L2_MID' },
+      { key: 's8_near', scrollMultiplier: 0.58, depth: DEPTH.BG_GROUND, role: 'L3_GROUND' },
+      { key: 's8_fore', scrollMultiplier: 1.35, depth: DEPTH.BG_FORE, alpha: 0.82, role: 'L4_FORE' },
+    ],
+    mapEvents: [
+      { atMs: 6200, type: 'meteorFlyby', durationMs: 3400 },
+      { atMs: 16000, type: 'nebulaPulse', durationMs: 5200 },
+      { atMs: 27000, type: 'meteorFlyby', durationMs: 3600 },
+      { atMs: 38000, type: 'nebulaPulse', durationMs: 5200 },
     ],
     fxLayers: [
       { key: 's8_nebula', scrollMultiplier: 0.06, depth: DEPTH.BG_FAR + 2, alpha: 0.55, blendMode: Phaser.BlendModes.ADD, motion: 'drift', driftX: -5 },

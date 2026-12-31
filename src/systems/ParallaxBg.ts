@@ -199,10 +199,14 @@ export class ParallaxBg {
   private applyLayerLighting(): void {
     const lit = this.terrainLit;
     const shadow = lit && quality.profile.selfShadow;
-    const apply = (sprite: Phaser.GameObjects.TileSprite, def: { depth: number; blendMode?: Phaser.BlendModes }) => {
+    const apply = (sprite: Phaser.GameObjects.TileSprite, def: { depth: number; blendMode?: Phaser.BlendModes; role?: string }) => {
       const isMain = def.blendMode === undefined || def.blendMode === Phaser.BlendModes.NORMAL;
-      if (!isMain) {
+      // L1 distant sky and L4 near-edge silhouettes stay unlit: they are
+      // silhouette/atmosphere planes, and skipping them keeps light cost bounded
+      // while L2 midground + L3 main terrain carry contrast and self-shadow.
+      if (!isMain || def.role === 'L1_FAR' || def.role === 'L4_FORE') {
         sprite.setLighting(false);
+        sprite.setSelfShadow(false);
         return;
       }
       sprite.setLighting(lit);
@@ -323,6 +327,16 @@ export class ParallaxBg {
     const isMain = (d: { blendMode?: Phaser.BlendModes }) => d.blendMode === undefined || d.blendMode === Phaser.BlendModes.NORMAL;
     for (const l of this.layers) if (l.sprite.lighting === true && isMain(l.def)) n += 1;
     return n;
+  }
+
+  /** Live layer-role breakdown for visual-system diagnostics. */
+  layerRoles(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const l of this.layers) {
+      const role = l.def.role ?? 'LEGACY';
+      out[role] = (out[role] ?? 0) + 1;
+    }
+    return out;
   }
 
   private ensureOverlays(): void {
