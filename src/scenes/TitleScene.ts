@@ -32,6 +32,12 @@ import {
 import type { GameStartData } from './GameScene';
 
 export class TitleScene extends Phaser.Scene {
+  /**
+   * One-shot guard for ?auto=1 / ?resume=1 boot overrides: consumed on the
+   * first title entry of a page load so exiting a run back to the title can
+   * never force-start a stale run from leftover URL params.
+   */
+  private static autoParamsConsumed = false;
   private selectedStage = 0;
   private selectedPreset: DurationPresetId = 'min15';
   private starting = false;
@@ -69,6 +75,13 @@ export class TitleScene extends Phaser.Scene {
     this.durationButtons = [];
 
     const params = new URLSearchParams(window.location.search);
+    // ?auto=1 / ?resume=1 are one-shot boot overrides for automated QA and the
+    // WebGL recovery flow. They must only apply on the FIRST title entry of a
+    // page load: otherwise exiting a run back to the title (pause/result menu)
+    // instantly re-reads the stale params and force-starts a new run, which
+    // looks like "返回首页无效 / 标题页按钮无响应" to the player.
+    const allowAutoParams = !TitleScene.autoParamsConsumed;
+    TitleScene.autoParamsConsumed = true;
     const urlPreset = params.get('preset');
     this.selectedPreset = urlPreset ? resolveDurationPresetId(urlPreset) : loadDurationPreset();
     if (urlPreset) saveDurationPreset(this.selectedPreset);
@@ -264,8 +277,8 @@ export class TitleScene extends Phaser.Scene {
     if (storage.data.exCleared) clearedBits.push('EX 已征服');
     if (storage.data.bossRushCleared) clearedBits.push('Boss Rush 已通关');
     const foot = clearedBits.length > 0
-      ? `${clearedBits.join(' · ')}  //  v1.1 · LONG-RUN ACTS · PHASER 4`
-      : 'v1.1 · 多幕程序化导演 · 肉鸽强化 · 武器觉醒 · PHASER 4';
+      ? `${clearedBits.join(' · ')}  //  v1.2 · LONG-RUN ACTS · PHASER 4`
+      : 'v1.2 · 多幕程序化导演 · 肉鸽强化 · 武器觉醒 · PHASER 4';
     this.add.text(W / 2, 822, foot, {
       fontFamily: MONO, fontSize: '9px', color: '#93b0d0',
     }).setOrigin(0.5).setDepth(5);
@@ -309,9 +322,10 @@ export class TitleScene extends Phaser.Scene {
     for (const child of wrapChildren) this.contentWrap.add(child);
 
     // optional automated start for local testing: ?auto=1&mode=campaign&stage=2&preset=min15 / ?resume=1
-    if (params.get('resume') === '1') {
+    // (first title entry of this page load only — see allowAutoParams above)
+    if (allowAutoParams && params.get('resume') === '1') {
       this.time.delayedCall(250, () => this.continueFromCheckpoint(true));
-    } else if (params.get('auto')) {
+    } else if (allowAutoParams && params.get('auto')) {
       const modeParam = params.get('mode');
       const mode: GameMode = modeParam === 'bossRush' || modeParam === 'endless' ? modeParam : 'campaign';
       const stage = clamp(Math.floor(Number(params.get('stage') ?? 0)) || 0, 0, mode === 'bossRush' ? 8 : 7);
