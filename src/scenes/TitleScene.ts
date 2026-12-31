@@ -51,7 +51,16 @@ export class TitleScene extends Phaser.Scene {
   private diffButtons: { mode: DifficultyMode; bg: Phaser.GameObjects.Graphics; label: Phaser.GameObjects.Text }[] = [];
   private lockBg!: Phaser.GameObjects.Graphics;
   private lockText!: Phaser.GameObjects.Text;
-  private genText!: Phaser.GameObjects.Text;
+  /**
+   * GEN label lives BELOW buildDifficultyBar in create(), while
+   * refreshDifficultySelector() reads it during buildDifficultyBar — on every
+   * TitleScene boot after the first this field would still hold the PREVIOUS
+   * boot's destroyed Text (frame.data === null) and setText() would throw
+   * "Cannot read properties of null (reading 'drawImage')", aborting
+   * bootScene and freezing the whole game on 返回首页 (exit-to-title).
+   * Nullable + reset in create() + scene-guarded at every use site.
+   */
+  private genText: Phaser.GameObjects.Text | null = null;
   private diffBarTop = 422;
   private durationButtons: { id: DurationPresetId; bg: Phaser.GameObjects.Graphics; label: Phaser.GameObjects.Text; x: number; y: number; w: number }[] = [];
   private durationHint!: Phaser.GameObjects.Text;
@@ -70,6 +79,9 @@ export class TitleScene extends Phaser.Scene {
     this.confirmOpen = false;
     this.confirmContainer = null;
     this.contentWrap = null;
+    // genText is re-assigned later in create(); drop the previous boot's
+    // destroyed Text reference before refreshDifficultySelector touches it.
+    this.genText = null;
     this.selectedStage = clamp(storage.data.unlockedStage, 0, CAMPAIGN_STAGES.length - 1);
     this.diffButtons = [];
     this.durationButtons = [];
@@ -277,8 +289,8 @@ export class TitleScene extends Phaser.Scene {
     if (storage.data.exCleared) clearedBits.push('EX 已征服');
     if (storage.data.bossRushCleared) clearedBits.push('Boss Rush 已通关');
     const foot = clearedBits.length > 0
-      ? `${clearedBits.join(' · ')}  //  v1.2 · LONG-RUN ACTS · PHASER 4`
-      : 'v1.2 · 多幕程序化导演 · 肉鸽强化 · 武器觉醒 · PHASER 4';
+      ? `${clearedBits.join(' · ')}  //  v1.3 · AI DIRECTOR V3 · PHASER 4`
+      : 'v1.3 · 闭环智能导演 · 入屏保护 · 动态战术反制 · PHASER 4';
     this.add.text(W / 2, 822, foot, {
       fontFamily: MONO, fontSize: '9px', color: '#93b0d0',
     }).setOrigin(0.5).setDepth(5);
@@ -695,7 +707,9 @@ export class TitleScene extends Phaser.Scene {
     this.lockBg.strokeRoundedRect(391, top, 106, 24, 6);
     this.lockText.setText(locked ? '锁定曲线: 开' : '锁定曲线: 关');
     this.lockText.setColor(locked ? '#ffd76a' : '#8aa2bd');
-    this.genText?.setText(`GEN #${aiDirector.profile.generation}`);
+    // scene-guard: a Text from a previous boot is destroyed (scene === null)
+    // and must never receive a setText.
+    if (this.genText?.scene) this.genText.setText(`GEN #${aiDirector.profile.generation}`);
   }
 
   private resetAiProfile(): void {

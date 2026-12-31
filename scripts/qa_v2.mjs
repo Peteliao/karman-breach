@@ -237,6 +237,9 @@ async function main() {
     const hpBefore = e.hp;
     const absorbed = e.takeDamage(4);
     const stillUp = e.active && e.hp === hpBefore && e.shield.isActive;
+    // V3 亮相缓冲: bypass the 350ms entrance grace for this synthetic instakill
+    // (a real player cannot deal lethal damage during it; QA's 1e9 hit can).
+    e.enteredAtMs = gs.time.now - 1000;
     e.takeDamage(1e9);
     return { ok: true, absorbedZero: absorbed === 0, stillUp, dead: e.dying || !e.shield.isActive };
   });
@@ -294,10 +297,21 @@ async function main() {
     }
     return { n, leader, squad: !!gs.blitzSquad, warnActive: gs.blitzWarnUntil > gs.time.now };
   });
+  // V3 入屏保护: raiders spawn off-screen and fly in with entry armour — wait
+  // until every raider has fully entered the arena before the squad wipe.
+  const allEntered = await waitFor(page, () => {
+    const gs = window.__karmanGame.scene.getScene('GameScene');
+    const units = gs.enemies.getChildren().filter((e) => e.active && e.kind === 'blitz');
+    return units.length > 0 && units.every((e) => e.enteredArena);
+  }, 3500);
   await page.evaluate(() => {
     const gs = window.__karmanGame.scene.getScene('GameScene');
     for (const e of gs.enemies.getChildren()) {
-      if (e.active && e.kind === 'blitz') e.takeDamage(1e9);
+      if (e.active && e.kind === 'blitz') {
+        // V3 亮相缓冲: bypass the grace for the synthetic squad wipe.
+        e.enteredAtMs = gs.time.now - 1000;
+        e.takeDamage(1e9);
+      }
     }
   });
   await sleep(700);
@@ -310,7 +324,7 @@ async function main() {
     blitzMid.n >= 3 && blitzMid.squad && blitzMid.leader,
     JSON.stringify(blitzMid),
   );
-  check('限时全歼突袭队 → 大额积分奖励且小队清空', !blitzEnd.squad && blitzEnd.delta >= 3000, JSON.stringify(blitzEnd));
+  check('限时全歼突袭队 → 大额积分奖励且小队清空', allEntered && !blitzEnd.squad && blitzEnd.delta >= 3000, JSON.stringify({ allEntered, ...blitzEnd }));
 
   // ---- F9 V2 debug params ----
   await page.keyboard.press('F9');

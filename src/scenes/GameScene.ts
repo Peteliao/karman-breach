@@ -33,7 +33,7 @@ import { ShadowSystem } from '../systems/ShadowSystem';
 import { StageDirector } from '../systems/StageDirector';
 import { audio } from '../systems/AudioManager';
 import { storage, type GameMode } from '../systems/Storage';
-import { aiDirector, DIFFICULTY_SPECS, ENEMY_MISSILE_MAX_LIFE_MS, ENEMY_MISSILE_MAX_SPEED, ENEMY_MISSILE_MAX_TURN, MEDAL_VALUES, type DifficultyMode, type EnemyDropContext } from '../systems/AIDirector';
+import { aiDirector, DIFFICULTY_SPECS, ENEMY_MISSILE_MAX_LIFE_MS, ENEMY_MISSILE_MAX_SPEED, ENEMY_MISSILE_MAX_TURN, HOMING_LOCK_MIN_Y, MEDAL_VALUES, type DifficultyMode, type EnemyDropContext } from '../systems/AIDirector';
 import { LootSystem } from '../systems/LootSystem';
 import { SupportSystem } from '../systems/SupportSystem';
 import { TacticalPilot, type PilotOutput } from '../systems/TacticalPilot';
@@ -95,6 +95,16 @@ const ENDLESS_MODIFIERS: EndlessModifier[] = [
   { id: 'swift', name: '极速气流', desc: '卷轴速度 +12%' },
   { id: 'veteran', name: '精锐部队', desc: '敌机生命 +25%' },
 ];
+
+/** V3: Lv.1 red-vulcan baseline DPS — the "player power = 1.0×" anchor of the TTK closed loop. */
+const BASELINE_DPS = Math.max(1, (() => {
+  const w = WEAPONS.red;
+  const spec = w.levels[0];
+  const dmg = spec.beams
+    ? spec.beams.reduce((s, b) => s + b.damage, 0)
+    : spec.damage * spec.count;
+  return dmg / (w.interval / 1000);
+})());
 
 interface RunState {
   mode: GameMode;
@@ -273,6 +283,11 @@ export class GameScene extends Phaser.Scene {
   private arcGfx!: Phaser.GameObjects.Graphics;
   private miniBossWarned = false;
   private lastDirectorPhase: ActPhaseId | '' = '';
+
+  // ---- V3 closed-loop world tracking ----
+  /** Continuous ms with < 2 active enemies (empty-screen fast-forward trigger). */
+  private emptyScreenMs = 0;
+  private prevOverdriveActive = false;
 
   // ---- V2 #7 blitz squad state ----
   private blitzGfx!: Phaser.GameObjects.Graphics;
@@ -2300,6 +2315,12 @@ export class GameScene extends Phaser.Scene {
     if (!e.active || this.run.gameOver) return;
     // Copilot kills count at 0.35 telemetry weight so AI support never spikes PEAK.
     aiDirector.noteKill(this.killSourceCopilot ? 0.35 : 1);
+    // V3 closed loop: real survival time from "damage unlocked (entered arena)"
+    // to "destroyed", split mob vs heavy/elite — feeds the TTK PI controller.
+    if (e.enteredAtMs > 0) {
+      const ttl = this.time.now - e.enteredAtMs;
+      if (ttl >= 0 && ttl < 60000) aiDirector.noteEnemyTtl(ttl, e.isHeavyClass);
+    }
     const x = e.x;
     const y = e.y;
     const kind = e.kind;
@@ -2587,6 +2608,20 @@ export class GameScene extends Phaser.Scene {
     this.fx.spawnHitSparks(b.x, b.y, body?.velocity.x ?? 0, body?.velocity.y ?? -300, warm, count);
   }
 
+  /**
+   * V3 入场装甲 feedback: dim armor spark (throttled) + blocked-hit telemetry.
+   * Called from Enemy.takeDamage and the bullet-vs-enemy overlap while the hull
+   * has not yet fully entered the arena.
+   */
+  onEntryArmorHit(e: Enemy, x: number, y: number): void {
+    aiDirector.noteEntryArmorHit();
+    const now = this.time.now;
+    if (now - e.lastArmorSparkAt >= 110) {
+      e.lastArmorSparkAt = now;
+      this.fx.hitSpark(x, y, 0x5a7ba8, 2);
+    }
+  }
+
   /** Critical Chip perk: rolls crit chance and multiplies damage. */
   private rollDamage(base: number): { dmg: number; crit: boolean } {
     const fx = this.perks.effects;
@@ -2620,7 +2655,8 @@ export class GameScene extends Phaser.Scene {
     const list = this.enemies.getChildren();
     for (let i = 0; i < list.length; i++) {
       const e = list[i] as Enemy;
-      if (!e.active || e.dying || e === origin || e.isInvulnerable()) continue;
+      // V3: chain lightning never arcs to enemies still entering the arena.
+      if (!e.active || e.dying || e === origin || e.isInvulnerable() || e.y < HOMING_LOCK_MIN_Y) continue;
       const d = Math.hypot(e.x - x, e.y - y);
       if (d <= 175) {
         targets.push({ x: e.x, y: e.y, dist: d, hit: () => { if (e.active && !e.dying) e.takeDamage(chainDmg, e.x, e.y); } });
@@ -2672,6 +2708,13 @@ export class GameScene extends Phaser.Scene {
     const e = obj2 as unknown as Enemy;
     if (!b.active || !e.active || e.dying) return;
     if (b.hitTargets.has(e)) return;
+    // V3 入屏保护: bullets neither damage nor consume pierce on units that have
+    // not fully flown into the arena (y < 20 / !enteredArena) — no off-screen
+    // instakills, no pierce wasted on armour sparks; the shot passes through.
+    if (!e.enteredArena) {
+      this.onEntryArmorHit(e, b.x, b.y);
+      return;
+    }
     if (e.isInvulnerable()) {
       this.hitSparksFromBullet(b, false, 2);
       b.deactivate();
@@ -3373,7 +3416,9 @@ export class GameScene extends Phaser.Scene {
     const list = this.enemies.getChildren();
     for (let i = 0; i < list.length; i++) {
       const e = list[i] as Enemy;
-      if (!e.active || e.dying || e.isInvulnerable() || e.y < -10) continue;
+      // V3: homing may NEVER lock enemies that are still entering the arena
+      // (y < 32) — missiles must not assassinate off-screen units.
+      if (!e.active || e.dying || e.isInvulnerable() || e.y < HOMING_LOCK_MIN_Y) continue;
       const d = (e.x - x) * (e.x - x) + (e.y - y) * (e.y - y);
       if (d < bestD) {
         bestD = d;
@@ -3752,23 +3797,35 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  /** Rough current DPS estimate (weapon + awakening + perks + missiles) for dynamic boss timing. */
+  /**
+   * Rough current DPS estimate (weapon + awakening + perks + missiles + support
+   * fleet) for dynamic boss timing AND the V3 playerPower index (÷ BASELINE_DPS).
+   */
   estimatePlayerDps(): number {
+    const overdrive = this.player.overdriveActive(this.time.now);
     const w = this.player.weapon;
-    const lv = clamp(this.player.weaponLevel, 1, 6);
+    const lv = clamp(overdrive ? 6 : this.player.weaponLevel, 1, 6);
     const spec = w.levels[lv - 1];
     const fx = this.perks.effects;
     let dmg = spec.damage;
     if (spec.beams) dmg = spec.beams.reduce((s, b) => s + b.damage, 0);
     else dmg *= (spec.count + (this.player.awakenTier >= 2 ? 1 : 0) + fx.sideShots * 0.65);
-    const interval = (w.interval / 1000) * fx.fireIntervalMult * (1 - 0.06 * this.player.awakenTier);
-    let dps = (dmg * fx.weaponDamageMult * (1 + 0.12 * this.player.awakenTier)) / Math.max(0.05, interval);
-    if (this.player.weaponLevel >= 3 || this.player.overdriveActive(this.time.now)) {
-      dps += (2.3 * 2 / 0.72) * fx.missileCooldownMult * 0.9;
+    // V3: crit + chain-arc expected value folded into the power index.
+    const critEv = 1 + fx.critChance * Math.max(0, fx.critMult - 1);
+    const chainEv = 1 + fx.chainArcChance * Math.min(2, fx.chainArcMult * 2);
+    const interval = (w.interval / 1000) * fx.fireIntervalMult * (1 - 0.06 * this.player.awakenTier)
+      * (overdrive ? 0.7 : 1) * (this.player.powerBoosted ? 0.8 : 1);
+    let dps = (dmg * fx.weaponDamageMult * (1 + 0.12 * this.player.awakenTier) * critEv * chainEv)
+      / Math.max(0.05, interval);
+    if (this.player.weaponLevel >= 3 || overdrive) {
+      const missileCount = overdrive ? 3 : this.player.weaponLevel >= 5 ? 3 : 2;
+      dps += (2.3 * missileCount * (overdrive ? 1.25 : 1) / 0.72) * fx.missileCooldownMult * 0.9;
     }
     if (this.player.missilePodLevel > 0) {
       dps += (this.player.missilePodLevel * 1.5 / 0.72) * fx.missileCooldownMult;
     }
+    // V3: wingman / copilot matching-element fire counts toward real power.
+    dps += this.supportSystem?.estimateSupportDps(lv) ?? 0;
     return Math.max(1, dps);
   }
 
@@ -3858,6 +3915,17 @@ export class GameScene extends Phaser.Scene {
     else if (miniOnScreen) speed = base * 0.72;
     this.currentScrollSpeedValue = speed;
     const scrollDelta = speed * dt;
+
+    // ---- V3 empty-screen telemetry (fast-forward + stomp detection) ----
+    if (this.activeEnemyCount() < 2 && !this.stageClearActive && !this.isBossEncounterActive()) {
+      this.emptyScreenMs += delta;
+    } else {
+      this.emptyScreenMs = 0;
+    }
+    // V3: OVERDRIVE rising edge primes the REWARD_WAVE celebration.
+    const odActive = this.player.overdriveActive(time);
+    if (odActive && !this.prevOverdriveActive) aiDirector.noteOverdriveBurst();
+    this.prevOverdriveActive = odActive;
 
     this.bg.update(scrollDelta, dt);
     this.fx.update(scrollDelta);
@@ -3957,6 +4025,20 @@ export class GameScene extends Phaser.Scene {
     this.pickups.forEachActive((p) => p.tick(time, delta));
     this.supportSystem.update(time, delta);
 
+    // ---- V3 reward waves (OVERDRIVE/copilot celebration + dominating bounty) ----
+    const rewardReq = aiDirector.consumeRewardWaveRequest();
+    if (rewardReq && !this.run.gameOver && !this.stageClearActive && !this.isBossEncounterActive()
+        && this.run.mode !== 'bossRush') {
+      if (rewardReq === 'bounty') {
+        this.spawnBounty(Math.random() < 0.45 ? 'obsidian' : 'gold');
+        aiDirector.logDecision('[碾压反制：赏金精英运输机切入战场]');
+      } else {
+        this.director.spawnHeavyEscortWave();
+        this.spawnBounty('gold');
+        aiDirector.logDecision('[REWARD_WAVE：高价值重甲赏金编队空投]');
+      }
+    }
+
     const mbActive = this.miniBoss.isAlive && this.miniBoss.state === 'active';
     const bActive = this.boss.state === 'active' && this.boss.isAlive;
     const teleMaxHp = bActive ? this.boss.maxHp : mbActive ? this.miniBoss.maxHp : 0;
@@ -3982,6 +4064,12 @@ export class GameScene extends Phaser.Scene {
       expectedBossMs,
       this.autopilotActive,
       this.supportSystem.copilotActive,
+      // V3 closed-loop world snapshot
+      this.estimatePlayerDps() / BASELINE_DPS,
+      this.activeEnemyCount(),
+      this.emptyScreenMs,
+      this.player.x,
+      this.player.y,
     );
     this.shadows.sync(time);
     this.handleGraze();

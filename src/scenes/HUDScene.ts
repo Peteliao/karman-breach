@@ -762,9 +762,9 @@ export class HUDScene extends Phaser.Scene {
     const c = this.add.container(0, 0).setDepth(HUD_DEPTH.overlay + 2).setVisible(false);
     const bg = this.add.graphics();
     bg.fillStyle(0x040914, 0.9);
-    bg.fillRoundedRect(10, 512, 372, 350, 10);
+    bg.fillRoundedRect(10, 512, 372, 384, 10);
     bg.lineStyle(1.2, 0x5fe8ff, 0.55);
-    bg.strokeRoundedRect(10, 512, 372, 350, 10);
+    bg.strokeRoundedRect(10, 512, 372, 384, 10);
     c.add(bg);
 
     const bars = this.add.graphics();
@@ -775,7 +775,7 @@ export class HUDScene extends Phaser.Scene {
       mono: true, bold: true, origin: [1, 0],
     }).setVisible(false);
     c.add([head, txt, paused]);
-    c.add(this.text(22, 842, 'F9 切换 AI 大脑 / 物理调试', 9, '#5f7597'));
+    c.add(this.text(22, 876, 'F9 切换 AI 大脑 / 物理调试', 9, '#5f7597'));
 
     this.aiDebugContainer = c;
     this.aiDebugHead = head;
@@ -831,10 +831,17 @@ export class HUDScene extends Phaser.Scene {
     const owned = this.gs?.perks ? this.gs.perks.ownedSummary() : '';
     const ownedShort = owned.length > 44 ? `${owned.slice(0, 44)}…` : owned;
     const biasVal = d.biasValue;
+    // V3 closed-loop lines: power index / PI meatiness / TTK / entry-armor blocks / tactic
+    const v3Power = `V3 PWR ×${d.playerPower.toFixed(1)} | HP MULT ×${m.enemyHpMult.toFixed(2)} (PI ${d.hpPi >= 0 ? '+' : ''}${d.hpPi.toFixed(2)}) | T3: ${d.t3Active}/${d.t3Cap}`;
+    const v3Ttk = `V3 AVG TTK: ${d.avgTtlMs >= 0 ? `${(d.avgTtlMs / 1000).toFixed(2)}s` : '—'} / 目标 ${(d.targetTtlMs / 1000).toFixed(2)}s | OFFSCR 挡弹: ${d.offscreenBlocked}`;
+    const v3Tactic = `V3 TACTIC: ${d.tactic}${d.tacticLabel ? ` (${d.tacticLabel})` : ''} | EMPTY: ${d.emptySec.toFixed(1)}s | 敌 ${d.activeEnemies}`;
     txt.setText(
       `LOOT BUDGET ${Math.round(d.budget)}/${Math.round(d.budgetMax)}  ACT预算 ${d.actBudgetLeft}/${d.actBudgetMax}  PITY U:${d.pityUpgradeSec.toFixed(0)}s S:${d.pitySustainSec.toFixed(0)}s\n`
       + `BULLETS P:${pb} / E:${eb}   1UP ${d.oneUpLeft}/${d.oneUpTotal}   ACT ${d.actNumber}${d.overtimeLevel > 0 ? ` OT-${d.overtimeLevel}` : ''}\n`
       + `COPILOT ${copilotSec.toFixed(1)}s   AUTO ${autoState}   配额 ${autoQuota}\n`
+      + `${v3Power}\n`
+      + `${v3Ttk}\n`
+      + `${v3Tactic}\n`
       // V2 live params: missile turn / scatter / buff duration / tier / blitz / stance / shields
       + `V2 导弹转向 ×${d.missileTurn.toFixed(2)} (上限1.60) | 散偏 ±${d.scatterDeg.toFixed(0)}° | 增益持续 ×${d.buffDur.toFixed(2)}\n`
       + `V2 敌方梯队 ≤T${d.enemyTier} (T3存活 ${d.t3Active}) | 突袭 ${d.blitzTriggered}/${d.blitzPlanned} | 表态 ${d.biasLabel} ${biasVal >= 0 ? '+' : ''}${biasVal.toFixed(2)}\n`

@@ -1,11 +1,22 @@
 import Phaser from 'phaser';
 import { DEPTH, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
 import { ENEMY_STATS, type EnemyKind, type EnemySpawnOptions, type EnemyStats } from '../config/enemies';
+import { ARENA_ENTRY_X, ARENA_ENTRY_Y, ARENA_ENTRY_Y_GROUND, ENTRY_DIVE_MULT, ENTRY_GRACE_MAX_HP_FRAC, ENTRY_GRACE_MS } from '../systems/AIDirector';
 import { disablePooledBody, enablePooledBody } from '../core/PhysicsLifecycle';
 import { ShieldHalo } from './ShieldHalo';
 import type { GameScene } from '../scenes/GameScene';
 
 let enemyFxSeq = 0;
+
+/** Kinds that dive straight down from the top edge (speedY-driven entry). */
+const DIVE_KINDS = new Set<EnemyKind>(['scout', 'interceptor', 'bomber', 'drone', 'stealth', 'meteor']);
+/** Kinds sliding in with a deliberate enter-to-anchor move (entryBoost scales their glide). */
+const GLIDE_KINDS = new Set<EnemyKind>(['gunship', 'fortress', 'gravityNode']);
+/** Heavy classes get their own (longer) TTK target in the director's closed loop. */
+const HEAVY_TTL_KINDS = new Set<EnemyKind>([
+  'bomber', 'gunship', 'transport', 'fortress', 'destroyer', 'submarine',
+  'energyTower', 'missileTruck', 'laserEmitter', 'trainCar',
+]);
 
 export class Enemy extends Phaser.Physics.Arcade.Sprite {
   declare scene: GameScene;
@@ -27,6 +38,22 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
   /** V2: brief stun after shield break (white flash + delayed next shot). */
   private stunnedUntil = 0;
   private emblem: Phaser.GameObjects.Image | null = null;
+  /**
+   * V3 入屏保护: false until the unit has fully flown into the safe arena.
+   * While false the hull wears entry armour (damage-immune, dim armor sparks)
+   * so every fighter / fortress / raid squad gets a full on-screen entrance
+   * instead of being melted by off-screen firepower.
+   */
+  enteredArena = false;
+  /** Scene clock (ms) at the moment the unit entered the arena (TTK anchor). */
+  enteredAtMs = 0;
+  /** V3: >1 while sliding/dive-entering faster than cruise speed. */
+  entryBoost = 1;
+  private speedYBoosted = false;
+  /** Throttle for the dim armor spark so a bullet stream doesn't spam FX. */
+  lastArmorSparkAt = 0;
+  /** V3 亮相缓冲: total damage absorbed during the entrance grace window. */
+  private graceDamageTaken = 0;
 
   opts: EnemySpawnOptions = {};
   private fxKey = ++enemyFxSeq;
@@ -237,6 +264,30 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
       default:
         break;
     }
+
+    // ---- V3 入屏保护: entry state & dive-in speed ----
+    this.enteredArena = false;
+    this.enteredAtMs = 0;
+    this.entryBoost = 1;
+    this.speedYBoosted = false;
+    this.lastArmorSparkAt = 0;
+    this.graceDamageTaken = 0;
+    // Top-edge spawns slide in at 1.55x until fully inside the arena, then
+    // restore cruise speed — a snappy, readable entrance without dead time.
+    if (y < 0 && (DIVE_KINDS.has(kind) || GLIDE_KINDS.has(kind))) {
+      this.entryBoost = ENTRY_DIVE_MULT;
+      if (DIVE_KINDS.has(kind)) {
+        this.speedY *= this.entryBoost;
+        this.speedYBoosted = true;
+      }
+    }
+    // Already spawned fully inside the safe arena (in-screen events like ice
+    // submarines / QA harness spawns) unlock damage immediately — no waiting.
+    const entryY = this.isAir ? ARENA_ENTRY_Y : ARENA_ENTRY_Y_GROUND;
+    if (this.y >= entryY && this.x >= ARENA_ENTRY_X && this.x <= GAME_WIDTH - ARENA_ENTRY_X) {
+      this.enteredArena = true;
+      this.enteredAtMs = this.scene.time.now;
+    }
   }
 
   /** Resets all V2 per-spawn state (tier / shield / stun / emblem). */
@@ -299,6 +350,11 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     return this.kind === 'submarine' && this.submerged;
   }
 
+  /** V3: heavy class = reinforced hull kinds, elites and T3 units (longer TTK target). */
+  get isHeavyClass(): boolean {
+    return this.elite || this.tier >= 3 || HEAVY_TTL_KINDS.has(this.kind);
+  }
+
   isAwake(): boolean {
     return this.awake;
   }
@@ -323,6 +379,22 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     if (this.isInvulnerable()) {
       this.scene.fx.hitSpark(hitX ?? this.x, hitY ?? this.y, 0x9fe8ff, 2);
       return 0;
+    }
+    // V3 入场装甲 phase 1: not yet fully inside the arena → damage-immune (承伤 0),
+    // dim armor sparks, and the hit registers as blocked fire overflow.
+    if (!this.enteredArena) {
+      this.scene.onEntryArmorHit(this, hitX ?? this.x, hitY ?? this.y);
+      return 0;
+    }
+    // V3 入场装甲 phase 2 (亮相缓冲): right after entering the hull may absorb
+    // at most 10% of its MAX HP in total damage (per-hit ×10%, then hard-capped
+    // by the remaining allowance) — pre-aimed god-build volleys cannot delete
+    // the hull on the unlock frame, it visibly shows itself first.
+    if (this.scene.time.now - this.enteredAtMs < ENTRY_GRACE_MS) {
+      this.scene.onEntryArmorHit(this, hitX ?? this.x, hitY ?? this.y);
+      const allowance = Math.max(0, this.maxHp * ENTRY_GRACE_MAX_HP_FRAC - this.graceDamageTaken);
+      amount = Math.min(amount * 0.10, allowance);
+      this.graceDamageTaken += amount;
     }
     // V2 #9: hex shield absorbs damage first; breaking it stuns the unit briefly.
     if (this.shield && this.shield.isActive) {
@@ -399,6 +471,20 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     const scroll = scene.currentScrollSpeed();
     const opts = this.opts;
 
+    // ---- V3 入屏保护: unlock damage once fully inside the safe arena ----
+    if (!this.enteredArena) {
+      const entryY = this.isAir ? ARENA_ENTRY_Y : ARENA_ENTRY_Y_GROUND;
+      if (this.y >= entryY && this.x >= ARENA_ENTRY_X && this.x <= GAME_WIDTH - ARENA_ENTRY_X) {
+        this.enteredArena = true;
+        this.enteredAtMs = scene.time.now;
+        if (this.entryBoost > 1) {
+          // 入屏完成：俯冲加速结束，恢复巡航速度
+          if (this.speedYBoosted) this.speedY /= this.entryBoost;
+          this.entryBoost = 1;
+        }
+      }
+    }
+
     switch (this.kind) {
       case 'scout': {
         this.y += this.speedY * dt;
@@ -432,7 +518,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
       }
       case 'gunship': {
         if (this.moveState === 'enter') {
-          this.y += 130 * dt;
+          this.y += 130 * this.entryBoost * dt;
           if (this.y >= this.baseY) {
             this.y = this.baseY;
             this.moveState = 'hover';
@@ -688,7 +774,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
       }
       case 'gravityNode': {
         if (this.moveState === 'enter') {
-          this.y += 120 * dt;
+          this.y += 120 * this.entryBoost * dt;
           if (this.y >= this.baseY) {
             this.y = this.baseY;
             this.moveState = 'hover';
@@ -717,7 +803,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
       // ---- V2: AI-deployed ecological ground arms + blitz squad ----
       case 'fortress': {
         if (this.moveState === 'enter') {
-          this.y += Math.max(scroll * 1.5, 92) * dt;
+          this.y += Math.max(scroll * 1.5, 92) * this.entryBoost * dt;
           if (this.y >= this.baseY) {
             this.y = this.baseY;
             this.moveState = 'hover';

@@ -7,7 +7,9 @@ import fs from 'node:fs';
  *  1. 暂停菜单「返回首页」→ 标题页稳定驻留（?auto=1 残留参数不得强制重开新局）
  *  2. 二次进入的标题页保留全部交互热区
  *  3. 有检查点时点「战役远征」→ 覆盖确认框弹出 →「取消」/「覆盖并新开」均可用
- *  4. 全程无控制台错误 / 未捕获异常
+ *  4. 真实死亡链路 ×2：机体坠毁 → 结束并结算 → MISSION FAILED → 返回首页
+ *     （回归 TitleScene.genText 二次启动持销毁引用 → setText 崩溃 → 全场景冻结）
+ *  5. 全程无控制台错误 / 未捕获异常
  */
 
 const CHROME_CANDIDATES = [
@@ -142,6 +144,58 @@ async function main() {
     return g.scene.isActive('GameScene') && !g.scene.isActive('TitleScene');
   }, 8000);
   check('确认框「覆盖并新开」→ 正常开新局（标题页按钮全程可用）', restarted);
+
+  // ---- 真实死亡链路 ×2（机体坠毁 → 结束并结算 → 返回首页）----
+  const deathRound = async (label) => {
+    if (!(await page.evaluate(() => !!window.__karmanGame?.scene.isActive('GameScene')))) {
+      await page.evaluate(() => {
+        const g = window.__karmanGame;
+        g.scene.stop('TitleScene');
+        g.scene.start('GameScene', { mode: 'campaign', startStageIndex: 0, difficulty: 'normal', durationPreset: 'min15' });
+      });
+      const booted = await waitFor(
+        () => !!window.__karmanGame && window.__karmanGame.scene.isActive('GameScene'),
+        12000,
+      );
+      check(`${label}：重新进入 GameScene`, booted);
+      await sleep(700);
+    }
+    await page.evaluate(() => {
+      const gs = window.__karmanGame.scene.getScene('GameScene');
+      gs.saveCheckpoint('act-start');
+      gs.run.lives = 1;
+      gs.run.reviveUsed = false;
+      gs.player.invincibleUntil = 0;
+      gs.player.shield = 0;
+      gs.player.shieldExpireAt = 0;
+      gs.player.updateShieldVisual();
+      gs.hitPlayer();
+    });
+    const reviveShown = await waitFor(() => !!document.querySelector('#kb-layer-modal .kb-modal-title.red'), 8000);
+    check(`${label}：机体坠毁面板出现（检查点复活分支）`, reviveShown);
+
+    await page.click('#kb-layer-modal [data-act="finish"]');
+    const resultShown = await waitFor(() => !!document.getElementById('kb-layer-result'), 8000);
+    check(`${label}：结束并结算 → MISSION FAILED 结算面板`, resultShown);
+
+    await page.click('#kb-layer-result [data-act="exit"]');
+    const backHome = await waitFor(() => {
+      const g = window.__karmanGame;
+      return !!g && g.scene.isActive('TitleScene') && !g.scene.isActive('GameScene') && !g.scene.isActive('HUDScene');
+    }, 8000);
+    await sleep(900);
+    const homeState = await page.evaluate(() => ({
+      title: window.__karmanGame.scene.isActive('TitleScene'),
+      layers: document.getElementById('kb-overlay')?.childElementCount ?? -1,
+    }));
+    check(
+      `${label}：返回首页 → TitleScene 正常激活（不卡死、无幽灵层）`,
+      backHome && homeState.title && homeState.layers === 0,
+      JSON.stringify(homeState),
+    );
+  };
+  await deathRound('死亡链路 1（再次进入标题页）');
+  await deathRound('死亡链路 2（第 3+ 次进入标题页）');
 
   check('返回首页流程全程无控制台错误/未捕获异常', errors.length === 0, errors.slice(0, 4).join(' || '));
 

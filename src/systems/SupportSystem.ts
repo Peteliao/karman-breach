@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { COPILOT_DURATION, DEPTH, EVENTS, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
 import { WEAPONS } from '../config/weapons';
+import { HOMING_LOCK_MIN_Y } from './AIDirector';
 import { circle, glowHex, lgrad, line, poly, tex } from '../core/Art';
 import { TacticalPilot } from './TacticalPilot';
 import type { GameScene } from '../scenes/GameScene';
@@ -199,6 +200,23 @@ export class SupportSystem {
     let max = 0;
     for (let i = 0; i < this.wingmen.length; i++) if (this.wingmen[i].active) max = Math.max(max, this.wingmen[i].ttl);
     return max;
+  }
+
+  /**
+   * V3: estimated sustained DPS of the on-field support fleet (wingmen + copilot,
+   * matching-element fire at their real cadence) — folded into playerPower.
+   */
+  estimateSupportDps(weaponLevel: number): number {
+    let n = 0;
+    for (let i = 0; i < this.wingmen.length; i++) {
+      const w = this.wingmen[i];
+      if (w.active && w.state !== 'exit') n += 1;
+    }
+    if (this.copilot.active) n += 1;
+    if (n === 0) return 0;
+    const mult = this.scene.perks?.effects.supportPowerMult ?? 1;
+    // Fire cadence: ~0.17s (red/purple) ~ 0.22s (blue) → use the 0.19s blend.
+    return n * ((1.4 + weaponLevel * 0.2) * mult / 0.19);
   }
 
   private radioBanner(callsign: string, detail: string, color: string): void {
@@ -452,7 +470,8 @@ export class SupportSystem {
       const list = scene.enemies.getChildren();
       for (let i = 0; i < list.length; i++) {
         const e = list[i] as Enemy;
-        if (!e.active || e.dying) continue;
+        // V3 入屏保护: the orbital strike never locks units still entering the arena.
+        if (!e.active || e.dying || e.y < HOMING_LOCK_MIN_Y) continue;
         const score = e.hp * (e.elite ? 1.6 : 1);
         if (score > bestHp) {
           bestHp = score;

@@ -100,6 +100,11 @@ export class StageDirector {
   private eliteEntryCursor = 0;
   private eliteEntries: ActEntry[] = [];
   private envCursor = 0;
+  // ---- V3 空屏快进 (empty-screen fast-forward) ----
+  private lastFastForwardAt = -99999;
+  private fastForwardCount = 0;
+  /** Waves actually dispatched this act — the opening script beat is exempt from fast-forward. */
+  private deliveredWaves = 0;
 
   constructor(scene: GameScene) {
     this.scene = scene;
@@ -128,6 +133,7 @@ export class StageDirector {
     this.eliteEntryCursor = 0;
     this.envCursor = 0;
     this.meleeWaveIndex = 0;
+    this.deliveredWaves = 0;
   }
 
   private derivePool(config: StageConfig): StagePool {
@@ -193,6 +199,8 @@ export class StageDirector {
     this.stoppedForFinal = false;
     this.nextMeleeAt = ACT_PHASE_BOUNDS.scoutEndMs;
     this.lastTemplate = null;
+    this.lastFastForwardAt = -99999;
+    this.fastForwardCount = 0;
     this.buildSchedule();
   }
 
@@ -318,6 +326,24 @@ export class StageDirector {
       }
     }
 
+    // ---- V3 空屏快进: < 2 active enemies for > 1.0s → pull the next wave forward ----
+    // Never skips toward the act-end mini-boss; one wave per trigger, cooldown-gated,
+    // and exempt while the act's opening script beat hasn't delivered its first wave.
+    const ai = this.scene.aiDirector;
+    if (this.deliveredWaves > 0
+      && this._actTimeMs - this.lastFastForwardAt > 1300
+      && this.fastForwardCount < 8
+      && ai.telemetry.emptyScreenMs > 1000
+      && ai.currentPhase !== 'RESCUE'
+      && !this.scene.isBossEncounterActive()
+      && !this.scene.stageClearActive
+      && !this.scene.run.gameOver) {
+      if (this.fastForwardNextWave()) {
+        this.lastFastForwardAt = this._actTimeMs;
+        this.fastForwardCount += 1;
+      }
+    }
+
     // Pending sub-spawns (formations spread over time)
     if (this.pending.length > 0) {
       for (let i = this.pending.length - 1; i >= 0; i--) {
@@ -360,12 +386,49 @@ export class StageDirector {
 
   private meleeIntervalMs(): number {
     const phase = this.scene.aiDirector.currentPhase;
+    let ms: number;
     switch (phase) {
-      case 'PEAK': return randInt(7200, 9200);
-      case 'RELAX': return randInt(10200, 12600);
-      case 'RESCUE': return randInt(11800, 14000);
-      default: return randInt(8400, 10800);
+      case 'PEAK': ms = randInt(7200, 9200); break;
+      case 'RELAX': ms = randInt(10200, 12600); break;
+      case 'RESCUE': ms = randInt(11800, 14000); break;
+      default: ms = randInt(8400, 10800); break;
     }
+    // V3: high-control / stomp read shrinks the breathing gap between waves
+    // (up to −30%) so dominant players stop staring at an empty background.
+    return Math.round(ms * (1 - 0.30 * this.scene.aiDirector.stompUrgency));
+  }
+
+  /**
+   * V3 空屏快进: advances exactly ONE upcoming spawn (never the mini-boss).
+   * Inside the melee window a fresh template fires immediately; otherwise the
+   * next scheduled wave/blitz entry is pulled ~2.6s earlier (≈2.5~4× fast-forward).
+   */
+  private fastForwardNextWave(): boolean {
+    const ai = this.scene.aiDirector;
+    if (this._actTimeMs >= ACT_PHASE_BOUNDS.scoutEndMs && this._actTimeMs < ACT_PHASE_BOUNDS.meleeEndMs) {
+      this.triggerMeleeTemplate();
+      this.nextMeleeAt = this._actTimeMs + Math.round(this.meleeIntervalMs() * 0.45);
+      ai.logDecision(`[空屏 ${(ai.telemetry.emptyScreenMs / 1000).toFixed(1)}s → 快进下一波混战]`);
+      return true;
+    }
+    for (const e of this.entries) {
+      if (e.done) continue;
+      if (e.type === 'miniboss') return false; // 不跳幕末中 Boss
+      if (e.type === 'wave' || e.type === 'blitz') {
+        e.at = Math.min(e.at, Math.max(this._actTimeMs + 350, e.at - 2600));
+        ai.logDecision(`[空屏 ${(ai.telemetry.emptyScreenMs / 1000).toFixed(1)}s → 快进下一波]`);
+        return true;
+      }
+      return false;
+    }
+    return false;
+  }
+
+  /** V3: public heavy-escort burst for REWARD_WAVE (celebration / counter waves). */
+  spawnHeavyEscortWave(): void {
+    if (this.bossRush || !this.active || this.miniBossStarted || this.stoppedForFinal) return;
+    this.triggerWave(this.buildHeavyWave());
+    this.triggerWave({ at: 0, kind: 'scout', count: 3, x: 270, spread: 220, formation: 'line', interval: 170 });
   }
 
   private triggerMeleeTemplate(): void {
@@ -394,6 +457,18 @@ export class StageDirector {
       weights.groundPush += 0.4;
       weights.heavyEscort *= 0.4;
     }
+    // ---- V3 动态战术反制: shape the template mix against the player's habits ----
+    const tactic = this.scene.aiDirector.counterTactic;
+    if (tactic === 'FLANK_RAID') {
+      weights.flankRaid += 1.5;
+      weights.crossDive += 0.5;
+    } else if (tactic === 'ARMOR_WALL') {
+      weights.heavyEscort += 1.3;
+      weights.groundPush += 0.7;
+    } else if (tactic === 'AGILE_SWEEP') {
+      weights.swarmScatter += 1.3;
+    }
+    // REWARD_WAVE materializes via GameScene spawn requests, not template bias.
     if (this.lastTemplate) weights[this.lastTemplate] *= 0.15;
     let total = 0;
     for (const k of Object.keys(weights) as TemplateName[]) total += weights[k];
@@ -589,6 +664,7 @@ export class StageDirector {
       return;
     }
     if (this.pending.length >= MAX_PENDING) return;
+    this.deliveredWaves += 1;
     let count = wave.count ?? 1;
     if (this.density > 1 && !wave.noDensity && wave.kind !== 'commTower' && wave.kind !== 'valve') {
       count = Math.ceil(count * Math.min(1.6, this.density));
