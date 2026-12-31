@@ -1350,7 +1350,9 @@ export class HUDScene extends Phaser.Scene {
     audio.playSfx('click');
     this.closeModal();
     if (this.gs) {
-      if (this.scene.isPaused('GameScene')) this.scene.resume('GameScene');
+      // Resume unconditionally: a no-op when the scene is already running, and
+      // it guarantees a modal choice can never leave GameScene frozen.
+      this.scene.resume('GameScene');
       this.gs.onPerkPicked(id);
     }
   }
@@ -1370,7 +1372,7 @@ export class HUDScene extends Phaser.Scene {
     audio.playSfx('click');
     this.closeModal();
     if (this.gs) {
-      if (this.scene.isPaused('GameScene')) this.scene.resume('GameScene');
+      this.scene.resume('GameScene');
       this.gs.onActChoice(choice);
     }
   }
@@ -1399,7 +1401,7 @@ export class HUDScene extends Phaser.Scene {
     audio.playSfx('click');
     this.closeModal();
     if (this.gs) {
-      if (this.scene.isPaused('GameScene')) this.scene.resume('GameScene');
+      this.scene.resume('GameScene');
       this.gs.onPreferencePicked(choice);
     }
   }

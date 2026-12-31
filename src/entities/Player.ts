@@ -87,16 +87,55 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     scene.input.on(Phaser.Input.Events.POINTER_MOVE, this.onPointerMove, this);
     scene.input.on(Phaser.Input.Events.POINTER_UP, this.onPointerUp, this);
     scene.input.on(Phaser.Input.Events.POINTER_UP_OUTSIDE, this.onPointerUp, this);
+    // A pointer-up that lands while the scene is paused (modal / pause overlay)
+    // never reaches this scene's input plugin, so cancel any live drag on pause
+    // and on sleep — otherwise the stale drag swallows every later touch/mouse drag.
+    scene.events.on(Phaser.Scenes.Events.PAUSE, this.onScenePause);
+    scene.events.on(Phaser.Scenes.Events.SLEEP, this.onScenePause);
 
     this.lastX = x;
     this.dragTargetX = x;
     this.dragTargetY = y;
   }
 
+  /** Releases any in-progress pointer drag and parks the drag target on the ship. */
+  cancelDrag(): void {
+    this.dragging = false;
+    this.dragPointerId = null;
+    this.dragTargetX = this.x;
+    this.dragTargetY = this.y;
+  }
+
+  private onScenePause = (): void => {
+    this.cancelDrag();
+  };
+
+  /** True while the pointer owning the active drag is still pressed. */
+  private isDragPointerDown(): boolean {
+    if (this.dragPointerId === null) return false;
+    const pointers = this.scene.input?.manager?.pointers as Phaser.Input.Pointer[] | undefined;
+    if (!pointers) return true;
+    for (let i = 0; i < pointers.length; i++) {
+      const p = pointers[i];
+      if (p && p.id === this.dragPointerId) return p.isDown === true;
+    }
+    // The pointer slot was recycled/removed → the drag is stale.
+    return false;
+  }
+
   private onPointerDown(pointer: Phaser.Input.Pointer): void {
     if (this.dead || this.scene.isRunOver()) return;
     if (pointer.rightButtonDown && pointer.rightButtonDown()) return;
-    if (this.dragPointerId !== null) return;
+    if (this.dragPointerId !== null) {
+      if (this.dragPointerId === pointer.id) {
+        // Same pointer slot pressed again after a swallowed pointer-up → re-anchor.
+        this.cancelDrag();
+      } else if (this.isDragPointerDown()) {
+        return; // another finger is already steering
+      } else {
+        this.cancelDrag();
+      }
+    }
     this.dragPointerId = pointer.id;
     this.dragging = true;
     this.dragStartPointerX = pointer.x;
@@ -109,6 +148,10 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
 
   private onPointerMove(pointer: Phaser.Input.Pointer): void {
     if (!this.dragging || pointer.id !== this.dragPointerId) return;
+    if (!pointer.isDown) {
+      this.cancelDrag();
+      return;
+    }
     // Field bounds follow the safe-area insets so touch targets stay reachable
     // below the notch and above the home indicator on tall phones (#2).
     this.dragTargetX = clamp(
@@ -125,8 +168,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
 
   private onPointerUp(pointer: Phaser.Input.Pointer): void {
     if (pointer.id !== this.dragPointerId) return;
-    this.dragging = false;
-    this.dragPointerId = null;
+    this.cancelDrag();
   }
 
   get weapon() {
@@ -275,8 +317,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
 
   markDead(): void {
     this.dead = true;
-    this.dragging = false;
-    this.dragPointerId = null;
+    this.cancelDrag();
     this.setVisible(false);
     this.aura.setVisible(false);
     this.hitbox.setVisible(false);
@@ -289,6 +330,8 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
   tick(time: number, delta: number): void {
     if (this.dead) return;
     const dt = Math.min(0.05, delta / 1000);
+    // Self-heal a drag whose pointer-up was never delivered (e.g. lifted over a modal).
+    if (this.dragging && !this.isDragPointerDown()) this.cancelDrag();
 
     // ---- input: keyboard vector ----
     let ix = 0;
@@ -631,6 +674,10 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
       s.input.off(Phaser.Input.Events.POINTER_MOVE, this.onPointerMove, this);
       s.input.off(Phaser.Input.Events.POINTER_UP, this.onPointerUp, this);
       s.input.off(Phaser.Input.Events.POINTER_UP_OUTSIDE, this.onPointerUp, this);
+    }
+    if (s?.events) {
+      s.events.off(Phaser.Scenes.Events.PAUSE, this.onScenePause);
+      s.events.off(Phaser.Scenes.Events.SLEEP, this.onScenePause);
     }
     this.hitbox?.destroy();
     this.aura?.destroy();

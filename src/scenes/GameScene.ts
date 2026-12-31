@@ -1033,6 +1033,20 @@ export class GameScene extends Phaser.Scene {
     this.scene.pause();
   }
 
+  /**
+   * Common hand-back after any modal choice (perk / stance / act): closes the
+   * modal gate, restores gameplay input, drops any drag that was live when the
+   * scene paused, and unconditionally queues a resume. The resume op is a no-op
+   * while already running, and when queued after a still-pending pause it
+   * guarantees the scene can never stay frozen with input locked.
+   */
+  private resumeFromModal(): void {
+    this.modalOpen = false;
+    if (this.input) this.input.enabled = true;
+    this.player?.cancelDrag();
+    this.scene.resume();
+  }
+
   /** Called by HUDScene after resuming the scene and applying the player's card pick. */
   onPerkPicked(id: string): void {
     const payload = this.pendingPerkChoices;
@@ -1040,8 +1054,7 @@ export class GameScene extends Phaser.Scene {
     const choice = payload.choices.find((c) => c.id === id);
     if (!choice) return;
     this.pendingPerkChoices = null;
-    this.modalOpen = false;
-    this.input.enabled = true;
+    this.resumeFromModal();
     const added = this.perks.add(choice.id);
     if (added) {
       this.fx.pulseRing(this.player.x, this.player.y, 0xffd76a, 0.2, 2.8, 520, 0.9);
@@ -1080,11 +1093,10 @@ export class GameScene extends Phaser.Scene {
 
   /** Called by HUDScene after the player picked a stance card. */
   onPreferencePicked(choice: 'lower' | 'maintain' | 'raise'): void {
-    // openPreferencePrompt disabled gameplay input; the same-stage next-act
-    // start below does not pass through loadStage (which would restore it),
-    // so re-enable it here exactly like onPerkPicked / onActChoice do.
-    this.modalOpen = false;
-    if (this.input) this.input.enabled = true;
+    // openPreferencePrompt paused the scene and disabled gameplay input; the
+    // same-stage next-act start below does not pass through loadStage (which
+    // would restore it), so hand control back here for every stance option.
+    this.resumeFromModal();
     aiDirector.notePreference(choice);
     const toastText = choice === 'lower'
       ? `AI 已收到：下一幕敌方强度 −15% · 补给提升 · 积分倍率 ×0.85（已写入导演档案）`
@@ -1136,8 +1148,7 @@ export class GameScene extends Phaser.Scene {
   onActChoice(choice: 'final' | 'overtime'): void {
     if (!this.pendingActChoice) return;
     this.pendingActChoice = null;
-    this.modalOpen = false;
-    this.input.enabled = true;
+    this.resumeFromModal();
     if (choice === 'final') {
       this.startFinalBossSequence();
       return;

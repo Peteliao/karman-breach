@@ -9,11 +9,13 @@
  * issues, which permanently fixes the occasional "settlement buttons do not
  * respond" bug on mobile.
  *
- * Every button uses `click` (with `touch-action: manipulation`, so there is no
- * 300 ms tap delay) plus an idempotent per-layer guard: once an action fires
- * the layer is locked, and the caller is responsible for resetting state when
- * the dialog is dismissed. `hideAll()` releases every lock (used on scene
- * shutdown / restart so interrupted transitions can never leave a dead lock).
+ * Every button uses `pointerup` for instant activation plus a companion `click`
+ * listener for keyboard / click-only environments. Each press is tracked per
+ * pointer (see `bindAction`) so one gesture can never fire twice, a release
+ * that began outside the dialog can never activate it, and the ghost `click`
+ * a browser synthesizes after a tap/click can never leak onto the next layer
+ * that was just rendered underneath. `hideAll()` still wipes every layer on
+ * scene shutdown / restart.
  */
 import type { ActChoicePayload, PerkChoicePayload, PreferencePromptPayload, ResultData, RevivePromptPayload } from '../uiTypes';
 import { PERK_TIER_COLOR } from '../config/perks';
@@ -71,21 +73,54 @@ function hasLayer(kind: string): boolean {
 }
 
 /**
- * Bind a one-shot guarded action to a button: the first activation locks the
- * whole layer (dataset.done), preventing double-fire from event storms or
- * interrupted scene transitions.
+ * Touch taps and mouse clicks are handled on `pointerup` for instant feedback.
+ * Browsers follow a tap with a compatibility `click` at the same coordinates;
+ * when the action already swapped the overlay layer (perk → stance → act
+ * choice), that trailing click would land on a button of the NEW layer and
+ * auto-pick it. Any `click` arriving right after a pointer-driven action is
+ * therefore treated as that trailing ghost click and ignored.
+ */
+const CLICK_AFTER_POINTER_MS = 650;
+let lastPointerActionAt = -Infinity;
+
+/**
+ * Bind an action to a button. One press = one activation:
+ *  - `pointerup` only fires when this same pointer went down on this button,
+ *    so releasing a drag over a newly opened dialog never picks an option;
+ *  - the trailing compatibility `click` of that press is swallowed, so it
+ *    cannot re-fire the detached button or hit a button of the next layer;
+ *  - keyboard / click-only environments still activate through `click`.
  */
 function bindAction(scope: HTMLElement, selector: string, fn: () => void): void {
   const btn = scope.querySelector(selector);
   if (!btn) return;
+  let armedPointerId: number | null = null;
   const fire = (event: Event) => {
     event.preventDefault();
     event.stopPropagation();
-    const layerNode = btn.closest('.kb-layer') as HTMLElement | null;
-    if (layerNode?.dataset.done === '1') return;
-    if (layerNode) layerNode.dataset.done = '1';
+    if (event.type === 'pointerup') {
+      const pid = (event as PointerEvent).pointerId;
+      const armed = armedPointerId === pid;
+      armedPointerId = null;
+      if (!armed) return;
+    } else if (event.type === 'click' && performance.now() - lastPointerActionAt < CLICK_AFTER_POINTER_MS) {
+      return; // ghost click synthesized right after a handled tap/click
+    }
+    if (event.type === 'pointerup') lastPointerActionAt = performance.now();
     fn();
   };
+  // Canceling pointerdown keeps focus off the button and suppresses the
+  // compatibility mouse events (mousedown/mouseup) that would otherwise land
+  // on the canvas underneath and start a phantom drag; keyboard activation
+  // still works because it dispatches `click` only.
+  btn.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    armedPointerId = (event as PointerEvent).pointerId;
+  });
+  btn.addEventListener('pointercancel', () => {
+    armedPointerId = null;
+  });
   btn.addEventListener('click', fire);
   // Some in-app browsers dispatch pointerup without click; the guard makes this safe.
   btn.addEventListener('pointerup', fire);
