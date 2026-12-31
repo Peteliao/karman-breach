@@ -1065,6 +1065,11 @@ export class GameScene extends Phaser.Scene {
 
   /** Called by HUDScene after the player picked a stance card. */
   onPreferencePicked(choice: 'lower' | 'maintain' | 'raise'): void {
+    // openPreferencePrompt disabled gameplay input; the same-stage next-act
+    // start below does not pass through loadStage (which would restore it),
+    // so re-enable it here exactly like onPerkPicked / onActChoice do.
+    this.modalOpen = false;
+    if (this.input) this.input.enabled = true;
     aiDirector.notePreference(choice);
     const toastText = choice === 'lower'
       ? `AI 已收到：下一幕敌方强度 −15% · 补给提升 · 积分倍率 ×0.85（已写入导演档案）`

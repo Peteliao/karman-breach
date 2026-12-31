@@ -386,6 +386,8 @@ async function main() {
           spawn: ai.modifiers.spawnRateMult,
           hp: ai.modifiers.enemyHpMult,
         },
+        // Regression guard: the stance card must hand control back to the player.
+        inputEnabled: gs.input.enabled,
       };
     });
     await p.close();
@@ -395,19 +397,21 @@ async function main() {
   // B. 降低压力
   const lower = await prefPage('Digit1');
   check('每幕结束弹出难度表态卡（降低/AI维持/提高 三选项）', lower.prefShown.kind === 'pref' && lower.prefShown.mults?.lower === 0.85 && lower.prefShown.mults?.raise === 1.35, JSON.stringify(lower.prefShown));
-  check('选择「降低压力」→ 写入 localStorage 并真实作用于下一幕（强度 −15% / 积分 ×0.85）',
+  check('选择「降低压力」→ 写入 localStorage 并真实作用于下一幕（强度 −15% / 积分 ×0.85 / 操控恢复）',
     lower.after.bias?.easier === 1 && lower.after.actBias === 'lower'
     && Math.abs(lower.after.scoreMul - 0.85) < 0.001
-    && lower.after.mods.hp < 1.0,
+    && lower.after.mods.hp < 1.0
+    && lower.after.inputEnabled === true,
     JSON.stringify(lower.after));
 
   // C. 提高挑战
   const raise = await prefPage('Digit3');
-  check('选择「提高挑战」→ bias 持久化 + 稀有卡权重 ×1.6 + 觉醒充能 +1 + 积分 ×1.35',
+  check('选择「提高挑战」→ bias 持久化 + 稀有卡权重 ×1.6 + 觉醒充能 +1 + 积分 ×1.35 + 操控恢复',
     raise.after.bias?.harder === 1 && raise.after.actBias === 'raise'
     && Math.abs(raise.after.rareMult - 1.6) < 0.001
     && raise.after.awakenBonus === 1
-    && Math.abs(raise.after.scoreMul - 1.35) < 0.001,
+    && Math.abs(raise.after.scoreMul - 1.35) < 0.001
+    && raise.after.inputEnabled === true,
     JSON.stringify(raise.after));
 
   // awaken bonus really applied through the pickup path
