@@ -155,7 +155,19 @@ karman-breach/
     └── qa_longrun.mjs            # 长局战斗与压力自动化验收
 ```
 
-**性能与资源设计：** 所有贴图、粒子与音效均在运行时程序化生成，仓库不含音频或图片素材依赖；子弹与拾取物走对象池复用，纹理与浮字池设有上限，PWA 预缓存约 3.2 MiB，首屏官网仅加载约 15 KB 脚本与 23 KB 样式，Phaser 引擎在点击「进入游戏」后才按需加载。
+**性能与资源设计：** 所有贴图、粒子与音效均在运行时程序化生成，仓库不含音频或图片素材依赖；子弹与拾取物走对象池复用，纹理与浮字池设有上限，PWA 预缓存约 3.3 MiB，首屏官网仅加载约 15 KB 脚本与 23 KB 样式，Phaser 引擎在点击「进入游戏」后才按需加载。
+
+### Phaser 4 旗舰渲染管线与高清素材热插拔（v1.6+）
+
+- **三档画质**（标题页 / 暂停页可切换，持久化到 `localStorage`，亦可用 `?quality=flagship|balanced|saver` 强制指定）：
+  - **旗舰**：12 路对象池动态光源 + 自阴影 + 程序化法线贴图 + Mesh2D 丝带拖尾 + 相机冲击波/云墙转场 + 色温分级 + 核心发光滤镜 + 卷积混响；
+  - **均衡**：6 路精简光源（引擎 / 枪口 / 2 路爆炸 / Boss 核心 / 场景特色光）+ 丝带拖尾 + 色温分级 + 云墙转场，关闭全屏扭曲与发光滤镜；
+  - **省电**：关闭全部动态光照与复杂滤镜，任何设备稳跑 60fps。
+- **动态光照**：`LightRig` 复用固定数量 `Light`（显式 `z` 高度），仅对地形主层、敌机、玩家、Boss 及其炮塔开启 `setLighting(true)` / `setSelfShadow()`；UI、子弹、粒子保持不受光，继续合批且保持锐利。
+- **自动法线贴图**：`NormalMapGen.ts` 用 Sobel 把程序化贴图的亮度转成切线空间法线并挂到 `Texture#setDataSource`，开箱即得金属接缝与沙丘棱角反光。
+- **外置高清素材热插拔**：把高清 WebP + `_n.webp` 法线图放进 `public/assets/hd/` 并在 `manifest.json` 登记即可无缝切换；缺失 / 失败静默回退、零报错。`assets/hd/**` **不会**进入首屏预缓存，而是由 Workbox `runtimeCaching` 按 `CacheFirst`（60 条 / 90 天）按关离线缓存。
+- **音频升级**：Web Audio 合成器新增 120→35 Hz Sub-bass 冲击层、0.35 s 程序化卷积混响与动态低通（受击 / 子弹时间压暗高频）；`manifest.json` 登记 CC0 OGG 采样后自动优先播放真实采样。
+- **许可合规**：程序化资产与外置素材的署名规范见 [`ASSETS_LICENSE.md`](./ASSETS_LICENSE.md)，外置素材投放说明见 [`public/assets/hd/README.md`](./public/assets/hd/README.md)。
 
 ---
 

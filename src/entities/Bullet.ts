@@ -189,6 +189,7 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
 
   /** Returns the bullet to the pool and drops per-flight references. */
   deactivate(): void {
+    (this.scene as unknown as GameScene | null | undefined)?.ribbons?.release(this);
     this.hitTargets.clear();
     this.targetGetter = null;
     this.sine = null;
@@ -318,6 +319,19 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
 
     if (this.spin !== 0) {
       this.setRotation(this.rotation + this.spin * dt);
+    }
+
+    // ---- Mesh ribbon trails (silky bent energy bands, replaces dot trails) ----
+    const gs = this.scene as unknown as GameScene | null | undefined;
+    if (gs?.ribbons) {
+      if (this.owner === 'player' && this.isMissile) {
+        gs.ribbons.feed(this, this.x, this.y, this.isHeavy ? 0xffd27a : 0xffa64a, this.isHeavy ? 17 : 12, 250, 6);
+      } else if (this.trailColor !== 0) {
+        gs.ribbons.feed(this, this.x, this.y, this.trailColor, 12, 210, 6);
+      } else if (this.owner === 'player' && this.texture?.key === 'pb_purple') {
+        // Purple homing plasma: violet ribbon with a hotter core.
+        gs.ribbons.feed(this, this.x, this.y, 0xc98cff, 14, 230, 6);
+      }
     }
 
     // Continuous dark smoke + orange flame tail for missiles and Boss heavy shells

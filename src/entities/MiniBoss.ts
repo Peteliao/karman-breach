@@ -2,6 +2,9 @@ import Phaser from 'phaser';
 import { DEPTH, EVENTS, GAME_HEIGHT, GAME_WIDTH, clamp, radToDeg } from '../constants';
 import type { MiniBossAttack, MiniBossDef } from '../config/miniBosses';
 import { disablePooledBody, enablePooledBody } from '../core/PhysicsLifecycle';
+import { HdAssetLoader } from '../core/HdAssetLoader';
+import { quality } from '../core/Quality';
+import { addInternalGlow } from '../systems/PostFx';
 import { ShieldHalo } from './ShieldHalo';
 import type { GameScene } from '../scenes/GameScene';
 
@@ -53,6 +56,8 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
   private lastFlashTime = 0;
   private ribbonPhase = 0;
   private lastTurretOffsets: [number, number][] = [[-52, 10], [52, 10]];
+  /** Flagship-tier internal Glow filter on the mini-boss hull (created lazily). */
+  private coreGlow: Phaser.Filters.Glow | null = null;
 
   constructor(scene: GameScene) {
     super(scene, GAME_WIDTH / 2, -140, 'mb_drillbastion');
@@ -104,6 +109,9 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
     this.setTintMode(Phaser.TintModes.MULTIPLY);
     // Bespoke art at native scale — NO boss-texture reuse, NO tint re-skin.
     this.setTexture(def.texture);
+    HdAssetLoader.applyTexture(this, def.texture);
+    this.scene.lightRig?.attach(this, true);
+    this.refreshQualityFx();
     this.setOrigin(0.5, 0.5);
     this.setScale(1);
     this.setRotation(0);
@@ -140,6 +148,9 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
       const sprite = this.partGroup.create(this.x + ox, this.y + oy, def.turretTexture) as Phaser.Physics.Arcade.Image;
       enablePooledBody(sprite, this.x + ox, this.y + oy);
       sprite.setDepth(DEPTH.BOSS + 1);
+      // Each turret is its own lit object (Containers / parents never share lighting state).
+      HdAssetLoader.applyTexture(sprite, def.turretTexture);
+      this.scene.lightRig?.attach(sprite, true);
       sprite.setScale(1);
       const body = sprite.body as Phaser.Physics.Arcade.Body;
       body.setAllowGravity(false);
@@ -155,6 +166,7 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
 
   private destroyParts(): void {
     for (const p of this.parts) {
+      this.scene.lightRig?.detach(p.sprite);
       if (p.sprite.scene) p.sprite.destroy();
     }
     this.parts = [];
@@ -163,6 +175,7 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
       const children = Array.from(group.children);
       for (let i = children.length - 1; i >= 0; i--) {
         const c = children[i] as Phaser.GameObjects.GameObject & { scene?: Phaser.Scene };
+        this.scene.lightRig?.detach(c);
         if (c.scene) c.destroy();
       }
     }
@@ -434,8 +447,30 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
     }
   }
 
+  /** Creates the flagship Glow filter for the mini-boss core on demand. */
+  refreshQualityFx(): void {
+    if (quality.profile.glow && !this.coreGlow) {
+      this.coreGlow = addInternalGlow(this, this.def?.accent ?? 0xffffff, 2.2, 0, 10);
+    }
+    if (this.coreGlow) this.coreGlow.color = this.def?.accent ?? 0xffffff;
+    this.updateGlowFx();
+  }
+
+  private updateGlowFx(): void {
+    if (!this.coreGlow) return;
+    const on = quality.profile.glow && (this.state === 'active' || this.state === 'enter');
+    this.setRenderFilters(on);
+    if (on) {
+      this.coreGlow.outerStrength = 1.9 + 0.8 * (0.5 + 0.5 * Math.sin(this.scene.time.now * 0.007));
+    }
+  }
+
   tick(_time: number, delta: number): void {
-    if (!this.active || this.state === 'idle' || this.state === 'dead' || this.state === 'dying') return;
+    if (!this.active || this.state === 'idle' || this.state === 'dead' || this.state === 'dying') {
+      if (this.coreGlow) this.setRenderFilters(false);
+      return;
+    }
+    this.updateGlowFx();
     const dt = Math.min(0.05, delta / 1000);
 
     if (this.state === 'enter') {

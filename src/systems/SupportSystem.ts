@@ -184,6 +184,11 @@ export class SupportSystem {
     return this.orbital.active || this.copilot.active;
   }
 
+  /** Live orbital ion beam state (read by the pooled dynamic light rig). */
+  getOrbitalState(): { active: boolean; phase: 'warn' | 'burn'; x: number; targetY: number } {
+    return this.orbital;
+  }
+
   get copilotActive(): boolean {
     return this.copilot.active;
   }
@@ -680,6 +685,9 @@ export class SupportSystem {
         o.medalTimer = 0;
         scene.audio.playSfx('orbitalBeam');
         scene.fx.shake(320, 0.014);
+        // Orbital ion impact: short radial shockwave + pooled beam light.
+        scene.postFx?.triggerShock(0.018, 300);
+        scene.lightRig?.flashExplosion(o.x, o.targetY, 2.2, 0x7fdcff);
       }
       return;
     }

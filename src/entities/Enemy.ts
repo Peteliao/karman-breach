@@ -3,6 +3,7 @@ import { DEPTH, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
 import { ENEMY_STATS, type EnemyKind, type EnemySpawnOptions, type EnemyStats } from '../config/enemies';
 import { ARENA_ENTRY_X, ARENA_ENTRY_Y, ARENA_ENTRY_Y_GROUND, ENTRY_DIVE_MULT, ENTRY_GRACE_MAX_HP_FRAC, ENTRY_GRACE_MS } from '../systems/AIDirector';
 import { disablePooledBody, enablePooledBody } from '../core/PhysicsLifecycle';
+import { HdAssetLoader } from '../core/HdAssetLoader';
 import { ShieldHalo } from './ShieldHalo';
 import type { GameScene } from '../scenes/GameScene';
 
@@ -125,6 +126,10 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     this.setTintMode(Phaser.TintModes.MULTIPLY);
     if (baseTint !== 0xffffff) this.setTint(baseTint);
     this.setTexture(stats.texture);
+    // HD hot-plug skin (no-op when the manifest has no entry for this enemy).
+    HdAssetLoader.applyTexture(this, stats.texture);
+    // Dynamic lighting: every enemy is lit; ground units also self-shadow.
+    this.scene.lightRig?.attach(this, !stats.air);
     this.setOrigin(0.5, 0.5);
     this.setScale(1);
     this.setRotation(0);
@@ -218,6 +223,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
       case 'hiddenTurret':
         this.awake = false;
         this.setTexture('e_hiddenTurret');
+        HdAssetLoader.applyTexture(this, 'e_hiddenTurret');
         this.setAlpha(0.96);
         this.fireTimer = 0.6;
         break;
@@ -418,6 +424,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     if (this.awake || this.dying) return;
     this.awake = true;
     this.setTexture('e_hiddenTurret_awake');
+    HdAssetLoader.applyTexture(this, 'e_hiddenTurret_awake');
     this.fireTimer = 0.5;
     this.scene.fx.hitSpark(this.x, this.y, 0xff5a3c, 6);
     this.scene.fx.pulseRing(this.x, this.y, 0xff5a3c, 0.2, 0.75, 340);
@@ -443,6 +450,8 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
 
   deactivate(): void {
     this.dying = false;
+    // Drop any blitz ribbon trail (it fades out on its own).
+    this.scene.ribbons?.release(this);
     // V2: release the director's T3 concurrency slot + detach shield/emblem.
     if (this.tier > 1) {
       this.scene.aiDirector.noteEnemyTierRemoved(this.tier);
@@ -470,6 +479,11 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     const player = scene.player;
     const scroll = scene.currentScrollSpeed();
     const opts = this.opts;
+
+    // Blitz raiders drag a red-gold energy ribbon behind their swept wings.
+    if (this.kind === 'blitz') {
+      scene.ribbons?.feed(this, this.x, this.y + 6, this.tier >= 2 ? 0xffc857 : 0xff5a3c, this.tier >= 2 ? 22 : 16, 230, 6);
+    }
 
     // ---- V3 入屏保护: unlock damage once fully inside the safe arena ----
     if (!this.enteredArena) {

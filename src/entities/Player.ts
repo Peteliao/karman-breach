@@ -3,6 +3,9 @@ import { DEPTH, GAME_HEIGHT, GAME_WIDTH, PLAYER_SPEED, SAFE_BOTTOM, SAFE_TOP, cl
 import { MAX_WEAPON_LEVEL, WEAPONS, type WeaponType } from '../config/weapons';
 import { AWAKEN_LABEL, AWAKEN_MAX_TIER, AWAKEN_NEED } from '../config/perks';
 import { disablePooledBody } from '../core/PhysicsLifecycle';
+import { HdAssetLoader } from '../core/HdAssetLoader';
+import { quality } from '../core/Quality';
+import { addInternalGlow } from '../systems/PostFx';
 import type { GameScene } from '../scenes/GameScene';
 import type { Bullet } from './Bullet';
 
@@ -53,6 +56,9 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
   private hitbox: Phaser.GameObjects.Image;
   private aura: Phaser.GameObjects.Image;
   private shieldVisual: Phaser.GameObjects.Image;
+  private shipGlow: Phaser.Filters.Glow | null = null;
+  private auraGlow: Phaser.Filters.Glow | null = null;
+  private shieldGlow: Phaser.Filters.Glow | null = null;
 
   constructor(scene: GameScene, x: number, y: number) {
     super(scene, x, y, 'player');
@@ -62,6 +68,10 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.setDepth(DEPTH.PLAYER);
     this.setOrigin(0.5, 0.5);
     this.setScale(1);
+    // HD hot-plug: swap to the high-res skin when present, procedural otherwise.
+    HdAssetLoader.applyTexture(this, 'player');
+    // Dynamic lighting (terrain + ships are lit; bullets and UI never are).
+    scene.lightRig?.attach(this, true);
 
     const body = this.body as Phaser.Physics.Arcade.Body;
     const radius = 5;
@@ -76,6 +86,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
 
     this.shieldVisual = scene.add.image(x, y, 'fx_hex_shield');
     this.shieldVisual.setDepth(DEPTH.PLAYER + 1).setBlendMode(Phaser.BlendModes.ADD).setVisible(false).setAlpha(0.85);
+    this.refreshQualityFx();
 
     const keyboard = scene.input.keyboard;
     if (keyboard) {
@@ -96,6 +107,35 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.lastX = x;
     this.dragTargetX = x;
     this.dragTargetY = y;
+  }
+
+  /**
+   * Lazily creates the small set of internal Glow filters used by the flagship
+   * tier: awakened/overdrive hull contour, aura ring and autopilot shield.
+   */
+  refreshQualityFx(): void {
+    if (quality.profile.glow) {
+      if (!this.shipGlow) this.shipGlow = addInternalGlow(this, 0xffd76a, 2.0, 0, 9);
+      if (!this.auraGlow) this.auraGlow = addInternalGlow(this.aura, 0xffd76a, 2.2, 0, 8);
+      if (!this.shieldGlow) this.shieldGlow = addInternalGlow(this.shieldVisual, 0x4ff3ff, 2.0, 0, 8);
+    }
+    this.updateGlowFx(this.scene?.time?.now ?? 0, false);
+  }
+
+  private updateGlowFx(time: number, overdrive: boolean): void {
+    const glowOn = quality.profile.glow;
+    const awaken = this.awakenTier > 0;
+    if (this.shipGlow) {
+      this.setRenderFilters(glowOn && (awaken || overdrive));
+      if (glowOn) {
+        this.shipGlow.outerStrength = (awaken ? 1.5 + 0.45 * this.awakenTier : 1.1) + 0.45 * Math.sin(time * 0.012);
+      }
+    }
+    if (this.auraGlow) this.aura.setRenderFilters(glowOn && (awaken || overdrive));
+    if (this.shieldGlow) {
+      this.shieldVisual.setRenderFilters(glowOn && this.shield > 0);
+      if (glowOn) this.shieldGlow.outerStrength = 1.7 + 0.5 * Math.sin(time * 0.009);
+    }
   }
 
   /** Releases any in-progress pointer drag and parks the drag target on the ship. */
@@ -435,6 +475,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
       this.aura.setTint(0x4ff3ff);
     }
     // Golden flow feedback for awakened weapons (MK-I ~ MK-III)
+    this.updateGlowFx(time, overdrive);
     if (this.awakenTier > 0) {
       this.awakenFxTimer -= dt;
       if (this.awakenFxTimer <= 0) {
@@ -539,13 +580,16 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     const golden = awaken > 0 ? 0xfff0b8 : undefined;
     const px = this.x;
     const py = this.y - 30;
+    const muzzleColor = awaken > 0 ? 0xffd76a : this.weaponType === 'blue' ? 0x8ef6ff : this.weaponType === 'purple' ? 0xd69bff : 0xffd27a;
     this.scene.fx.spawnMuzzleFlash(
       px,
       py - 4,
       -90,
       (this.weaponType === 'blue' ? 0.72 : 0.9) + awaken * 0.06,
-      awaken > 0 ? 0xffd76a : this.weaponType === 'blue' ? 0x8ef6ff : this.weaponType === 'purple' ? 0xd69bff : 0xffd27a,
+      muzzleColor,
     );
+    // Dynamic light: every volley pulses the pooled muzzle-flash light.
+    this.scene.lightRig?.notifyMuzzle(px, py - 4, muzzleColor, this.weaponType === 'blue' ? 0.8 : 1);
 
     if (this.weaponType === 'red') {
       const count = spec.count + (awaken >= 2 ? 1 : 0);
@@ -695,6 +739,10 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
       s.events.off(Phaser.Scenes.Events.PAUSE, this.onScenePause);
       s.events.off(Phaser.Scenes.Events.SLEEP, this.onScenePause);
     }
+    s?.lightRig?.detach(this);
+    this.shipGlow = null;
+    this.auraGlow = null;
+    this.shieldGlow = null;
     this.hitbox?.destroy();
     this.aura?.destroy();
     this.shieldVisual?.destroy();

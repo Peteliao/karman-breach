@@ -1,6 +1,8 @@
 import Phaser from 'phaser';
 import { DEPTH, FONT, GAME_HEIGHT, TEXT_RESOLUTION, clamp } from '../constants';
 import { ensureFxTextures } from '../core/FxTextures';
+import { quality } from '../core/Quality';
+import { audio } from './AudioManager';
 
 type Emitter = Phaser.GameObjects.Particles.ParticleEmitter;
 type AngleOp = { onChange: (value: unknown) => void } | undefined;
@@ -45,6 +47,8 @@ export class FxManager {
   private hitstopTimer: Phaser.Time.TimerEvent | null = null;
   private slowActive = false;
   private slowFactor = 1;
+  /** LightRig hook: every explosion spawns a transient pooled light (set by GameScene). */
+  explosionLightHook: ((x: number, y: number, scale: number, accent?: number) => void) | null = null;
 
   constructor(scene: Phaser.Scene) {
     this.scene = scene;
@@ -279,9 +283,18 @@ export class FxManager {
 
   hitFlash(target: Phaser.GameObjects.Sprite | Phaser.GameObjects.Image): void {
     const stamp = this.scene.time.now;
-    target.setTint(0xfff0cc).setTintMode(Phaser.TintModes.FILL);
+    // A lit object multiplies the FILL tint by its (dark) ambient light, which
+    // would muddy the flash. Un-light it for the 35 ms pop so the hit reads as a
+    // crisp, full-brightness white flash, then restore the lit pipeline.
+    const litTarget = target as unknown as { lighting?: boolean; setLighting?: (v: boolean) => unknown };
+    // Remember across overlapping flashes (the data flag survives re-triggers).
+    if (litTarget.lighting === true && typeof litTarget.setLighting === 'function') {
+      litTarget.setLighting(false);
+      target.setData('flashLit', true);
+    }
+    target.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
     target.setData('flashStamp', stamp);
-    this.scene.time.delayedCall(35, () => {
+    this.scene.time.delayedCall(38, () => {
       if (!target.scene || !target.active) return;
       if (target.getData('flashStamp') !== stamp) return;
       const baseTint = target.getData('baseTint') as number | undefined;
@@ -290,6 +303,11 @@ export class FxManager {
       } else {
         target.clearTint();
         target.setTintMode(Phaser.TintModes.MULTIPLY);
+      }
+      if (target.getData('flashLit') === true) {
+        target.setData('flashLit', false);
+        // Only re-light when dynamic lighting is still enabled for this session.
+        litTarget.setLighting?.(quality.profile.lights);
       }
       target.setData('flashStamp', undefined);
     });
@@ -370,6 +388,8 @@ export class FxManager {
 
     if (leaveScorch) this.spawnScorch(x, y, s);
     if (!suppressShake) this.shakeForScale(s);
+    // Transient pooled light: fire lights up the terrain relief and armour edges.
+    this.explosionLightHook?.(x, y, s, accent ?? 0);
   }
 
   /** Backward-compatible alias. */
@@ -524,6 +544,8 @@ export class FxManager {
     scene.physics.world.timeScale = 1 / factor;
     scene.time.timeScale = factor;
     scene.tweens.timeScale = factor;
+    // Duck the high end of the mix for a cinematic bullet-time feel.
+    audio.setSlowMood(true);
     if (this.slowTimer) this.slowTimer.remove(false);
     this.slowTimer = scene.time.delayedCall(durationMs, () => {
       this.restoreTimeScales();
@@ -539,6 +561,7 @@ export class FxManager {
     if (scene.physics?.world) scene.physics.world.timeScale = 1;
     if (scene.time) scene.time.timeScale = 1;
     if (scene.tweens) scene.tweens.timeScale = 1;
+    audio.setSlowMood(false);
   }
 
   isSlowMotion(): boolean {

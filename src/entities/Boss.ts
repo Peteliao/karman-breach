@@ -2,6 +2,9 @@ import Phaser from 'phaser';
 import { DEPTH, EVENTS, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
 import type { BossConfig } from '../config/stages/types';
 import { disablePooledBody, enablePooledBody } from '../core/PhysicsLifecycle';
+import { HdAssetLoader } from '../core/HdAssetLoader';
+import { quality } from '../core/Quality';
+import { addInternalGlow } from '../systems/PostFx';
 import type { GameScene } from '../scenes/GameScene';
 
 const FLASH_COOLDOWN_MS = 110;
@@ -56,6 +59,8 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
   lastFlashTime = 0;
   private fxKey = ++bossFxSeq;
   private aimDeg = 90;
+  /** Flagship-tier internal Glow filter on the core hull (created lazily). */
+  private coreGlow: Phaser.Filters.Glow | null = null;
 
   constructor(scene: GameScene) {
     super(scene, GAME_WIDTH / 2, -160, 'boss_scorpion');
@@ -105,6 +110,10 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     this.setTintMode(Phaser.TintModes.MULTIPLY);
     if (baseTint !== 0xffffff) this.setTint(baseTint);
     this.setTexture(config.texture);
+    // HD hot-plug + dynamic lighting (core hull is lit and self-shadowed).
+    HdAssetLoader.applyTexture(this, config.texture);
+    this.scene.lightRig?.attach(this, true);
+    this.refreshQualityFx();
     this.setOrigin(0.5, 0.5);
     this.setScale(1);
     this.setRotation(0);
@@ -134,6 +143,10 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
       const sprite = this.partGroup.create(this.x + ox, this.y + oy, 'boss_part') as Phaser.Physics.Arcade.Image;
       enablePooledBody(sprite, this.x + ox, this.y + oy);
       sprite.setDepth(DEPTH.BOSS + 1);
+      // Composite entities never share lighting state with their Container/Boss:
+      // every turret part is lit individually.
+      HdAssetLoader.applyTexture(sprite, 'boss_part');
+      this.scene.lightRig?.attach(sprite, true);
       const body = sprite.body as Phaser.Physics.Arcade.Body;
       body.setAllowGravity(false);
       body.setCircle(23, sprite.width / 2 - 23, sprite.height / 2 - 23);
@@ -149,12 +162,14 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
 
   private destroyParts(): void {
     for (const p of this.parts) {
+      this.scene.lightRig?.detach(p.sprite);
       if (p.sprite.scene) p.sprite.destroy();
     }
     this.parts = [];
     const children = this.partGroup.getChildren();
     for (let i = children.length - 1; i >= 0; i--) {
       const c = children[i];
+      this.scene.lightRig?.detach(c);
       if (c.scene) c.destroy();
     }
   }
@@ -724,8 +739,30 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     if (st.timeLeft <= 0) this.stream = null;
   }
 
+  /** Creates the flagship Glow filter for the boss core on demand. */
+  refreshQualityFx(): void {
+    if (quality.profile.glow && !this.coreGlow) {
+      this.coreGlow = addInternalGlow(this, this.config?.accent ?? 0xffffff, 2.4, 0, 10);
+    }
+    if (this.coreGlow) this.coreGlow.color = this.config?.accent ?? 0xffffff;
+    this.updateGlowFx();
+  }
+
+  private updateGlowFx(): void {
+    if (!this.coreGlow) return;
+    const on = quality.profile.glow && (this.state === 'active' || this.state === 'enter');
+    this.setRenderFilters(on);
+    if (on) {
+      this.coreGlow.outerStrength = 2.1 + 0.9 * (0.5 + 0.5 * Math.sin(this.scene.time.now * 0.006));
+    }
+  }
+
   tick(_time: number, delta: number): void {
-    if (!this.active || this.state === 'idle' || this.state === 'dead' || this.state === 'dying') return;
+    if (!this.active || this.state === 'idle' || this.state === 'dead' || this.state === 'dying') {
+      if (this.coreGlow) this.setRenderFilters(false);
+      return;
+    }
+    this.updateGlowFx();
     const dt = Math.min(0.05, delta / 1000);
 
     if (this.state === 'enter') {

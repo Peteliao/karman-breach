@@ -1,0 +1,11 @@
+{
+  "_readme": "HD asset hot-plug manifest. Empty by default: the game ships 100% procedural art + procedural normal maps and runs with zero external files. Drop WebP diffuse/normal maps (and optional CC0 OGG samples) into this folder and declare them below — see manifest.example.json for the full schema. Missing / failed entries are ignored silently and fall back to the procedural textures.",
+  "version": 1,
+  "player": null,
+  "enemies": {},
+  "bosses": {},
+  "miniBosses": {},
+  "terrain": {},
+  "particles": {},
+  "sfx": {}
+}

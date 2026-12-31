@@ -226,13 +226,29 @@ export interface PauseInfo {
   stageLine: string;
   auto: boolean;
   muted: boolean;
+  quality: 'flagship' | 'balanced' | 'saver';
+}
+
+function refreshPauseQuality(node: HTMLElement, tier: string): void {
+  node.querySelectorAll<HTMLElement>('[data-quality]').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.quality === tier);
+  });
 }
 
 export function showPause(
   info: PauseInfo,
-  actions: { onResume: () => void; onRestart: () => void; onExit: () => void; onToggleMute: () => void },
+  actions: {
+    onResume: () => void;
+    onRestart: () => void;
+    onExit: () => void;
+    onToggleMute: () => void;
+    onQualityChange: (tier: 'flagship' | 'balanced' | 'saver') => void;
+  },
 ): void {
   const node = layer('pause');
+  const q = info.quality;
+  const qBtn = (tier: string, label: string) =>
+    `<button type="button" class="kb-quality-btn${q === tier ? ' is-active' : ''}" data-quality="${tier}">${label}</button>`;
   node.innerHTML = `
     <div class="kb-modal-card kb-pause-card">
       <div class="kb-pause-kicker">${info.auto ? '后台自动暂停' : '战斗暂停'}</div>
@@ -243,6 +259,12 @@ export function showPause(
         <b class="kb-score-value">${info.score.toLocaleString('en-US')}</b>
       </div>
       <div class="kb-pause-stage">${info.stageLine}</div>
+      <div class="kb-quality-row" role="group" aria-label="画质">
+        <span class="kb-quality-label">画质</span>
+        ${qBtn('flagship', '旗舰 · 全光效')}
+        ${qBtn('balanced', '均衡 · 六灯')}
+        ${qBtn('saver', '省电 · 零光照')}
+      </div>
       <div class="kb-pause-hints">
         <div><b>移动</b><span>WASD / 方向键 / 触屏相对拖拽</span></div>
         <div><b>射击</b><span>自动连射 · 拾取变色水晶切换或升级武器</span></div>
@@ -255,13 +277,21 @@ export function showPause(
         <button type="button" class="kb-btn kb-btn-ghost" data-act="restart">重新开始本关</button>
         <button type="button" class="kb-btn kb-btn-ghost danger" data-act="exit">返回首页</button>
       </div>
-      <div class="kb-modal-foot">暂停期间战斗计时与弹幕均已冻结 · v${APP_VERSION}</div>
+      <div class="kb-modal-foot">暂停期间战斗计时与弹幕均已冻结 · 画质切换即时生效 · v${APP_VERSION}</div>
     </div>`;
 
   bindAction(node, '[data-act="mute"]', actions.onToggleMute);
   bindAction(node, '[data-act="resume"]', actions.onResume);
   bindAction(node, '[data-act="restart"]', actions.onRestart);
   bindAction(node, '[data-act="exit"]', actions.onExit);
+  const qbtns = node.querySelectorAll<HTMLElement>('[data-quality]');
+  qbtns.forEach((btn) => {
+    const tier = btn.dataset.quality as 'flagship' | 'balanced' | 'saver';
+    bindAction(node, `[data-quality="${tier}"]`, () => {
+      actions.onQualityChange(tier);
+      refreshPauseQuality(node, tier);
+    });
+  });
 }
 
 export function hidePause(): void {

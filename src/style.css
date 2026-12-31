@@ -640,6 +640,59 @@ body.kb-game .kb-pwa-toast {
   color: #b9cbe0;
 }
 
+/* ---- pause menu: graphics quality tier switch ---- */
+
+.kb-quality-row {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--kb-s) * 6px);
+  padding: calc(var(--kb-s) * 8px) 0 calc(var(--kb-s) * 2px);
+}
+
+.kb-quality-label {
+  flex: 0 0 auto;
+  font-size: calc(var(--kb-s) * 11px);
+  font-weight: 700;
+  color: #7d9bbd;
+  margin-right: calc(var(--kb-s) * 2px);
+}
+
+.kb-quality-btn {
+  flex: 1 1 0;
+  min-height: calc(var(--kb-s) * 32px);
+  padding: calc(var(--kb-s) * 5px) calc(var(--kb-s) * 4px);
+  border-radius: calc(var(--kb-s) * 9px);
+  border: 1px solid rgba(79, 136, 196, 0.45);
+  background: rgba(13, 28, 51, 0.9);
+  color: #8aa2bd;
+  font: inherit;
+  font-size: calc(var(--kb-s) * 10.5px);
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.kb-quality-btn.is-active {
+  color: #f4fbff;
+  border-color: rgba(255, 200, 87, 0.95);
+  background: rgba(255, 200, 87, 0.2);
+  box-shadow: 0 0 0 1px rgba(255, 200, 87, 0.35) inset;
+}
+
+.kb-quality-btn[data-quality="balanced"].is-active {
+  border-color: rgba(95, 232, 255, 0.95);
+  background: rgba(95, 232, 255, 0.18);
+  box-shadow: 0 0 0 1px rgba(95, 232, 255, 0.32) inset;
+}
+
+.kb-quality-btn[data-quality="saver"].is-active {
+  border-color: rgba(92, 255, 157, 0.95);
+  background: rgba(92, 255, 157, 0.16);
+  box-shadow: 0 0 0 1px rgba(92, 255, 157, 0.3) inset;
+}
+
 /* ---- perk choice ---- */
 
 .kb-perk-list {

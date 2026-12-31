@@ -1,0 +1,50 @@
+{
+  "_comment": "EXAMPLE ONLY — copy the entries you actually ship into manifest.json. All paths are relative to /assets/hd/. Every diffuse image may carry an optional normal map (`normalMap`, same pixel size, tangent-space RGB). HD images are lazily cached forever per stage by the PWA runtimeCaching rule (CacheFirst, 60 entries / 90 days) and are NOT part of the app precache.",
+  "version": 1,
+
+  "player": {
+    "url": "ships/player.webp",
+    "normalMap": "ships/player_n.webp"
+  },
+
+  "enemies": {
+    "atlas": {
+      "image": "enemies/enemies.webp",
+      "json": "enemies/enemies.json",
+      "normalMap": "enemies/enemies_n.webp"
+    },
+    "e_scout": { "url": "enemies/e_scout.webp", "normalMap": "enemies/e_scout_n.webp" }
+  },
+
+  "bosses": {
+    "boss_scorpion": { "url": "bosses/boss_scorpion.webp", "normalMap": "bosses/boss_scorpion_n.webp" }
+  },
+
+  "miniBosses": {
+    "mb_drillbastion": { "url": "minibosses/mb_drillbastion.webp", "normalMap": "minibosses/mb_drillbastion_n.webp" }
+  },
+
+  "terrain": {
+    "stage1_desert": {
+      "s1_far": { "url": "terrain/stage1_desert_far.webp", "normalMap": "terrain/stage1_desert_far_n.webp" },
+      "s1_near": { "url": "terrain/stage1_desert_near.webp", "normalMap": "terrain/stage1_desert_near_n.webp" }
+    },
+    "stage6_volcano": {
+      "s6_far": { "url": "terrain/stage6_volcano_far.webp", "normalMap": "terrain/stage6_volcano_far_n.webp" },
+      "s6_near": { "url": "terrain/stage6_volcano_near.webp", "normalMap": "terrain/stage6_volcano_near_n.webp" }
+    }
+  },
+
+  "particles": {
+    "fx_atlas": {
+      "image": "fx/fx_atlas.webp",
+      "json": "fx/fx_atlas.json",
+      "normalMap": "fx/fx_atlas_n.webp"
+    }
+  },
+
+  "sfx": {
+    "explosion": "sfx/explosion.ogg",
+    "bossExplosion": "sfx/boss_explosion.ogg"
+  }
+}

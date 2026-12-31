@@ -220,6 +220,9 @@ export function bootGame(): Phaser.Game {
     render: {
       antialias: true,
       roundPixels: false,
+      // Phaser 4 dynamic lighting: the pool size is compiled into the light
+      // shader at boot (12 = flagship pool; balanced uses the first 6 lights).
+      maxLights: 12,
     },
     fps: {
       target: 60,

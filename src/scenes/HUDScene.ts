@@ -15,6 +15,7 @@ import {
   clamp,
 } from '../constants';
 import * as domUi from '../ui/domOverlay';
+import { quality } from '../core/Quality';
 import { releaseWakeLock, requestWakeLock } from '../utils/wakeLock';
 import { WEAPONS, MAX_WEAPON_LEVEL } from '../config/weapons';
 import type { GameScene } from './GameScene';
@@ -1485,7 +1486,7 @@ export class HUDScene extends Phaser.Scene {
       ? `${this.modeDisplay(st.mode)} · ${st.stageLabel} · ${st.act.label} · 本关 ${this.fmtMMSS(st.act.stageElapsedMs)} / ${st.act.durationLabel}`
       : '';
     domUi.showPause(
-      { score: st?.score ?? 0, stageLine, auto, muted: audio.muted },
+      { score: st?.score ?? 0, stageLine, auto, muted: audio.muted, quality: quality.tier },
       {
         onResume: () => this.hidePauseOverlay(true),
         onRestart: () => {
@@ -1501,6 +1502,14 @@ export class HUDScene extends Phaser.Scene {
           this.gs?.exitToTitle();
         },
         onToggleMute: () => this.toggleMute(),
+        onQualityChange: (tier) => {
+          // Live switch while paused: GameScene stays frozen, but lighting,
+          // filters, ribbons, audio mix and background grading update at once.
+          audio.unlock();
+          audio.playSfx('click');
+          quality.setTier(tier);
+          this.gs?.applyQualitySettings();
+        },
       },
     );
   }

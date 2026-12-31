@@ -43,8 +43,31 @@ export default defineConfig({
         // Phaser bundle is ~1.9 MB; keep headroom above Workbox's default 2 MiB limit.
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,svg,png,webp,woff2,mp3,ogg,wav,json}'],
+        // HD hot-plug assets (public/assets/hd/**) must NEVER enter the first-load
+        // precache: the app shell stays well under 5 MiB and the game runs with
+        // zero external files. HD stages are cached on demand by runtimeCaching.
+        globIgnores: ['assets/hd/**'],
         cleanupOutdatedCaches: true,
         navigateFallback: 'index.html',
+        runtimeCaching: [
+          {
+            // Per-stage HD WebP diffuse / normal maps, atlases, manifests and CC0
+            // OGG/MP3 samples: once a player loads a stage's HD terrain it stays
+            // offline forever (CacheFirst, 60 entries / 90 days, quota-safe).
+            urlPattern: /\/assets\/hd\/.*\.(?:webp|png|ogg|mp3|json)$/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'kb-hd-assets-v1',
+              expiration: {
+                maxEntries: 60,
+                maxAgeSeconds: 90 * 24 * 60 * 60,
+                purgeOnQuotaError: true,
+              },
+              cacheableResponse: { statuses: [0, 200] },
+              matchOptions: { ignoreSearch: true },
+            },
+          },
+        ],
       },
       devOptions: { enabled: false },
     }),

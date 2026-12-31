@@ -3,6 +3,9 @@ import { BASE_HEIGHT, FONT, GAME_HEIGHT, GAME_WIDTH, MONO, applyTextResolution }
 import { generateBasics, generateBosses, generateEnemies, generateShips } from '../core/Art';
 import { generateMiniBossArt } from '../core/BossArt';
 import { ensureStageTextures, ensureTitleTextures } from '../core/BackgroundArt';
+import { ensureCoreNormalMaps, ensureStageNormalMaps } from '../core/NormalMapGen';
+import { HdAssetLoader } from '../core/HdAssetLoader';
+import { quality } from '../core/Quality';
 import { audio } from '../systems/AudioManager';
 
 const LOADING_TIPS = [
@@ -71,7 +74,7 @@ export class PreloadScene extends Phaser.Scene {
     this.tipText = this.add.text(270, 634, LOADING_TIPS[0], {
       fontFamily: FONT, fontSize: '12px', color: '#8aa2bd',
     }).setOrigin(0.5);
-    this.add.text(270, H - 60, 'PHASER 4 · 程序化美术与合成音频 · 无外部素材', {
+    this.add.text(270, H - 60, 'PHASER 4 · 程序化美术 + 自动法线光照 · 支持高清素材热插拔', {
       fontFamily: FONT, fontSize: '10px', color: '#536b8c',
     }).setOrigin(0.5);
 
@@ -81,14 +84,32 @@ export class PreloadScene extends Phaser.Scene {
     // prepare audio state without starting playback: the first user gesture on Title unlocks it
     void audio;
 
+    // Quality tier (URL override -> localStorage -> device inference).
+    quality.init();
+    // HD manifest probe: empty manifest / missing files stay silent and the
+    // procedural art + generated normal maps are used as-is.
+    void HdAssetLoader.init(this).then(() => {
+      HdAssetLoader.prefetchCore(this);
+      HdAssetLoader.prefetchStage(this, 'stage1_desert');
+    });
+
     const tasks: { label: string; tip: string; run: () => void }[] = [
       { label: 'CORE / PARTICLES & BULLETS', tip: LOADING_TIPS[2], run: () => generateBasics(this) },
       { label: 'HANGAR / PLAYER FIGHTER', tip: LOADING_TIPS[0], run: () => generateShips(this) },
       { label: 'FACTORY / ENEMY UNITS', tip: LOADING_TIPS[0], run: () => generateEnemies(this) },
       { label: 'THREAT / 9 BOSSES', tip: LOADING_TIPS[0], run: () => generateBosses(this) },
       { label: 'VANGUARDS / 9 MINI-BOSSES', tip: LOADING_TIPS[0], run: () => generateMiniBossArt(this) },
+      // Sobel luminance -> tangent-space normal maps for every core sprite.
+      { label: 'RELIEF / NORMAL MAPS', tip: LOADING_TIPS[0], run: () => ensureCoreNormalMaps(this) },
       { label: 'ORBIT / TITLE SCENE', tip: LOADING_TIPS[1], run: () => ensureTitleTextures(this) },
-      { label: 'DESERT / STAGE 01', tip: LOADING_TIPS[1], run: () => ensureStageTextures(this, 'stage1_desert') },
+      {
+        label: 'DESERT / STAGE 01',
+        tip: LOADING_TIPS[1],
+        run: () => {
+          ensureStageTextures(this, 'stage1_desert');
+          ensureStageNormalMaps(this, 'stage1_desert');
+        },
+      },
     ];
 
     let index = 0;

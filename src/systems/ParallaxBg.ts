@@ -1,6 +1,9 @@
 import Phaser from 'phaser';
 import { DEPTH, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
 import type { StageFxLayer, StageThemeConfig } from '../config/stages/types';
+import { DEFAULT_ATMOSPHERE, getAtmosphere, type GradeStop } from '../config/stageAtmospheres';
+import { quality } from '../core/Quality';
+import { HdAssetLoader } from '../core/HdAssetLoader';
 
 
 interface ActiveLayer {
@@ -146,9 +149,180 @@ export class ParallaxBg {
   private moodCur: MoodState = { ...ZERO_MOOD };
   private moodTarget: MoodState = { ...ZERO_MOOD };
   private stageId = '';
+  /** Overall mood progress 0..1 (drives the ColorMatrix grade). */
+  private moodP = 0;
+  private terrainLit = false;
+  /** Camera internal ColorMatrix filter — colour-temperature evolution. */
+  private colorGrade: Phaser.Filters.ColorMatrix | null = null;
+  private gradeStops: GradeStop[] = DEFAULT_ATMOSPHERE.grade;
+  private lastGradeSig = -1;
+  private readonly gradeBuf: number[] = new Array(20).fill(0);
 
   constructor(scene: Phaser.Scene) {
     this.scene = scene;
+  }
+
+  private webgl(): boolean {
+    try {
+      return this.scene.game.renderer.type === Phaser.WEBGL;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Applies the current quality tier to the background:
+   *  - terrain main layers become lit (+ self-shadow on the ground layer),
+   *  - the camera ColorMatrix grade is enabled / disabled.
+   * Called after every loadStage and whenever the player switches quality.
+   */
+  refreshTier(): void {
+    this.terrainLit = quality.profile.lights && this.webgl();
+    const wantGrade = quality.profile.colorGrade && this.webgl();
+    if (wantGrade) {
+      if (!this.colorGrade) {
+        try {
+          this.colorGrade = this.scene.cameras.main.filters.internal.addColorMatrix();
+        } catch {
+          this.colorGrade = null;
+        }
+      }
+      if (this.colorGrade) this.colorGrade.active = true;
+    } else if (this.colorGrade) {
+      this.colorGrade.active = false;
+    }
+    this.lastGradeSig = -1;
+    this.applyLayerLighting();
+    this.applyGrade();
+  }
+
+  private applyLayerLighting(): void {
+    const lit = this.terrainLit;
+    const shadow = lit && quality.profile.selfShadow;
+    const apply = (sprite: Phaser.GameObjects.TileSprite, def: { depth: number; blendMode?: Phaser.BlendModes }) => {
+      const isMain = def.blendMode === undefined || def.blendMode === Phaser.BlendModes.NORMAL;
+      if (!isMain) {
+        sprite.setLighting(false);
+        return;
+      }
+      sprite.setLighting(lit);
+      if (lit && shadow && def.depth === DEPTH.BG_GROUND) sprite.setSelfShadow(true, 0.55, 1 / 3);
+      else sprite.setSelfShadow(false);
+    };
+    for (const l of this.layers) apply(l.sprite, l.def);
+    for (const l of this.fadingLayers) apply(l.sprite, l.def);
+    for (const l of this.fxLayers) l.sprite.setLighting(false);
+    for (const l of this.fadingFxLayers) l.sprite.setLighting(false);
+  }
+
+  /**
+   * Re-resolves every layer texture after an HD terrain batch finished
+   * loading (hot-plug): swaps tile sprites to the HD key and refreshes tile
+   * metrics so scrolling stays seamless.
+   */
+  refreshHd(): void {
+    const swap = (sprite: Phaser.GameObjects.TileSprite, baseKey: string): { w: number; h: number } => {
+      const texKey = HdAssetLoader.resolve(baseKey)?.key ?? baseKey;
+      if (sprite.scene && sprite.texture && sprite.texture.key !== texKey) {
+        try {
+          sprite.setTexture(texKey);
+        } catch {
+          /* keep procedural texture */
+        }
+      }
+      return this.texSize(sprite.texture?.key ?? baseKey);
+    };
+    for (const l of this.layers) {
+      const s = swap(l.sprite, l.def.key);
+      l.tileW = s.w;
+      l.tileH = s.h;
+    }
+    for (const l of this.fxLayers) {
+      const s = swap(l.sprite, l.def.key);
+      l.tileW = s.w;
+      l.tileH = s.h;
+    }
+    for (const l of this.fadingLayers) {
+      const s = swap(l.sprite, l.def.key);
+      l.tileW = s.w;
+      l.tileH = s.h;
+    }
+    for (const l of this.fadingFxLayers) {
+      const s = swap(l.sprite, l.def.key);
+      l.tileW = s.w;
+      l.tileH = s.h;
+    }
+    this.applyLayerLighting();
+  }
+
+  /** Writes the interpolated stage grade into the camera ColorMatrix. */
+  private applyGrade(): void {
+    const cm = this.colorGrade;
+    if (!cm || !cm.active) return;
+    const stops = this.gradeStops;
+    const f = clamp(this.moodP, 0, 1) * (stops.length - 1);
+    const i0 = Math.min(stops.length - 1, Math.floor(f));
+    const i1 = Math.min(stops.length - 1, i0 + 1);
+    const t = f - i0;
+    const a = stops[i0];
+    const b = stops[i1];
+    const sig = Math.round(f * 400) + Math.round((a.gainR + a.gainG + a.gainB + b.gainR) * 500);
+    if (sig === this.lastGradeSig) return;
+    this.lastGradeSig = sig;
+
+    const gR = a.gainR + (b.gainR - a.gainR) * t;
+    const gG = a.gainG + (b.gainG - a.gainG) * t;
+    const gB = a.gainB + (b.gainB - a.gainB) * t;
+    const sat = a.sat + (b.sat - a.sat) * t;
+    const con = a.contrast + (b.contrast - a.contrast) * t;
+    const lift = a.lift + (b.lift - a.lift) * t;
+    // Standard saturation matrix + per-channel gain + contrast around 0.5 + lift.
+    const lr = 0.213;
+    const lg = 0.715;
+    const lb = 0.072;
+    const sr = (1 - sat) * lr;
+    const sg = (1 - sat) * lg;
+    const sb = (1 - sat) * lb;
+    const off = (0.5 * (1 - con) + lift) * 255;
+    const m = this.gradeBuf;
+    m[0] = con * gR * (sr + sat);
+    m[1] = con * gR * sg;
+    m[2] = con * gR * sb;
+    m[3] = 0;
+    m[4] = off;
+    m[5] = con * gG * sr;
+    m[6] = con * gG * (sg + sat);
+    m[7] = con * gG * sb;
+    m[8] = 0;
+    m[9] = off;
+    m[10] = con * gB * sr;
+    m[11] = con * gB * sg;
+    m[12] = con * gB * (sb + sat);
+    m[13] = 0;
+    m[14] = off;
+    m[15] = 0;
+    m[16] = 0;
+    m[17] = 0;
+    m[18] = 1;
+    m[19] = 0;
+    try {
+      cm.colorMatrix.set(m);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /** Debug snapshot (QA). */
+  gradeActive(): boolean {
+    return !!this.colorGrade?.active;
+  }
+
+  /** Number of terrain layers currently carrying the lit shader (QA). */
+  litLayerCount(): number {
+    let n = 0;
+    const isMain = (d: { blendMode?: Phaser.BlendModes }) => d.blendMode === undefined || d.blendMode === Phaser.BlendModes.NORMAL;
+    for (const l of this.layers) if (l.sprite.lighting === true && isMain(l.def)) n += 1;
+    return n;
   }
 
   private ensureOverlays(): void {
@@ -235,21 +409,24 @@ export class ParallaxBg {
 
   private makeLayer(def: StageThemeConfig['layers'][number], alpha: number): ActiveLayer {
     const baseAlpha = def.alpha ?? 1;
-    const sprite = this.scene.add.tileSprite(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, def.key);
+    // HD hot-plug: use the resolved HD terrain texture when loaded.
+    const texKey = HdAssetLoader.resolve(def.key)?.key ?? def.key;
+    const sprite = this.scene.add.tileSprite(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, texKey);
     sprite.setOrigin(0.5, 0.5).setDepth(def.depth).setAlpha(alpha).setScrollFactor(0);
     if (def.blendMode !== undefined) sprite.setBlendMode(def.blendMode);
     sprite.tilePositionY = 0;
-    const size = this.texSize(def.key);
+    const size = this.texSize(texKey);
     return { sprite, def, baseAlpha, tileW: size.w, tileH: size.h };
   }
 
   private makeFxLayer(def: StageFxLayer, alpha: number): ActiveFxLayer {
     const baseAlpha = def.alpha ?? 1;
-    const sprite = this.scene.add.tileSprite(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, def.key);
+    const texKey = HdAssetLoader.resolve(def.key)?.key ?? def.key;
+    const sprite = this.scene.add.tileSprite(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, texKey);
     sprite.setOrigin(0.5, 0.5).setDepth(def.depth).setAlpha(alpha).setScrollFactor(0);
     if (def.blendMode !== undefined) sprite.setBlendMode(def.blendMode);
     sprite.tilePositionY = 0;
-    const size = this.texSize(def.key);
+    const size = this.texSize(texKey);
     return { sprite, def, baseAlpha, tileW: size.w, tileH: size.h };
   }
 
@@ -275,6 +452,7 @@ export class ParallaxBg {
       this.moodCur = { ...ZERO_MOOD };
       this.moodTarget = { ...ZERO_MOOD };
       this.syncViewSize();
+      this.refreshTier();
       return;
     }
 
@@ -332,6 +510,7 @@ export class ParallaxBg {
     if (prevEarth) fadeOut(prevEarth.sprite);
 
     this.syncViewSize();
+    this.refreshTier();
 
     // Subtle cinematic vignette breath during stage crossfade
     if (this.vignette) {
@@ -382,6 +561,9 @@ export class ParallaxBg {
       alertA: Math.max(lerp(a.alertAlpha, b.alertAlpha, t), ot > 0 ? 0.07 + ot * 0.035 : 0),
     };
     this.moodTarget = target;
+    this.moodP = p;
+    this.gradeStops = (getAtmosphere(stageId) ?? DEFAULT_ATMOSPHERE).grade;
+    this.applyGrade();
   }
 
   private wrap(v: number, m: number): number {
@@ -461,23 +643,27 @@ export class ParallaxBg {
     c.alertB += (t.alertB - c.alertB) * k;
     c.alertA += (t.alertA - c.alertA) * k;
 
+    // When the ColorMatrix grade is active it carries most of the colour
+    // temperature shift, so the flat overlay rectangles stay subtle instead of
+    // washing the art out with hard colour blocks.
+    const overlayK = this.colorGrade?.active ? 0.34 : 1;
     if (this.moodOverlay) {
       this.moodOverlay.setFillStyle(
         (Math.round(c.r) << 16) | (Math.round(c.g) << 8) | Math.round(c.b),
-        Math.max(0, c.a),
+        Math.max(0, c.a) * overlayK,
       );
     }
     if (this.fogOverlay) {
       this.fogOverlay.setFillStyle(
         (Math.round(c.fogR) << 16) | (Math.round(c.fogG) << 8) | Math.round(c.fogB),
-        Math.max(0, c.fogA),
+        Math.max(0, c.fogA) * overlayK,
       );
     }
     if (this.alertOverlay) {
       const pulse = 0.72 + 0.28 * Math.sin(this.elapsed * 2.6);
       this.alertOverlay.setFillStyle(
         (Math.round(c.alertR) << 16) | (Math.round(c.alertG) << 8) | Math.round(c.alertB),
-        Math.max(0, c.alertA) * pulse,
+        Math.max(0, c.alertA) * pulse * (this.colorGrade?.active ? 0.72 : 1),
       );
     }
     const g = this.alertGfx;

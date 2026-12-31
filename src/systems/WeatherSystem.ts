@@ -547,9 +547,11 @@ export class WeatherSystem {
     // Draw a jagged bolt for a split second
     const g = this.graphics;
     if (g) {
-      const x0 = Phaser.Math.Between(50, GAME_WIDTH - 50);
-      let x = x0;
-      let y = 0;
+    const x0 = Phaser.Math.Between(50, GAME_WIDTH - 50);
+    // Dynamic lighting: the stage feature light flares cold-white at the bolt.
+    this.scene.events.emit('kb:fx-lightning', x0);
+    let x = x0;
+    let y = 0;
       g.clear();
       g.lineStyle(7, 0x6fb8ff, 0.35);
       g.beginPath();

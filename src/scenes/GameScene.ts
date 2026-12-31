@@ -16,7 +16,13 @@ import {
 import { ALL_STAGES, CAMPAIGN_STAGES, getStageById, type StageConfig, type StageEnvironmentEvent, type StageWave } from '../config/stages';
 import type { BossConfig, StageThemeConfig } from '../config/stages/types';
 import { ensureBulletTexture } from '../core/Art';
-import { ensureStageTextures } from '../core/BackgroundArt';
+import { ensureStageTextures, STAGE_SCROLL_KEYS } from '../core/BackgroundArt';
+import { quality } from '../core/Quality';
+import { HdAssetLoader, HD_READY_EVENT, type HdReadyPayload } from '../core/HdAssetLoader';
+import { ensureStageNormalMaps } from '../core/NormalMapGen';
+import { LightRig } from '../systems/LightRig';
+import { RibbonTrailSystem } from '../systems/RibbonTrail';
+import { PostFx } from '../systems/PostFx';
 import { Enemy } from '../entities/Enemy';
 import { Player } from '../entities/Player';
 import { Boss } from '../entities/Boss';
@@ -252,6 +258,12 @@ export class GameScene extends Phaser.Scene {
   weather!: WeatherSystem;
   bg!: ParallaxBg;
   shadows!: ShadowSystem;
+  /** Pooled Phaser 4 dynamic lights (flagship 12 / balanced 6 / saver off). */
+  lightRig!: LightRig;
+  /** Pooled Mesh2D ribbon trails for plasma, missiles, blitz raiders and boss beams. */
+  ribbons!: RibbonTrailSystem;
+  /** Camera-level shockwave + cloud-curtain stage transitions. */
+  postFx!: PostFx;
   director!: StageDirector;
   lootSystem!: LootSystem;
   supportSystem!: SupportSystem;
@@ -462,7 +474,14 @@ export class GameScene extends Phaser.Scene {
 
   create(): void {
     const resume = this.resumeData;
+    const prof = quality.profile;
+    audio.setReverbEnabled(prof.reverb);
+    this.postFx = new PostFx(this);
+    this.lightRig = new LightRig(this);
+    this.ribbons = new RibbonTrailSystem(this);
     this.fx = new FxManager(this);
+    // Blast light hook: every FxManager explosion pulses a pooled dynamic light.
+    this.fx.explosionLightHook = (x, y, s, accent) => this.lightRig.flashExplosion(x, y, s, accent || undefined);
     aiDirector.beginRun(this, {
       mode: this.run.mode,
       difficulty: this.run.difficulty,
@@ -511,6 +530,10 @@ export class GameScene extends Phaser.Scene {
     this.player = new Player(this, GAME_WIDTH / 2, GAME_HEIGHT - 170);
     this.boss = new Boss(this);
     this.miniBoss = new MiniBoss(this);
+    // Register the pooled boss shells once; tier switches then re-light them
+    // together with their individually lit turret parts.
+    this.lightRig.attach(this.boss, true);
+    this.lightRig.attach(this.miniBoss, true);
     this.supportSystem = new SupportSystem(this);
     this.lootSystem = new LootSystem(this, this.supportSystem);
     this.lootSystem.resetForRun();
@@ -542,8 +565,13 @@ export class GameScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
     this.game.events.on(Phaser.Core.Events.BLUR, this.handleBlur, this);
     this.game.events.on(VIEW_RESIZE_EVENT, this.onViewResize, this);
+    this.game.events.on(HD_READY_EVENT, this.onHdReady, this);
+    this.events.on('kb:fx-lightning', this.onLightning, this);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
     this.input.keyboard?.on('keydown-E', this.onAutopilotKey, this);
+
+    // QA / console diagnostics mirror.
+    (window as unknown as { __kbVfx?: () => unknown }).__kbVfx = () => this.vfxDebugState();
 
     this.loadStage(this.run.activeStageId, { transitionMs: 0, keepBg: false, keepWeather: false, resume });
 
@@ -659,13 +687,20 @@ export class GameScene extends Phaser.Scene {
     this.supportSystem?.reset();
     this.lootSystem?.resetForStage();
     aiDirector.prepareStage(stageId, cfg.boss.key, !!opts.resume);
+    // HD hot-plug: kick off the (cached) HD terrain batch for this stage; the
+    // procedural terrain + Sobel normal maps are on screen immediately.
+    HdAssetLoader.prefetchStage(this, stageId);
     if (!opts.keepBg) {
       ensureStageTextures(this, stageId);
+      ensureStageNormalMaps(this, stageId);
       this.bg.loadStage(cfg.theme, opts.transitionMs ?? 0);
     }
     if (!opts.keepWeather) {
       this.weather.setStage(cfg.theme);
     }
+    // Stage atmosphere: ambient light colour, feature light (lava / searchlight…)
+    // and the four-stop colour grade used by ParallaxBg.
+    this.lightRig.setStage(stageId);
 
     const accentTextures: Record<string, string> = {
       frost: 'acc_frost',
@@ -854,6 +889,9 @@ export class GameScene extends Phaser.Scene {
     const finalPhase = this.bossSpawned || this.bossIntroActive || this.stageClearActive;
     const actProg = finalPhase ? 1 : this.director.actProgress;
     this.bg.setDepthMood(this.stageCfg.theme.id, this.run.actNumber, g, actProg, this.run.overtimeLevel);
+    // Ambient light follows the same act curve (noon -> dusk -> alert -> night).
+    const moodP = clamp((Math.max(1, this.run.actNumber) - 1 + clamp(actProg, 0, 1)) / g, 0, 1);
+    this.lightRig.setActProgress(this.run.overtimeLevel > 0 ? 1 : moodP);
     const phase = finalPhase ? 'miniboss' : this.director.phase;
     this.weather.setDepthStage(this.run.actNumber, this.run.overtimeLevel, phase === 'elite' || phase === 'miniboss');
   }
@@ -972,6 +1010,7 @@ export class GameScene extends Phaser.Scene {
     this.fx.whiteFlash(0.4, 220);
     this.fx.shake(480, 0.018);
     this.fx.hitstop(40);
+    this.postFx?.triggerShock(0.02, 330);
 
     // Every enemy bullet bursts into golden medals + physical medal pickups.
     let n = 0;
@@ -1363,6 +1402,8 @@ export class GameScene extends Phaser.Scene {
     if (info.stageId) {
       const cfg = getStageById(info.stageId);
       ensureStageTextures(this, cfg.theme.id);
+      ensureStageNormalMaps(this, cfg.theme.id);
+      HdAssetLoader.prefetchStage(this, cfg.theme.id);
     }
   }
 
@@ -2143,6 +2184,7 @@ export class GameScene extends Phaser.Scene {
     this.fx.whiteFlash(0.45, 240);
     this.fx.shake(520, 0.02);
     this.fx.hitstop(42);
+    this.postFx?.triggerShock(0.026, 400);
     aiDirector.onBossDefeated(cfg.key);
     this.lootSystem.decideAndSpawn({
       isElite: false, isGround: false, bossPart: false, bossKill: true,
@@ -2273,11 +2315,23 @@ export class GameScene extends Phaser.Scene {
 
     if (nextCfg) {
       ensureStageTextures(this, nextCfg.theme.id);
-      this.time.delayedCall(680, () => {
+      ensureStageNormalMaps(this, nextCfg.theme.id);
+      HdAssetLoader.prefetchStage(this, nextCfg.theme.id);
+      // Swap the stage at full curtain cover so the cloud wall hides the cut.
+      const swapStage = () => {
         if (this.run.finished || this.run.gameOver) return;
-        this.bg.loadStage(nextCfg.theme, 1700);
+        ensureStageTextures(this, nextCfg.theme.id);
+        this.bg.loadStage(nextCfg.theme, 900);
         this.weather.setStage(nextCfg.theme);
+        this.lightRig.setStage(nextCfg.theme.id);
+        this.ribbons.clear();
         this.fx.whiteFlash(0.14, 220);
+      };
+      this.time.delayedCall(340, () => {
+        if (this.run.finished || this.run.gameOver) return;
+        // Cloud-curtain / warp-veil cut (flagship + balanced); saver falls back
+        // to the instant swap executed by playStageCurtain itself.
+        this.postFx.playStageCurtain(840, swapStage, 900);
       });
     }
     this.stageAdvanceTimer = this.time.delayedCall(3400, () => {
@@ -3006,6 +3060,7 @@ export class GameScene extends Phaser.Scene {
     this.fx.bomb(px, py);
     this.fx.whiteFlash(0.42, 190);
     this.fx.shake(420, 0.017);
+    this.postFx?.triggerShock(0.03, 360);
     this.audio.playSfx('bomb');
 
     let cleared = 0;
@@ -3644,6 +3699,12 @@ export class GameScene extends Phaser.Scene {
         g.strokePath();
         g.fillStyle(0xffffff, 0.9 * fade);
         g.fillCircle(b.x1, b.y1, b.width * 0.45);
+        // Active beam (incl. boss sweeping lasers) gets an additive Mesh ribbon
+        // on top of the crisp Graphics core for a silky, tapering energy band.
+        this.ribbons?.drawBeam(
+          b, b.x1, b.y1, b.x2, b.y2, color,
+          b.kind === 'lava' ? b.width * 2.0 : Math.max(20, b.width * 2.2),
+        );
         if (b.kind === 'lava') {
           // Ground impact splash at the bottom end of the environmental lava column.
           g.fillStyle(color, 0.45 * fade);
@@ -3915,6 +3976,9 @@ export class GameScene extends Phaser.Scene {
       this.shadows.sync(time);
       this.beamGraphics.clear();
       this.tickBounties(delta, time);
+      this.lightRig.update(time, delta);
+      this.postFx.update(time);
+      this.ribbons.update(time);
       return;
     }
 
@@ -4097,6 +4161,10 @@ export class GameScene extends Phaser.Scene {
     this.handleGraze();
     this.updateBeamsAndEnvironment(time, delta);
     this.drawEnemyHpBars();
+    // ---- flagship VFX pipeline: ribbons -> pooled lights -> camera post FX ----
+    this.ribbons.update(time);
+    this.lightRig.update(time, delta);
+    this.postFx.update(time);
     this.emitHud();
   }
 
@@ -4287,9 +4355,117 @@ export class GameScene extends Phaser.Scene {
     }
   };
 
+  /* ================================================================ */
+  /*  Flagship rendering: HD hot-plug, quality switching, diagnostics  */
+  /* ================================================================ */
+
+  /** Re-skins live entities + background when an HD batch finishes loading. */
+  private onHdReady(payload: HdReadyPayload): void {
+    if (!payload || !this.scene?.isActive()) return;
+    const keys = payload.keys ?? [];
+    const wants = (k: string) => keys.indexOf(k) >= 0;
+    try {
+      if (payload.kind === 'terrain') {
+        if (!payload.stageId || payload.stageId === this.stageCfg?.theme.id) this.bg?.refreshHd();
+        return;
+      }
+      if (wants('player') && this.player) HdAssetLoader.applyTexture(this.player, 'player');
+      const list = this.enemies?.getChildren() ?? [];
+      for (let i = 0; i < list.length; i++) {
+        const e = list[i] as Enemy;
+        if (e.active && e.stats && wants(e.stats.texture)) HdAssetLoader.applyTexture(e, e.stats.texture);
+      }
+      if (this.boss?.config && wants(this.boss.config.texture)) {
+        HdAssetLoader.applyTexture(this.boss, this.boss.config.texture);
+      }
+      if (this.miniBoss?.def && wants(this.miniBoss.def.texture)) {
+        HdAssetLoader.applyTexture(this.miniBoss, this.miniBoss.def.texture);
+      }
+      if (wants('boss_part')) {
+        const parts = this.boss?.partGroup?.getChildren() ?? [];
+        for (let i = 0; i < parts.length; i++) {
+          const p = parts[i] as Phaser.GameObjects.Image;
+          if (p.active) HdAssetLoader.applyTexture(p, 'boss_part');
+        }
+      }
+      // HD fx_atlas frames never touch UI/bullets; the terrain refresh is cheap
+      // and also covers any stage textures registered under core groups.
+      if (payload.kind === 'atlas') this.bg?.refreshHd();
+    } catch {
+      /* HD skinning is strictly best-effort */
+    }
+  }
+
+  /** Lightning strike from WeatherSystem: flash the feature light cold-white. */
+  private onLightning(x: number): void {
+    this.lightRig?.flashLightning(typeof x === 'number' ? x : GAME_WIDTH / 2);
+  }
+
+  /**
+   * Applies the current quality tier at runtime (title screen selection is
+   * picked up on the next GameScene start; the pause menu calls this live).
+   */
+  applyQualitySettings(): void {
+    const prof = quality.profile;
+    audio.setReverbEnabled(prof.reverb);
+    this.lightRig?.applyTier();
+    this.bg?.refreshTier();
+    this.postFx?.refreshTier();
+    this.player?.refreshQualityFx();
+    this.boss?.refreshQualityFx();
+    this.miniBoss?.refreshQualityFx();
+    // Active glowing environments need their filters re-validated immediately.
+    this.lastHudSig = '';
+    this.emitHud(true);
+  }
+
+  /** Snapshot used by QA harnesses (`window.__kbVfx()`). */
+  vfxDebugState(): unknown {
+    let renderer = 'unknown';
+    try {
+      renderer = this.game.renderer.type === Phaser.WEBGL ? 'webgl' : 'canvas';
+    } catch {
+      /* ignore */
+    }
+    // Normal-map wiring report: Phaser samples Texture#dataSource for relief.
+    const normalMaps = { player: false, boss: false, terrain: false };
+    try {
+      const hasNm = (key: string) => {
+        const tex = this.textures.get(key);
+        return !!tex && Array.isArray(tex.dataSource) && tex.dataSource.length > 0 && !!tex.dataSource[0];
+      };
+      normalMaps.player = hasNm('player');
+      const bossTex = this.stageCfg?.boss?.texture;
+      normalMaps.boss = !!bossTex && hasNm(bossTex);
+      const keys = STAGE_SCROLL_KEYS[this.stageCfg?.theme.id ?? ''];
+      normalMaps.terrain = !!keys && keys.every((k) => hasNm(k));
+    } catch {
+      /* report stays false */
+    }
+    return {
+      scene: 'GameScene',
+      stageId: this.stageCfg?.theme.id ?? '',
+      renderer,
+      tier: quality.tier,
+      normalMaps,
+      lights: this.lightRig?.debugState() ?? null,
+      postFx: this.postFx?.debugState() ?? null,
+      ribbons: {
+        enabled: this.ribbons?.enabled ?? false,
+        active: this.ribbons?.activeCount ?? 0,
+      },
+      bgGrade: this.bg?.gradeActive() ?? false,
+      bgLitLayers: this.bg?.litLayerCount() ?? 0,
+      hd: HdAssetLoader.status(),
+      audio: audio.debugState(),
+    };
+  }
+
   private handleShutdown(): void {
     this.game.events.off(Phaser.Core.Events.BLUR, this.handleBlur, this);
     this.game.events.off(VIEW_RESIZE_EVENT, this.onViewResize, this);
+    this.game.events.off(HD_READY_EVENT, this.onHdReady, this);
+    this.events.off('kb:fx-lightning', this.onLightning, this);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.input.keyboard?.off('keydown-E', this.onAutopilotKey, this);
     this.stopAutopilotForStageChange();
@@ -4309,6 +4485,9 @@ export class GameScene extends Phaser.Scene {
     this.supportSystem?.destroy();
     this.fx?.destroy();
     this.weather?.destroy();
+    this.ribbons?.destroy();
+    this.postFx?.destroy();
+    this.lightRig?.destroy();
     this.bg?.destroy();
     this.shadows?.destroy();
     if (this.physics?.world) this.physics.world.timeScale = 1;

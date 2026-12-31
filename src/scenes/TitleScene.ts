@@ -12,6 +12,8 @@ import {
 } from '../constants';
 import { CAMPAIGN_STAGES } from '../config/stages';
 import { ensureTitleTextures } from '../core/BackgroundArt';
+import { HdAssetLoader } from '../core/HdAssetLoader';
+import { quality, type QualityTier } from '../core/Quality';
 import { audio } from '../systems/AudioManager';
 import { storage, type GameMode } from '../systems/Storage';
 import { aiDirector, DIFFICULTY_SPECS, type DifficultyMode } from '../systems/AIDirector';
@@ -63,6 +65,7 @@ export class TitleScene extends Phaser.Scene {
    */
   private genText: Phaser.GameObjects.Text | null = null;
   private diffBarTop = 422;
+  private qualityButtons: { tier: QualityTier; bg: Phaser.GameObjects.Graphics; label: Phaser.GameObjects.Text; x: number; y: number; w: number }[] = [];
   private durationButtons: { id: DurationPresetId; bg: Phaser.GameObjects.Graphics; label: Phaser.GameObjects.Text; x: number; y: number; w: number }[] = [];
   private durationHint!: Phaser.GameObjects.Text;
   private confirmContainer: Phaser.GameObjects.Container | null = null;
@@ -86,6 +89,7 @@ export class TitleScene extends Phaser.Scene {
     this.selectedStage = clamp(storage.data.unlockedStage, 0, CAMPAIGN_STAGES.length - 1);
     this.diffButtons = [];
     this.durationButtons = [];
+    this.qualityButtons = [];
 
     const params = new URLSearchParams(window.location.search);
     // ?auto=1 / ?resume=1 are one-shot boot overrides for automated QA and the
@@ -182,6 +186,9 @@ export class TitleScene extends Phaser.Scene {
     this.planetRing = this.add.image(W / 2, 238, 'title_planet_ring').setScale(0.4).setAlpha(0.95).setDepth(2);
     this.add.image(W / 2, 240, 'cloud').setScale(1.6, 1.7).setTint(0x2fbfff).setAlpha(0.34).setBlendMode(Phaser.BlendModes.ADD).setDepth(3);
     const ship = this.add.image(W / 2, 238, 'player').setScale(0.88).setDepth(5);
+    // HD hot-plug: use the high-res hero ship when the manifest provides one.
+    HdAssetLoader.init(this);
+    HdAssetLoader.applyTexture(ship, 'player');
     this.tweens.add({
       targets: ship,
       y: 230,
@@ -278,6 +285,10 @@ export class TitleScene extends Phaser.Scene {
       fontFamily: FONT, fontSize: '9px', color: '#7d9bbd',
     }).setOrigin(0.5, 0).setDepth(5);
 
+    // ---- graphics quality tier (旗舰 / 均衡 / 省电), persisted to localStorage ----
+    quality.init();
+    this.buildQualityBar(880);
+
     // ---- secrets & footer ----
     const secretLine = storage.data.exUnlocked
       ? '★ 隐藏关 EX 已发现：在 Stage 03 摧毁加密通信塔后飞入「古代浮空圣殿」'
@@ -300,14 +311,14 @@ export class TitleScene extends Phaser.Scene {
     }).setOrigin(0.5).setDepth(5);
 
     // Single AI-profile reset button (#5: the duplicate green one at the right was removed).
-    const resetZone = this.add.text(40, 900, '重置 AI 学习档案', {
+    const resetZone = this.add.text(40, 908, '重置 AI 学习档案', {
       fontFamily: FONT, fontSize: '10px', color: '#7d9bbd',
     }).setDepth(6).setInteractive({ useHandCursor: true });
     resetZone.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => {
       event.stopPropagation();
       this.resetAiProfile();
     });
-    this.genText = this.add.text(W - 40, 900, `GEN #${aiDirector.profile.generation}`, {
+    this.genText = this.add.text(W - 40, 908, `GEN #${aiDirector.profile.generation}`, {
       fontFamily: MONO, fontSize: '9px', color: '#5f7597',
     }).setOrigin(1, 0).setDepth(5);
 
@@ -428,6 +439,65 @@ export class TitleScene extends Phaser.Scene {
       : `${def.guaranteedActs} 幕 × 3 分钟 + 最终 Boss · ${def.approx} · 幕末可主动延战`;
     this.durationHint.setText(actsText);
     this.durationHint.setColor(def.infinite ? '#ffb3a6' : '#9cb6d4');
+  }
+
+  /* ---------------------------------------------------------------- */
+  /*  Graphics quality tier (旗舰 / 均衡 / 省电)                        */
+  /* ---------------------------------------------------------------- */
+
+  private buildQualityBar(y: number): void {
+    const panel = this.add.graphics().setDepth(4);
+    panel.fillStyle(0x081224, 0.88);
+    panel.fillRoundedRect(34, y - 13, 472, 26, 9);
+    panel.lineStyle(1, 0x2d4a72, 0.7);
+    panel.strokeRoundedRect(34, y - 13, 472, 26, 9);
+    this.add.text(46, y, '画质', { fontFamily: FONT, fontSize: '9px', color: '#7d9bbd', fontStyle: 'bold' }).setOrigin(0, 0.5).setDepth(5);
+
+    const defs: { tier: QualityTier; label: string }[] = [
+      { tier: 'flagship', label: '旗舰 全光效' },
+      { tier: 'balanced', label: '均衡 六灯' },
+      { tier: 'saver', label: '省电 零光' },
+    ];
+    const x0 = 84;
+    const w = 134;
+    const gap = 4;
+    for (let i = 0; i < defs.length; i++) {
+      const def = defs[i];
+      const x = x0 + i * (w + gap);
+      const bg = this.add.graphics().setDepth(5);
+      const label = this.add.text(x + w / 2, y, def.label, {
+        fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#c3d3e8',
+      }).setOrigin(0.5).setDepth(6);
+      const zone = this.add.rectangle(x + w / 2, y, w, 22, 0xffffff, 0.001).setDepth(7).setInteractive({ useHandCursor: true });
+      zone.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => {
+        event.stopPropagation();
+        this.selectQuality(def.tier);
+      });
+      this.qualityButtons.push({ tier: def.tier, bg, label, x, y, w });
+    }
+    this.refreshQualitySelector();
+  }
+
+  /** Public for QA: selects and persists a quality tier from the title screen. */
+  selectQuality(tier: QualityTier): void {
+    audio.unlock();
+    audio.playSfx('click');
+    quality.setTier(tier);
+    this.refreshQualitySelector();
+  }
+
+  private refreshQualitySelector(): void {
+    const cur = quality.tier;
+    for (const b of this.qualityButtons) {
+      const active = b.tier === cur;
+      const color = b.tier === 'flagship' ? 0xffc857 : b.tier === 'balanced' ? 0x5fe8ff : 0x5cff9d;
+      b.bg.clear();
+      b.bg.fillStyle(active ? color : 0x0d1c33, active ? 0.24 : 0.9);
+      b.bg.fillRoundedRect(b.x, b.y - 11, b.w, 22, 6);
+      b.bg.lineStyle(active ? 1.5 : 0.8, color, active ? 0.95 : 0.35);
+      b.bg.strokeRoundedRect(b.x, b.y - 11, b.w, 22, 6);
+      b.label.setColor(active ? '#f4fbff' : '#8aa2bd');
+    }
   }
 
   /* ---------------------------------------------------------------- */

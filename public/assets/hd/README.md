@@ -1,0 +1,29 @@
+# 高清外置素材热插拔目录（`/assets/hd/`）
+
+本目录是**可选**的高清素材投放点。仓库默认只带一个空的 `manifest.json`，游戏完全依靠程序化贴图 + 自动生成的 Sobel 法线贴图运行，不需要任何外部素材。
+
+## 工作方式
+
+- 把高清 WebP 贴图、同名尺寸的切线空间法线贴图（`_n.webp`，R/G/B = 法线 XYZ 映射到 0..255）放进本目录，并在 `manifest.json` 中登记。
+- 启动时 `src/core/HdAssetLoader.ts` 读取清单并加载核心素材；切关前按 `terrain.<stageId>` 按需加载该关地形。
+- 任何条目缺失、404 或解码失败都会被静默忽略，自动回退到程序化贴图与自动法线图，**不会产生任何报错或中断**。
+- HD 贴图**不会**进入首屏预缓存；Service Worker 对 `/assets/hd/.*\.(webp|png|ogg|mp3|json)$` 使用 `CacheFirst`（上限 60 条 / 90 天），玩家玩过哪一关就永久离线缓存哪一关。
+- `sfx` 中登记的真实采样（推荐 CC0 OGG）会在解码成功后被优先播放，替代对应的 Web Audio 合成音效。
+
+## 清单结构
+
+完整示例见 `manifest.example.json`：
+
+| 字段 | 说明 |
+| --- | --- |
+| `player` | `{ "url", "normalMap"? }` — 主角机贴图（基准键 `player`） |
+| `enemies` | `{ "<纹理键>": { "url", "normalMap"? } }` 或 `atlas: { image, json, normalMap? }`（图集帧名需与基准键一致，如 `e_scout`） |
+| `bosses` | `{ "boss_xxx": { "url", "normalMap"? } }` |
+| `miniBosses` | `{ "mb_xxx": { "url", "normalMap"? } }` |
+| `terrain` | `{ "<stageId>": { "s1_far": {...}, "s1_near": {...} } }` — 键见 `STAGE_SCROLL_KEYS` |
+| `particles` | `{ "fx_atlas": { image, json, normalMap? } }`（可选） |
+| `sfx` | `{ "<音效名>": "sfx/xxx.ogg" }`（可选） |
+
+## 版权要求
+
+放入本目录的每一个文件都必须在 `ASSETS_LICENSE.md` 中登记来源与许可（CC0 / 自研 / 已获授权），推荐使用 [Kenney](https://kenney.nl/assets) 的 CC0 素材包。禁止投放未授权的商业素材。

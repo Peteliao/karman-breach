@@ -99,6 +99,16 @@ class AudioManager {
   private master: GainNode | null = null;
   private musicGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
+  /** Master low-pass used to darken the mix on hits / bullet-time (200Hz..20kHz). */
+  private darkFilter: BiquadFilterNode | null = null;
+  /** Short procedural convolution reverb on the SFX bus (0.35s impulse response). */
+  private convolver: ConvolverNode | null = null;
+  private reverbWet: GainNode | null = null;
+  private reverbEnabled = false;
+  private slowMood = false;
+  /** Decoded real samples (CC0 OGG from the HD manifest) take priority over the synth. */
+  private samples = new Map<string, AudioBuffer>();
+  private pendingSamples = new Map<string, ArrayBuffer>();
   private noiseBuffer: AudioBuffer | null = null;
   private lastSfx: Record<string, number> = {};
   private bgmKey: string | null = null;
@@ -120,6 +130,62 @@ class AudioManager {
     return this.ctx !== null;
   }
 
+  /* ---------------------------------------------------------------- */
+  /*  HD sample hot-plug (optional CC0 OGG / MP3)                      */
+  /* ---------------------------------------------------------------- */
+
+  /** Registers a raw audio file for `name`; decoded lazily with the first AudioContext. */
+  registerSample(name: string, data: ArrayBuffer): void {
+    if (this.samples.has(name)) return;
+    if (!this.ctx) {
+      this.pendingSamples.set(name, data);
+      return;
+    }
+    this.decodeAndStore(name, data);
+  }
+
+  private decodeAndStore(name: string, data: ArrayBuffer): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    try {
+      // Callback form keeps older Safari happy; the promise form is used when available.
+      const ret = ctx.decodeAudioData(
+        data.slice(0),
+        (buf) => {
+          if (buf && buf.duration > 0) this.samples.set(name, buf);
+        },
+        () => {
+          /* decode failed -> synthesized fallback stays */
+        },
+      ) as Promise<AudioBuffer> | undefined;
+      ret?.then((buf) => {
+        if (buf && buf.duration > 0) this.samples.set(name, buf);
+      }).catch(() => {
+        /* ignore */
+      });
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private buildImpulse(ctx: AudioContext, seconds: number, decay: number): AudioBuffer {
+    const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+    const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = buf.getChannelData(ch);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        const env = Math.pow(1 - t, decay);
+        // Slightly low-passed noise tail — smooth "hangar / canyon" reflection.
+        const white = Math.random() * 2 - 1;
+        last = last * 0.62 + white * 0.38;
+        d[i] = last * env * (i < len * 0.02 ? i / (len * 0.02) : 1);
+      }
+    }
+    return buf;
+  }
+
   unlock(): void {
     if (!this.ctx) {
       const ACtor: typeof AudioContext | undefined =
@@ -130,9 +196,17 @@ class AudioManager {
       } catch {
         return;
       }
+      // master -> darkFilter (low-pass) -> destination
+      const dark = this.ctx.createBiquadFilter();
+      dark.type = 'lowpass';
+      dark.frequency.value = 20000;
+      dark.Q.value = 0.5;
+      dark.connect(this.ctx.destination);
+      this.darkFilter = dark;
+
       this.master = this.ctx.createGain();
       this.master.gain.value = this.muted ? 0 : 0.9;
-      this.master.connect(this.ctx.destination);
+      this.master.connect(dark);
 
       this.musicGain = this.ctx.createGain();
       this.musicGain.gain.value = 0.55;
@@ -142,15 +216,127 @@ class AudioManager {
       this.sfxGain.gain.value = 0.85;
       this.sfxGain.connect(this.master);
 
+      // Parallel 0.35s convolution reverb on the SFX bus only (music stays dry).
+      try {
+        const conv = this.ctx.createConvolver();
+        conv.buffer = this.buildImpulse(this.ctx, 0.35, 2.8);
+        const wet = this.ctx.createGain();
+        wet.gain.value = this.reverbEnabled ? 0.26 : 0;
+        this.sfxGain.connect(conv);
+        conv.connect(wet);
+        wet.connect(this.master);
+        this.convolver = conv;
+        this.reverbWet = wet;
+      } catch {
+        this.convolver = null;
+        this.reverbWet = null;
+      }
+
       // 1.5 seconds of white noise, reused by every noise based effect
       const len = Math.floor(this.ctx.sampleRate * 1.5);
       const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
       const data = buf.getChannelData(0);
       for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
       this.noiseBuffer = buf;
+
+      // Decode any HD samples that arrived before the first user gesture.
+      for (const [name, raw] of this.pendingSamples) this.decodeAndStore(name, raw);
+      this.pendingSamples.clear();
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume();
     if (this.bgmKey && !this.bgmTimer) this.startBgm(this.bgmKey);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /*  Mix shaping: reverb toggle + dynamic low-pass                    */
+  /* ---------------------------------------------------------------- */
+
+  setReverbEnabled(on: boolean): void {
+    this.reverbEnabled = on;
+    const wet = this.reverbWet;
+    if (wet && this.ctx) wet.gain.setTargetAtTime(on ? 0.26 : 0, this.ctx.currentTime, 0.06);
+  }
+
+  private applyHighCut(value: number, timeConstant = 0.08): void {
+    const f = this.darkFilter;
+    const ctx = this.ctx;
+    if (!f || !ctx) return;
+    const v = Math.max(0, Math.min(1, value));
+    // 0 -> 20 kHz, 1 -> ~650 Hz
+    const cutoff = Math.max(420, 20000 * Math.pow(0.0325, v));
+    f.frequency.setTargetAtTime(cutoff, ctx.currentTime, timeConstant);
+  }
+
+  /** Bullet-time / cinematic focus: darken the high end while active, restore smoothly. */
+  setSlowMood(active: boolean): void {
+    this.slowMood = active;
+    this.applyHighCut(active ? 0.55 : 0, 0.12);
+  }
+
+  /** Transient high-cut (player hit / shield break) that relaxes back over `releaseMs`. */
+  pulseHighCut(amount: number, releaseMs = 650): void {
+    const f = this.darkFilter;
+    const ctx = this.ctx;
+    if (!f || !ctx) return;
+    const now = ctx.currentTime;
+    const peak = Math.max(amount, this.slowMood ? 0.55 : 0);
+    const low = Math.max(380, 20000 * Math.pow(0.0325, peak));
+    const base = 20000 * Math.pow(0.0325, this.slowMood ? 0.55 : 0);
+    f.frequency.cancelScheduledValues(now);
+    f.frequency.setTargetAtTime(low, now, 0.025);
+    f.frequency.setTargetAtTime(base, now + Math.max(0.05, releaseMs / 1000), 0.16);
+  }
+
+  /** Heavy thigh-thump layer: 120Hz -> 35Hz exponential dive. */
+  private subBass(freq0: number, freq1: number, dur: number, vol: number, when?: number): void {
+    const ctx = this.ctx;
+    const out = this.sfxGain;
+    if (!ctx || !out) return;
+    const t0 = when ?? ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(Math.max(20, freq0), t0);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, freq1), t0 + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t0 + 0.014);
+    g.gain.setValueAtTime(Math.max(0.0002, vol), t0 + dur * 0.42);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    // Gentle saturation gives the sub layer audible harmonics on phone speakers.
+    const shaper = ctx.createWaveShaper();
+    try {
+      const n = 256;
+      const curve = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const x = (i / (n - 1)) * 2 - 1;
+        curve[i] = Math.tanh(x * 1.7);
+      }
+      shaper.curve = curve;
+    } catch {
+      /* ignore */
+    }
+    osc.connect(shaper);
+    shaper.connect(g);
+    g.connect(out);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.04);
+  }
+
+  private playSample(buffer: AudioBuffer, now: number, name: string): void {
+    const ctx = this.ctx;
+    const out = this.sfxGain;
+    if (!ctx || !out) return;
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      const g = ctx.createGain();
+      g.gain.value = name === 'hit' || name === 'click' ? 0.55 : 0.85;
+      src.connect(g);
+      g.connect(out);
+      src.start(now);
+    } catch {
+      /* fall through: caller already returned, next hit retries */
+    }
   }
 
   toggleMuted(): boolean {
@@ -265,6 +451,13 @@ class AudioManager {
     if (gap !== undefined && now - (this.lastSfx[name] ?? -10) < gap) return;
     this.lastSfx[name] = now;
 
+    // HD hot-plug: a decoded CC0 sample always wins over the synthesized voice.
+    const sample = this.samples.get(name);
+    if (sample) {
+      this.playSample(sample, now, name);
+      return;
+    }
+
     switch (name) {
       case 'shootRed':
         this.tone(980, 520, 0.045, 'square', 0.022);
@@ -289,10 +482,12 @@ class AudioManager {
       case 'explosion':
         this.noise(0.3, 0.17, 'lowpass', 700, 90, now, 0.7);
         this.tone(120, 38, 0.24, 'sine', 0.17);
+        this.subBass(120, 35, 0.34, 0.26, now);
         break;
       case 'bossExplosion':
         this.noise(0.65, 0.22, 'lowpass', 900, 60, now, 0.7);
         this.tone(78, 26, 0.55, 'sine', 0.24);
+        this.subBass(110, 30, 0.72, 0.34, now);
         break;
       case 'pickup':
         [660, 880, 1320].forEach((f, i) => this.tone(f, f, 0.1, 'triangle', 0.05, now + i * 0.055));
@@ -303,6 +498,8 @@ class AudioManager {
       case 'playerHit':
         this.noise(0.42, 0.24, 'lowpass', 1400, 120, now, 0.8);
         this.tone(320, 60, 0.42, 'sawtooth', 0.16);
+        this.subBass(120, 35, 0.5, 0.32, now);
+        this.pulseHighCut(0.82, 700);
         break;
       case 'lowHp':
         // Urgent two-beep low-life alarm layered on top of the heavy hit impact.
@@ -314,6 +511,8 @@ class AudioManager {
         this.noise(0.95, 0.28, 'lowpass', 2200, 80, now, 0.6);
         this.tone(170, 32, 0.85, 'sine', 0.3);
         this.tone(900, 180, 0.4, 'triangle', 0.09);
+        this.subBass(120, 35, 1.0, 0.36, now);
+        this.pulseHighCut(0.55, 520);
         break;
       case 'warning':
         for (let i = 0; i < 6; i++) {
@@ -327,6 +526,7 @@ class AudioManager {
       case 'thunder':
         this.noise(1.1, 0.16, 'lowpass', 380, 55, now, 0.5);
         this.tone(62, 34, 0.8, 'sine', 0.12);
+        this.subBass(96, 28, 1.0, 0.22, now);
         break;
       case 'stageClear':
         [523, 659, 784, 1047, 1319, 1568].forEach((f, i) => {
@@ -383,6 +583,7 @@ class AudioManager {
         this.noise(1.2, 0.22, 'bandpass', 2400, 700, now, 0.7);
         this.tone(180, 52, 1.1, 'sawtooth', 0.14, now, undefined, 1100);
         this.tone(1200, 420, 0.9, 'sine', 0.06);
+        this.subBass(120, 35, 1.3, 0.3, now);
         break;
       case 'medalChain':
         this.tone(1047, 1568, 0.09, 'sine', 0.05);
@@ -536,6 +737,20 @@ class AudioManager {
     } catch {
       /* ignore */
     }
+  }
+
+  /** QA snapshot of the audio graph (sub-bass / reverb / dynamic low-pass / HD samples). */
+  debugState(): {
+    unlocked: boolean; reverb: boolean; slowMood: boolean; lowpassHz: number; samples: string[]; sampleCount: number;
+  } {
+    return {
+      unlocked: this.ctx !== null,
+      reverb: this.reverbEnabled,
+      slowMood: this.slowMood,
+      lowpassHz: this.darkFilter ? Math.round(this.darkFilter.frequency.value) : 0,
+      samples: Array.from(this.samples.keys()),
+      sampleCount: this.samples.size,
+    };
   }
 }
 
