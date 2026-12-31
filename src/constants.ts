@@ -1,3 +1,6 @@
+/** Shown on the title screen and pause menu so players can confirm the live build. Keep in sync with package.json. */
+export const APP_VERSION = '1.3.2';
+
 export const GAME_WIDTH = 540;
 /**
  * Design-space height every scene is laid out against. The live viewport height

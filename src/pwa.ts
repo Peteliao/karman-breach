@@ -35,7 +35,7 @@ export function setupPwa(): void {
     }, durationMs);
   };
 
-  // ---- non-blocking update prompt (never auto-reloads mid-run) ----
+  // ---- update prompt: auto-applies outside a run, manual toast mid-run ----
   const updateBar = document.createElement('div');
   updateBar.className = 'kb-pwa-update';
   updateBar.setAttribute('role', 'status');
@@ -57,28 +57,78 @@ export function setupPwa(): void {
 
   let dismissed = false;
   let updating = false;
+  let pendingRefresh = false;
   let updateSW: ((reloadPage?: boolean) => Promise<void>) | null = null;
+  let safeCheckTimer: number | null = null;
 
-  laterBtn.addEventListener('click', () => {
-    dismissed = true;
-    updateBar.classList.remove('is-visible');
-  });
+  /**
+   * A waiting update may only reload the page outside a live run: the landing
+   * page (game hidden) or the title screen. While a run is active or paused in
+   * a dialog the update stays pending, so a mid-run reload can never wipe the
+   * player's progress.
+   */
+  const isSafeToReload = (): boolean => {
+    const gameRoot = document.getElementById('game-root');
+    if (!gameRoot || gameRoot.hidden) return true;
+    return document.body.dataset.kbRun !== '1';
+  };
 
-  updateBtn.addEventListener('click', async () => {
-    if (!updateSW || updating) return;
+  const resetUpdateUi = () => {
+    updating = false;
+    updateBtn.disabled = false;
+    laterBtn.disabled = false;
+    updateBtn.textContent = '点击更新';
+  };
+
+  const applyUpdate = (): void => {
+    if (!updateSW || updating || !pendingRefresh) return;
     updating = true;
     updateBtn.disabled = true;
     laterBtn.disabled = true;
     updateBtn.textContent = '更新中…';
+    updateBar.classList.add('is-visible');
     try {
-      // Only this explicit player action activates the waiting SW and reloads.
-      await updateSW(true);
+      // Sends SKIP_WAITING; the new service worker then takes control and
+      // reloads the page once (never mid-run when auto-applied).
+      void updateSW(true).catch(resetUpdateUi);
     } catch {
-      updating = false;
-      updateBtn.disabled = false;
-      laterBtn.disabled = false;
-      updateBtn.textContent = '点击更新';
+      resetUpdateUi();
     }
+  };
+
+  const stopSafeCheck = () => {
+    if (safeCheckTimer !== null) {
+      window.clearInterval(safeCheckTimer);
+      safeCheckTimer = null;
+    }
+  };
+
+  /**
+   * Stale PWA clients used to keep running an old cached bundle forever unless
+   * the player noticed the toast and tapped「点击更新」. Apply waiting updates
+   * automatically whenever it is safe (landing page / title screen), and keep
+   * polling while mid-run so the moment the player exits the run the new
+   * version loads.
+   */
+  const tryApplyUpdate = () => {
+    if (!pendingRefresh || dismissed || updating) return;
+    if (isSafeToReload()) {
+      stopSafeCheck();
+      applyUpdate();
+    } else {
+      updateBar.classList.add('is-visible');
+    }
+  };
+
+  laterBtn.addEventListener('click', () => {
+    dismissed = true;
+    updateBar.classList.remove('is-visible');
+    stopSafeCheck();
+  });
+
+  updateBtn.addEventListener('click', () => {
+    pendingRefresh = true;
+    applyUpdate();
   });
 
   try {
@@ -89,7 +139,16 @@ export function setupPwa(): void {
       },
       onNeedRefresh() {
         if (dismissed) return;
+        pendingRefresh = true;
         updateBar.classList.add('is-visible');
+        if (isSafeToReload()) {
+          applyUpdate();
+          return;
+        }
+        // Mid-run: keep the manual toast AND auto-apply once the run ends.
+        if (safeCheckTimer === null) {
+          safeCheckTimer = window.setInterval(tryApplyUpdate, 1200);
+        }
       },
       onRegisterError(error) {
         console.warn('[PWA] Service Worker 注册失败，游戏仍可在线运行。', error);

@@ -18,6 +18,7 @@
  * scene shutdown / restart.
  */
 import type { ActChoicePayload, PerkChoicePayload, PreferencePromptPayload, ResultData, RevivePromptPayload } from '../uiTypes';
+import { APP_VERSION } from '../constants';
 import { PERK_TIER_COLOR } from '../config/perks';
 import type { PerkChoice } from '../systems/PerkSystem';
 
@@ -95,6 +96,7 @@ function bindAction(scope: HTMLElement, selector: string, fn: () => void): void 
   const btn = scope.querySelector(selector);
   if (!btn) return;
   let armedPointerId: number | null = null;
+  let scheduled = false;
   const fire = (event: Event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -103,11 +105,25 @@ function bindAction(scope: HTMLElement, selector: string, fn: () => void): void 
       const armed = armedPointerId === pid;
       armedPointerId = null;
       if (!armed) return;
+      // Stamp synchronously so the trailing compat `click` (same task) is swallowed.
+      lastPointerActionAt = performance.now();
     } else if (event.type === 'click' && performance.now() - lastPointerActionAt < CLICK_AFTER_POINTER_MS) {
       return; // ghost click synthesized right after a handled tap/click
     }
-    if (event.type === 'pointerup') lastPointerActionAt = performance.now();
-    fn();
+    if (scheduled) return;
+    scheduled = true;
+    // Run the action on the NEXT task instead of inside the pointerup handler.
+    // The browser dispatches `touchend` right after `pointerup` to the same
+    // node — removing the dialog synchronously here swallows that `touchend`,
+    // so Phaser's window-level TouchManager never releases the touch pointer it
+    // allocated at `touchstart`. Only 4 touch slots exist: after 4 overlay taps
+    // (two perk + stance rounds) every canvas touch — steering, BOMB, pause —
+    // would go dead. Letting the touch sequence finish first keeps Phaser's
+    // pointers in sync; the dialog closes one tick later (imperceptible).
+    window.setTimeout(() => {
+      scheduled = false;
+      fn();
+    }, 0);
   };
   // Canceling pointerdown keeps focus off the button and suppresses the
   // compatibility mouse events (mousedown/mouseup) that would otherwise land
@@ -239,7 +255,7 @@ export function showPause(
         <button type="button" class="kb-btn kb-btn-ghost" data-act="restart">重新开始本关</button>
         <button type="button" class="kb-btn kb-btn-ghost danger" data-act="exit">返回首页</button>
       </div>
-      <div class="kb-modal-foot">暂停期间战斗计时与弹幕均已冻结</div>
+      <div class="kb-modal-foot">暂停期间战斗计时与弹幕均已冻结 · v${APP_VERSION}</div>
     </div>`;
 
   bindAction(node, '[data-act="mute"]', actions.onToggleMute);

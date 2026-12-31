@@ -1343,6 +1343,33 @@ export class HUDScene extends Phaser.Scene {
     domUi.showPerkModal(payload, (id) => this.selectPerk(id));
   };
 
+  /**
+   * Safety net after every modal choice: a choice must always hand a running,
+   * unlocked game back to the player. If a frame later no dialog owns the
+   * pause yet GameScene is still frozen / flagged modal-open, force it back.
+   * (Never revives a stopped scene — only acts while GameScene is paused.)
+   */
+  private ensureGameplayResumed(): void {
+    window.setTimeout(() => {
+      if (this.modalKind || this.pauseShown || this.resultShown) return; // another dialog took over
+      const gs = this.gs;
+      if (!gs || !gs.run || gs.run.gameOver || gs.run.finished) return;
+      if (this.scene.isPaused('GameScene')) {
+        gs.modalOpen = false;
+        if (gs.input) gs.input.enabled = true;
+        gs.player?.cancelDrag();
+        this.scene.resume('GameScene');
+        return;
+      }
+      // Scene is running: make sure no stale modal flag / input lock survives.
+      if (gs.modalOpen) {
+        gs.modalOpen = false;
+        if (gs.input) gs.input.enabled = true;
+        gs.player?.cancelDrag();
+      }
+    }, 160);
+  }
+
   private selectPerk(id: string): void {
     if (this.modalKind !== 'perk' || !this.perkPayload) return;
     const choice = this.perkPayload.choices.find((c) => c.id === id);
@@ -1355,6 +1382,7 @@ export class HUDScene extends Phaser.Scene {
       this.scene.resume('GameScene');
       this.gs.onPerkPicked(id);
     }
+    this.ensureGameplayResumed();
   }
 
   private onActChoice = (payload: ActChoicePayload): void => {
@@ -1375,6 +1403,7 @@ export class HUDScene extends Phaser.Scene {
       this.scene.resume('GameScene');
       this.gs.onActChoice(choice);
     }
+    this.ensureGameplayResumed();
   }
 
   private onRevivePrompt = (payload: RevivePromptPayload): void => {
@@ -1404,6 +1433,7 @@ export class HUDScene extends Phaser.Scene {
       this.scene.resume('GameScene');
       this.gs.onPreferencePicked(choice);
     }
+    this.ensureGameplayResumed();
   }
 
   private chooseRevive(accept: boolean): void {

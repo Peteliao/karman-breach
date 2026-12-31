@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import {
+  APP_VERSION,
   BASE_HEIGHT,
   FONT,
   GAME_HEIGHT,
@@ -289,8 +290,8 @@ export class TitleScene extends Phaser.Scene {
     if (storage.data.exCleared) clearedBits.push('EX 已征服');
     if (storage.data.bossRushCleared) clearedBits.push('Boss Rush 已通关');
     const foot = clearedBits.length > 0
-      ? `${clearedBits.join(' · ')}  //  v1.3.1 · AI DIRECTOR V3 · PHASER 4`
-      : 'v1.3.1 · 闭环智能导演 · 入屏保护 · 动态战术反制 · PHASER 4';
+      ? `${clearedBits.join(' · ')}  //  v${APP_VERSION} · AI DIRECTOR V3 · PHASER 4`
+      : `v${APP_VERSION} · 闭环智能导演 · 入屏保护 · 动态战术反制 · PHASER 4`;
     this.add.text(W / 2, 822, foot, {
       fontFamily: MONO, fontSize: '9px', color: '#93b0d0',
     }).setOrigin(0.5).setDepth(5);

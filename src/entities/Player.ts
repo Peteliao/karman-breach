@@ -147,7 +147,23 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
   }
 
   private onPointerMove(pointer: Phaser.Input.Pointer): void {
-    if (!this.dragging || pointer.id !== this.dragPointerId) return;
+    if (!this.dragging || pointer.id !== this.dragPointerId) {
+      // Seamless re-capture: a finger / mouse button that stayed pressed across a
+      // pause (e.g. thumb resting on the field while a dialog was tapped) starts
+      // steering again as soon as it moves — no need to lift and touch again.
+      if (!this.dragging && this.dragPointerId === null && pointer.isDown
+        && !this.dead && !this.scene.isRunOver()) {
+        this.dragPointerId = pointer.id;
+        this.dragging = true;
+        this.dragStartPointerX = pointer.x;
+        this.dragStartPointerY = pointer.y;
+        this.dragStartPlayerX = this.x;
+        this.dragStartPlayerY = this.y;
+        this.dragTargetX = this.x;
+        this.dragTargetY = this.y;
+      }
+      return;
+    }
     if (!pointer.isDown) {
       this.cancelDrag();
       return;

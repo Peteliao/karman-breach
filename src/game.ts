@@ -277,6 +277,7 @@ export function bootGame(): Phaser.Game {
     window.addEventListener('resize', handleViewportResize);
     window.visualViewport?.addEventListener('resize', handleViewportResize);
 
+    installTouchPointerHealer(g);
     startBackButtonMonitor();
   });
 
@@ -318,6 +319,56 @@ export function resumeGame(): void {
 }
 
 /**
+ * Safety net for Phaser's window-level touch tracking.
+ *
+ * Phaser's TouchManager allocates one of its 4 touch pointer slots for EVERY
+ * touch on the page (including touches on DOM dialogs) and relies on the
+ * matching `touchend` to free it. If a `touchend` is ever lost (a DOM node
+ * removed mid-gesture, a browser quirk…), that slot stays stuck "down"; after
+ * 4 such touches every canvas touch — steering, BOMB, pause — stops working.
+ *
+ * These listeners run AFTER Phaser's own window handlers (registered at boot)
+ * and enforce one invariant: once all fingers are lifted, no touch pointer may
+ * remain pressed; when a fresh single-finger gesture starts, only the pointer
+ * born from that very `touchstart` may stay down.
+ */
+function installTouchPointerHealer(g: Phaser.Game): void {
+  type Pointer = Phaser.Input.Pointer & { event?: Event };
+  const heal = (event: TouchEvent) => {
+    const manager = g.input as unknown as { manager?: { pointers?: Pointer[] } } | undefined;
+    const pointers = manager?.manager?.pointers;
+    if (!pointers) return;
+    const release = (p: Pointer) => {
+      p.isDown = false;
+      p.primaryDown = false;
+      p.active = false;
+    };
+    if (event.type === 'touchstart') {
+      if (event.touches.length !== 1) return; // multi-finger: leave Phaser alone
+      for (const p of pointers) {
+        if (p.id !== 0 && (p.isDown || p.active) && p.event !== event) release(p);
+      }
+      return;
+    }
+    // touchend / touchcancel: anything whose finger is no longer on the glass is stale.
+    for (const p of pointers) {
+      if (p.id === 0 || (!p.isDown && !p.active)) continue;
+      let stillDown = false;
+      for (let i = 0; i < event.touches.length; i++) {
+        if (event.touches[i].identifier === p.identifier) {
+          stillDown = true;
+          break;
+        }
+      }
+      if (!stillDown) release(p);
+    }
+  };
+  window.addEventListener('touchstart', heal, false);
+  window.addEventListener('touchend', heal, false);
+  window.addEventListener('touchcancel', heal, false);
+}
+
+/**
  * Show the "back to site" pill only on the title screen, when paused,
  * or briefly after boot — never over active gameplay controls.
  */
@@ -328,6 +379,10 @@ function startBackButtonMonitor(): void {
   monitorTimer = window.setInterval(() => {
     const g = game;
     if (!g) return;
+    // PWA update guard: a waiting update may auto-reload the page only outside
+    // a live run (title screen / landing page), never mid-run or on a dialog.
+    const inRun = g.scene.isActive('GameScene') || g.scene.isPaused('GameScene') === true;
+    document.body.dataset.kbRun = inRun ? '1' : '0';
     const show =
       !suspended &&
       (g.scene.isActive('TitleScene') ||

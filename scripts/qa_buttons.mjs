@@ -397,6 +397,99 @@ async function suiteDesktop(browser, url) {
 }
 
 /* ================================================================== */
+/*  Suite M — 同一局内连续多幕表态（第 2/3 次弹窗回归）                  */
+/* ================================================================== */
+
+async function suiteMultiAct(browser, url) {
+  console.log('\n=== M. 同一局内连续 4 幕：每次表态后均可操控 + 暂停按钮有效 ===');
+  for (const touch of [false, true]) {
+    const tag = touch ? '触屏' : '鼠标';
+    const { context, page, errors } = await newPage(browser, touch);
+    await gotoGame(page, url);
+    const cdp = touch ? await context.newCDPSession(page) : null;
+    const choices = ['lower', 'maintain', 'raise', 'lower'];
+    let allOk = true;
+    const rows = [];
+    for (let i = 0; i < choices.length; i++) {
+      const act = i + 1;
+      const changed = await waitFor(page, () => {
+        const gs = window.__karmanGame.scene.getScene('GameScene');
+        return gs.sys.isActive() && !gs.modalOpen;
+      }, 8000);
+      const gotPerk = changed && await triggerMiniBossAndModal(page);
+      if (!gotPerk) { allOk = false; rows.push(`act${act}:no-modal`); break; }
+      await sleep(320);
+      await clickSel(page, '#kb-layer-modal [data-perk]', touch);
+      const gotPref = await waitFor(page, () => window.__karmanGame.scene.getScene('HUDScene').modalKind === 'pref', 5000);
+      if (!gotPref) { allOk = false; rows.push(`act${act}:no-pref`); break; }
+      await sleep(420);
+      await clickSel(page, `#kb-layer-modal [data-pref="${choices[i]}"]`, touch);
+      await sleep(800);
+      const s = await state(page);
+      // 帧循环是否存活（time.now 持续推进）
+      const t0 = await page.evaluate(() => Math.round(window.__karmanGame.scene.getScene('GameScene').time.now));
+      await sleep(320);
+      const t1 = await page.evaluate(() => Math.round(window.__karmanGame.scene.getScene('GameScene').time.now));
+      // 键盘可控
+      let kbDx = 0;
+      const px = await page.evaluate(() => window.__karmanGame.scene.getScene('GameScene').player.x);
+      const key = px > 300 ? 'ArrowLeft' : 'ArrowRight';
+      await page.keyboard.down(key);
+      await sleep(300);
+      await page.keyboard.up(key);
+      await sleep(80);
+      const px2 = await page.evaluate(() => window.__karmanGame.scene.getScene('GameScene').player.x);
+      kbDx = +(px2 - px).toFixed(1);
+      // 触屏 / 鼠标拖拽可控
+      let moved = 0;
+      let endDragOk = true;
+      if (touch) {
+        const d = await touchDrag(context, page, { id: 70 + i });
+        moved = d.moved;
+        endDragOk = !d.end.dragging && d.end.dragId === null;
+      } else {
+        const dy = await mouseDragDy(page);
+        moved = Math.abs(dy);
+      }
+      // HUD 暂停按钮（逻辑坐标 446,75）→ 暂停层出现 → 继续战斗
+      const beforePause = await state(page);
+      const pt = await toCss(page, 446, 75);
+      if (touch) {
+        // 先礼让一帧，避免模拟输入（CDP 拖拽）与 DOM 点击同帧竞争
+        await sleep(120);
+        await page.touchscreen.tap(pt.x, pt.y);
+      } else {
+        await page.mouse.click(pt.x, pt.y);
+      }
+      const pauseUp = await waitFor(page, () => !!document.getElementById('kb-layer-pause'), 3000);
+      await sleep(200);
+      if (pauseUp) {
+        await clickSel(page, '#kb-layer-pause [data-act="resume"]', touch);
+        await sleep(400);
+      }
+      const after = await state(page);
+      // Phaser 触摸指针泄漏检查：DOM 弹窗点击后不得残留 active/isDown 的触摸指针（仅 4 个槽位）
+      const leak = await page.evaluate(() => window.__karmanGame.scene.getScene('GameScene').input.manager.pointers
+        .filter((p) => p.id > 0 && (p.isDown || p.active)).length);
+      const ok = s.act === act + 1 && s.bias === choices[i] && s.gameActive && !s.gamePaused
+        && s.inputEnabled && !s.modalOpen && s.modalKind === '' && s.overlayLayers === 0
+        && !s.dragging && s.dragId === null && t1 - t0 >= 150 && Math.abs(kbDx) > 25 && moved > 18
+        && endDragOk && leak === 0 && pauseUp && after.gameActive && !after.gamePaused && after.overlayLayers === 0;
+      if (!ok) allOk = false;
+      rows.push(`act${act}->${s.act} bias=${s.bias} kb=${kbDx} drag=${moved.toFixed(0)} pause=${pauseUp} leak=${leak} dt=${t1 - t0}${!ok ? ` state=${JSON.stringify({ modalKind: s.modalKind, paused: s.gamePaused, overlay: s.overlayLayers, drag: s.dragging, dragId: s.dragId, prePause: { modalKind: beforePause.modalKind, overlay: beforePause.overlayLayers } })}` : ''}`);
+      if (!ok) break;
+    }
+    check(
+      `M ${tag}：连续 4 幕表态全部生效，每次都可用键盘/拖拽操控、暂停按钮有效且无触摸指针泄漏`,
+      allOk && errors.length === 0,
+      rows.join(' ; ') + (errors.length ? ` | errors=${errors.slice(0, 2).join(' ')}` : ''),
+    );
+    if (cdp) await cdp.detach();
+    await context.close();
+  }
+}
+
+/* ================================================================== */
 /*  Suite D/E — mobile touch                                          */
 /* ================================================================== */
 
@@ -856,6 +949,7 @@ async function main() {
   const only = process.argv[2] || 'all';
   try {
     if (only === 'all' || only === 'desktop') await suiteDesktop(browser, url);
+    if (only === 'all' || only === 'multi') await suiteMultiAct(browser, url);
     if (only === 'all' || only === 'mobile') await suiteMobile(browser, url);
     if (only === 'all' || only === 'overlays') await suiteOverlays(browser, url);
     if (only === 'all' || only === 'title') await suiteTitle(browser, url);
