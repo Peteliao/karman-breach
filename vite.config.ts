@@ -51,13 +51,30 @@ export default defineConfig({
         navigateFallback: 'index.html',
         runtimeCaching: [
           {
-            // Per-stage HD WebP diffuse / normal maps, atlases, manifests and CC0
-            // OGG/MP3 samples: once a player loads a stage's HD terrain it stays
-            // offline forever (CacheFirst, 60 entries / 90 days, quota-safe).
+            // The HD manifest must never be pinned by CacheFirst for 90 days:
+            // removing retired fighter/enemy/boss skins has to reach existing
+            // PWA installs on their next online launch. NetworkFirst with a
+            // short timeout keeps offline play intact.
+            urlPattern: /\/assets\/hd\/manifest\.json$/i,
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'kb-hd-manifest-v2',
+              networkTimeoutSeconds: 3,
+              expiration: { maxEntries: 1, purgeOnQuotaError: true },
+              cacheableResponse: { statuses: [0, 200] },
+              matchOptions: { ignoreSearch: true },
+            },
+          },
+          {
+            // Per-stage HD WebP diffuse / normal maps, atlases and CC0
+            // OGG/MP3 samples: once a player loads a stage's HD terrain it
+            // stays offline forever (CacheFirst, 60 entries / 90 days).
+            // v2 cache name forces cleanupOutdatedCaches to purge the legacy
+            // v1 cache (which held retired HD fighter/enemy/boss skins).
             urlPattern: /\/assets\/hd\/.*\.(?:webp|png|ogg|mp3|json)$/i,
             handler: 'CacheFirst',
             options: {
-              cacheName: 'kb-hd-assets-v1',
+              cacheName: 'kb-hd-assets-v2',
               expiration: {
                 maxEntries: 60,
                 maxAgeSeconds: 90 * 24 * 60 * 60,

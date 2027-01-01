@@ -55,6 +55,18 @@ export function setupPwa(): void {
 
   if (!('serviceWorker' in navigator)) return;
 
+  // Forced map/asset update (v1.9.2): old PWA installs pinned the retired HD
+  // fighter/enemy/boss skins and the old manifest inside `kb-hd-assets-v1`
+  // (CacheFirst, 90 days). Purge that legacy cache immediately on boot and ask
+  // the active SW to check for a new build — even if the player never saw the
+  // update bar. The new SW also renames its runtime cache to `kb-hd-assets-v2`.
+  try {
+    void caches.delete('kb-hd-assets-v1').catch(() => { /* ignore */ });
+    void navigator.serviceWorker.getRegistration().then((reg) => reg?.update()).catch(() => { /* ignore */ });
+  } catch {
+    /* caches API unavailable */
+  }
+
   let dismissed = false;
   let updating = false;
   let pendingRefresh = false;

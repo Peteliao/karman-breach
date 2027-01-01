@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { APP_VERSION } from '../constants';
 import { audio } from '../systems/AudioManager';
 
 /**
@@ -81,7 +82,7 @@ class HdAssetLoaderImpl {
     this.manifestPromise = (async () => {
       let m: HdManifest = {};
       try {
-        const res = await fetch(`${this.baseUrl}manifest.json`, { cache: 'no-cache' });
+        const res = await fetch(`${this.baseUrl}manifest.json?v=${APP_VERSION}`, { cache: 'no-cache' });
         if (res.ok) {
           const json = (await res.json()) as HdManifest;
           if (json && typeof json === 'object') m = json;

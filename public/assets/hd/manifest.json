@@ -1,6 +1,6 @@
 {
   "_readme": "HD asset hot-plug manifest. The game ships 100% procedural fighter / enemy / boss / weapon art (v1.7 baseline); only the 9 main stage ground maps use the maintainer HD WebP + normal maps below. Missing / failed entries are ignored silently and fall back to procedural textures.",
-  "version": 1,
+  "version": 2,
   "player": null,
   "enemies": {},
   "bosses": {},
