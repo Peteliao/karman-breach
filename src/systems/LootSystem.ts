@@ -108,6 +108,40 @@ export class LootSystem {
     });
   }
 
+  /** v2.0: milestone command supply pod — slow glowing drop with strong magnet. */
+  spawnCommandPod(kind: LootKind): void {
+    const x = clamp(70 + Math.random() * (GAME_WIDTH - 140), 70, GAME_WIDTH - 70);
+    this.scene.pickups.spawn(kind, x, -34, {
+      colorIndex: aiDirector.pickWeaponColor(),
+      commandPod: true,
+      fallSpeed: 24,
+      launchVy: 0,
+      launchVx: 0,
+    });
+    this.scene.fx.pulseRing(x, 30, 0xffd76a, 0.22, 2.4, 700, 0.9);
+  }
+
+  /** v2.0: grant one life shard (used by pickups and the requisition shop). */
+  grantLifeShard(): void {
+    const scene = this.scene;
+    const px = scene.player.x;
+    const py = scene.player.y;
+    this.lifeShards += 1;
+    scene.fx.pulseRing(px, py, 0x5cff9d, 0.2, 1.0, 340, 0.85);
+    if (this.lifeShards >= 3) {
+      this.lifeShards = 0;
+      scene.gainLife();
+      scene.fx.pulseRing(px, py, 0xffd76a, 0.3, 3.2, 700, 0.95);
+      scene.fx.popupText(px, py - 52, '1UP · 残机 +1!', '#ffd76a', 17);
+      scene.events.emit(EVENTS.TOAST, { text: '残机碎片集齐 3/3 · 1UP 续命 +1 机！', color: '#ffd76a' });
+      scene.audio.playSfx('lootOneUp');
+    } else {
+      scene.fx.popupText(px, py - 52, `残机碎片 ${this.lifeShards}/3`, '#8dffc4', 17);
+      scene.events.emit(EVENTS.TOAST, { text: `残机碎片 ${this.lifeShards}/3 · 集齐三枚自动 1UP`, color: '#8dffc4' });
+      scene.audio.playSfx('lootSustain');
+    }
+  }
+
   /** Fan-shaped gold medal shower used by RELAX, loot showers and orbital beam. */
   spawnMedalSh(x: number, count: number, value: number, launchVy = -190, y = 180): void {
     const n = Math.min(12, count);
@@ -160,15 +194,15 @@ export class LootSystem {
         const wc = WEAPONS[w];
         scene.fx.pulseRing(px, py, wc.color, 0.2, 1.15, 420, 0.85);
         if (res === 'max') {
-          scene.run.score += 3000 * mult;
+          scene.addScore(3000, { useCombo: false, source: 'loot_crystal_max' });
           popup('火力全开 +3000', '#ffe27a');
           toast(`${wc.name} 已达觉醒 MK-III · 火力奖励 +3000`, wc.css);
         } else if (res === 'charge') {
-          scene.run.score += 200 * mult;
+          scene.addScore(200, { useCombo: false, source: 'loot_crystal_charge' });
           popup(`觉醒充能 ${player.awakenCharge}/${player.awakenNeed}`, '#ffe27a');
           toast(`${wc.name} Lv.6 满级 · 觉醒槽充能 ${player.awakenCharge}/${player.awakenNeed} → MK-${['I', 'II', 'III'][player.awakenTier] ?? 'I'}`, '#ffe27a');
         } else if (res === 'awaken') {
-          scene.run.score += 1500 * mult;
+          scene.addScore(1500, { useCombo: false, source: 'loot_crystal_awaken' });
           scene.fx.pulseRing(px, py, 0xffd76a, 0.25, 3.4, 680, 0.95);
           scene.fx.pulseRing(px, py, 0xffffff, 0.15, 1.8, 420, 0.8);
           scene.fx.whiteFlash(0.16, 140);
@@ -179,7 +213,7 @@ export class LootSystem {
           popup(res === 'upgrade' ? `Lv.${player.weaponLevel} 升级!` : wc.name, wc.css);
           toast(res === 'upgrade' ? `武器升级 · ${wc.name} Lv.${player.weaponLevel}` : `切换武器 · ${wc.name} Lv.${player.weaponLevel}`, wc.css);
         }
-        scene.run.score += 100 * mult;
+        scene.addScore(100, { useCombo: false, source: 'loot_crystal' });
         scene.audio.playSfx('lootCrystal');
         break;
       }
@@ -189,7 +223,7 @@ export class LootSystem {
           popup(`导弹舱 Lv.${player.missilePodLevel}`, '#ffb347');
           toast(`副武器导弹舱已加装 · Lv.${player.missilePodLevel}/3（自动追踪）`, '#ffb347');
         } else {
-          scene.run.score += 2000 * mult;
+          scene.addScore(2000, { useCombo: false, source: 'loot_missile_max' });
           popup('导弹舱满级 +2000', '#ffb347');
         }
         scene.fx.pulseRing(px, py, 0xffb347, 0.2, 1.1, 380, 0.8);
@@ -226,7 +260,7 @@ export class LootSystem {
           popup('耐久修复 · 生命 +1', '#8dffc4');
           toast('装甲维修包 · 机体耐久 +1', '#8dffc4');
         } else {
-          scene.run.score += 1000 * mult;
+          scene.addScore(1000, { useCombo: false, source: 'loot_repair_full' });
           player.addBombCharge(25);
           popup('满状态 +1000', '#8dffc4');
           toast('维修包满状态 · 自动转化 +1000 分与炸弹充能', '#8dffc4');
@@ -236,27 +270,14 @@ export class LootSystem {
         break;
       }
       case 'LIFE_SHARD': {
-        this.lifeShards += 1;
-        scene.fx.pulseRing(px, py, 0x5cff9d, 0.2, 1.0, 340, 0.85);
-        if (this.lifeShards >= 3) {
-          this.lifeShards = 0;
-          scene.gainLife();
-          scene.fx.pulseRing(px, py, 0xffd76a, 0.3, 3.2, 700, 0.95);
-          popup('1UP · 残机 +1!', '#ffd76a');
-          toast('残机碎片集齐 3/3 · 1UP 续命 +1 机！', '#ffd76a');
-          scene.audio.playSfx('lootOneUp');
-        } else {
-          popup(`残机碎片 ${this.lifeShards}/3`, '#8dffc4');
-          toast(`残机碎片 ${this.lifeShards}/3 · 集齐三枚自动 1UP`, '#8dffc4');
-          scene.audio.playSfx('lootSustain');
-        }
+        this.grantLifeShard();
         break;
       }
       case 'ONE_UP': {
         const ok = scene.gainLife();
         scene.fx.pulseRing(px, py, 0xffd76a, 0.3, 3.6, 760, 1);
         popup(ok ? '1UP · 残机 +1!' : '1UP 满机 +5000', '#ffd76a');
-        if (!ok) scene.run.score += 5000 * mult;
+        if (!ok) scene.addScore(5000, { useCombo: false, source: 'loot_oneup_full' });
         toast('稀有 1UP 核心 · 生命 +1', '#ffd76a');
         scene.audio.playSfx('lootOneUp');
         break;
@@ -288,18 +309,24 @@ export class LootSystem {
         break;
       }
       case 'AI_AUTOPILOT': {
+        // v2.0: chips inject battery charge directly (+6s Easy / +4s Normal).
+        const before = aiDirector.aiBatteryMs;
         const res = scene.storeAutopilotChip();
+        const after = aiDirector.aiBatteryMs;
+        const addedSec = Math.max(0, (after - before) / 1000);
         scene.fx.pulseRing(px, py, 0x5cff9d, 0.25, 2.6, 480, 0.9);
         scene.fx.pulseRing(px, py, 0xffd76a, 0.18, 1.7, 380, 0.75);
         if (res === 'stored') {
-          popup('战术托管芯片就绪 [E]', '#8dffc4');
-          toast('AI 战术托管芯片已存入主动槽 · 按 E 或点击 AI AUTO 启动', '#8dffc4');
+          popup(`战术电量 +${addedSec.toFixed(1)}s`, '#8dffc4');
+          toast(`AI 战术电量注入 +${addedSec.toFixed(1)}s · 按 E 或点击 AI AUTO 启停`, '#8dffc4');
           scene.audio.playSfx('lootOneUp');
+        } else if (addedSec > 0) {
+          popup(`电量 +${addedSec.toFixed(1)}s · 溢出 +3000`, '#ffd76a');
+          toast(`战术电量补充 +${addedSec.toFixed(1)}s · 超出上限部分转化 +3000 分与 35% 炸弹充能`, '#ffd76a');
+          scene.audio.playSfx('lootCrystal');
         } else {
-          scene.run.score += 3000 * mult;
-          player.addBombCharge(40);
-          popup('芯片溢出 +3000 / 充能+40%', '#ffd76a');
-          toast('主动槽已占用 · 战术芯片自动转化 +3000 分与 40% 炸弹充能', '#ffd76a');
+          popup('电量已满 +3000 / 充能+35%', '#ffd76a');
+          toast('战术电量已满 · 芯片自动转化 +3000 分与 35% 炸弹充能', '#ffd76a');
           scene.audio.playSfx('lootCrystal');
         }
         break;
@@ -324,9 +351,13 @@ export class LootSystem {
         const fx = scene.perks?.effects;
         this.medalChain = Math.min(4, this.medalChain + 1);
         this.medalChainTimer = MEDAL_CHAIN_MS * (fx?.medalChainHoldMult ?? 1);
-        const value = Math.round(MEDAL_VALUES[this.medalChain] * scene.medalMul() * mult * (fx?.medalValueMult ?? 1));
-        scene.run.score += value;
-        scene.fx.medalBurst(px, py - 6, 3);
+        const rawValue = MEDAL_VALUES[this.medalChain] * scene.medalMul() * (fx?.medalValueMult ?? 1);
+        const value = scene.addScore(rawValue, {
+          useCombo: false,
+          source: 'medal',
+          fromBulletClear: p.fromBulletClear,
+        });
+        scene.fx.medalBurst(px, py - 6, aiDirector.scoreRank === 'SS' ? 6 : 3);
         if (this.medalChain >= 2) {
           popup(`勋章连击 ×${this.medalChain + 1}  +${value}`, '#ffe27a');
           scene.audio.playSfx('medalChain');

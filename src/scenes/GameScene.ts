@@ -42,7 +42,7 @@ import { ShadowSystem } from '../systems/ShadowSystem';
 import { StageDirector } from '../systems/StageDirector';
 import { audio } from '../systems/AudioManager';
 import { storage, type GameMode } from '../systems/Storage';
-import { aiDirector, DIFFICULTY_SPECS, ENEMY_MISSILE_MAX_LIFE_MS, ENEMY_MISSILE_MAX_SPEED, ENEMY_MISSILE_MAX_TURN, HOMING_LOCK_MIN_Y, MEDAL_VALUES, type DifficultyMode, type EnemyDropContext } from '../systems/AIDirector';
+import { aiDirector, DIFFICULTY_SPECS, ENEMY_MISSILE_MAX_LIFE_MS, ENEMY_MISSILE_MAX_SPEED, ENEMY_MISSILE_MAX_TURN, HOMING_LOCK_MIN_Y, MEDAL_VALUES, SHOP_BATTERY_GRANT_MS, SHOP_ITEM_DEFS, SHOP_ITEM_ORDER, type DifficultyMode, type EnemyDropContext, type MilestoneCtx, type MilestoneReward, type ScoreRank, type ShopItemId } from '../systems/AIDirector';
 import { LootSystem } from '../systems/LootSystem';
 import { SupportSystem } from '../systems/SupportSystem';
 import { TacticalPilot, type PilotOutput } from '../systems/TacticalPilot';
@@ -74,6 +74,9 @@ import type {
   PreferencePromptPayload,
   ResultData,
   RevivePromptPayload,
+  BatteryHudState,
+  ShopItemOffer,
+  ShopPayload,
 } from '../uiTypes';
 
 export interface GameStartData {
@@ -114,6 +117,18 @@ const BASELINE_DPS = Math.max(1, (() => {
     : spec.damage * spec.count;
   return dmg / (w.interval / 1000);
 })());
+
+/** v2.0 unified score intake options. */
+export interface ScoreAddOptions {
+  /** Force autopilot attribution (score still 0.75×, zero reward increments). */
+  fromAutopilot?: boolean;
+  /** Boss phase / bomb bullet-to-medal clear: reward progress counts at 0.5×. */
+  fromBulletClear?: boolean;
+  /** Optional tag for diagnostics / QA. */
+  source?: string;
+  /** Preserve the legacy combo counter increment (default true). */
+  useCombo?: boolean;
+}
 
 interface RunState {
   mode: GameMode;
@@ -348,15 +363,20 @@ export class GameScene extends Phaser.Scene {
   private autopilotGfx!: Phaser.GameObjects.Graphics;
   private autopilotGfxDirty = false;
 
-  // AI tactical autopilot (AI_AUTOPILOT active skill) — slot persists across stages within a run.
+  // AI tactical autopilot (v2.0 credit-charged battery pool) — persists across stages within a run.
   private tacticalPilot = new TacticalPilot();
-  private autopilotSlot = false;
   private autopilotActive = false;
-  private autopilotRemainingMs = 0;
-  private autopilotDurationMs = 0;
   private autopilotManualOverride = false;
   private autopilotManualHoldMs = 0;
   private killSourceCopilot = false;
+  /** v2.0: requisition shop modal + live score rank transition tracker. */
+  private shopOpen = false;
+  private lastScoreRank: ScoreRank = 'C';
+  /** Reused milestone reward context (zero per-frame allocation). */
+  private readonly milestoneCtx: MilestoneCtx = {
+    lives: 3, maxLives: 3, shield: 0, bombs: 3, weaponLevel: 1,
+    expectedWeaponLevel: 2, awakenTier: 0, copilotActive: false, supportActive: false, lowLife: false,
+  };
 
   private beams: BeamHazard[] = [];
   private vents: LavaVent[] = [];
@@ -487,14 +507,13 @@ export class GameScene extends Phaser.Scene {
     this.atmoTimer = 0;
     this.miniBossWarned = false;
     this.arcs = [];
-    // New run: clear any autopilot slot/state carried from a previous scene instance.
-    this.autopilotSlot = resume ? resume.autopilotSlot : false;
+    // New run: clear any autopilot state carried from a previous scene instance.
     this.autopilotActive = false;
-    this.autopilotRemainingMs = 0;
-    this.autopilotDurationMs = 0;
     this.autopilotManualOverride = false;
     this.autopilotManualHoldMs = 0;
     this.killSourceCopilot = false;
+    this.shopOpen = false;
+    this.lastScoreRank = 'C';
     this.tacticalPilot.reset();
     this.perks.reset();
   }
@@ -587,7 +606,11 @@ export class GameScene extends Phaser.Scene {
       this.player.updateShieldVisual();
       this.perks.deserialize(resume.perks);
       this.lootSystem.restoreLifeShards(resume.lifeShards);
+      aiDirector.setBatteryMaxMult(this.perks.effects.autopilotDurationMult);
       aiDirector.importSnapshot(resume.ai);
+      this.lastScoreRank = aiDirector.scoreRank;
+    } else {
+      aiDirector.setBatteryMaxMult(this.perks.effects.autopilotDurationMult);
     }
 
     this.setupOverlaps();
@@ -789,6 +812,11 @@ export class GameScene extends Phaser.Scene {
     } else if (opts.resume) {
       // Re-import the AI snapshot after prepareStage() reset stage-local fields.
       aiDirector.importSnapshot(opts.resume.ai);
+      // Legacy checkpoint compatibility: stored chip slot (no battery field) → inject chip charge.
+      if (opts.resume.autopilotSlot && (!opts.resume.ai || opts.resume.ai.aiBatteryMs === undefined)) {
+        aiDirector.injectBattery(this.chipInjectMs());
+      }
+      this.lastScoreRank = aiDirector.scoreRank;
       if (opts.resume.kind === 'pre-final-boss') {
         this.director.stopForFinalBoss();
         this.updateActAtmosphere();
@@ -893,8 +921,29 @@ export class GameScene extends Phaser.Scene {
     }
     this.updateActAtmosphere();
     if (!opts.silentBanner && (this.run.actNumber > 1 || this.run.overtimeLevel > 0)) this.showActBanner();
+    // v2.0: a support beacon purchased at the requisition shop arrives 3s into the next act.
+    const pendingSupport = aiDirector.consumePendingShopSupport();
+    if (pendingSupport) {
+      const scheduledAct = this.run.actNumber;
+      const scheduledOt = this.run.overtimeLevel;
+      this.time.delayedCall(3000, () => {
+        if (!this.run || this.run.gameOver || this.run.finished || this.stageClearActive) return;
+        if (this.run.actNumber !== scheduledAct || this.run.overtimeLevel !== scheduledOt) return;
+        this.deliverShopSupport(pendingSupport);
+      });
+    }
     this.lastHudSig = '';
     this.emitHud(true);
+  }
+
+  private deliverShopSupport(kind: 'SUPPORT_WINGMAN' | 'SUPPORT_AIRSTRIKE' | 'SUPPORT_ORBITAL'): void {
+    if (kind === 'SUPPORT_WINGMAN') this.supportSystem.callWingmen();
+    else if (kind === 'SUPPORT_AIRSTRIKE') this.supportSystem.callAirstrike();
+    else this.supportSystem.callOrbital();
+    this.events.emit(EVENTS.TOAST, {
+      text: '军功补给站 · 支援信标抵达战场！',
+      color: '#ffd76a',
+    });
   }
 
   private showActBanner(): void {
@@ -979,7 +1028,7 @@ export class GameScene extends Phaser.Scene {
       awakenCharge: this.player.awakenCharge,
       missilePodLevel: this.player.missilePodLevel,
       lifeShards: this.lootSystem.lifeShards,
-      autopilotSlot: this.autopilotSlot,
+      autopilotSlot: aiDirector.aiBatteryMs >= 1000,
       perks: this.perks.serialize(),
       ai: aiDirector.exportSnapshot(),
       reviveUsed: this.run.reviveUsed,
@@ -1065,7 +1114,7 @@ export class GameScene extends Phaser.Scene {
       n += 1;
       this.fx.medalBurst(b.x, b.y, 2);
       if (spawned < 14 && n % 2 === 0) {
-        this.pickups.spawn('MEDAL', b.x, b.y, { value: 200, launchVy: -160, fallSpeed: 130 });
+        this.pickups.spawn('MEDAL', b.x, b.y, { value: 200, launchVy: -160, fallSpeed: 130, fromBulletClear: true });
         spawned += 1;
       }
     });
@@ -1085,7 +1134,7 @@ export class GameScene extends Phaser.Scene {
         value: 200, launchVy: -190, fallSpeed: 130,
       });
     }
-    const gain = this.addScore(3000 + this.run.actNumber * 600 + this.run.overtimeLevel * 1500, mb.x, mb.y - 30, false);
+    const gain = this.addScore(3000 + this.run.actNumber * 600 + this.run.overtimeLevel * 1500, { useCombo: false, source: 'miniboss' });
     this.fx.popupText(mb.x, mb.y - 44, `MINI-BOSS BREAK +${gain}`, '#ffe27a', 22);
     this.fx.pulseRing(mb.x, mb.y, def.accent, 0.3, 4.6, 720, 0.9);
     this.miniBoss.finishDeath();
@@ -1145,6 +1194,7 @@ export class GameScene extends Phaser.Scene {
     this.resumeFromModal();
     const added = this.perks.add(choice.id);
     if (added) {
+      aiDirector.setBatteryMaxMult(this.perks.effects.autopilotDurationMult);
       this.fx.pulseRing(this.player.x, this.player.y, 0xffd76a, 0.2, 2.8, 520, 0.9);
       this.fx.popupText(this.player.x, this.player.y - 64, `强化：${choice.name}`, '#ffd76a', 19);
       // v1.9 EVO: 每选 1 张卡 → 敌军立即同步反制进化（卡片 UI 红字已预告）。
@@ -1210,8 +1260,210 @@ export class GameScene extends Phaser.Scene {
     this.startAct(nextAct, this.run.overtimeLevel, { skipAiActStart: true });
   }
 
-  private afterPerkSelected(): void {
+  /* ================================================================ */
+  /*  v2.0 军功补给站 (Requisition Shop)                               */
+  /* ================================================================ */
+
+  private buildShopPayload(): ShopPayload {
+    const req = aiDirector.reqPoints;
+    const items: ShopItemOffer[] = [];
+    for (let i = 0; i < SHOP_ITEM_ORDER.length; i++) {
+      const id = SHOP_ITEM_ORDER[i];
+      const def = SHOP_ITEM_DEFS[id];
+      const cost = aiDirector.shopCost(id);
+      const limitBlocked = aiDirector.shopLimitBlocked(id);
+      const limitLabel = aiDirector.shopLimitLabel(id);
+      const count = aiDirector.reqPurchases[id].count;
+      let name = def.name;
+      let desc = '';
+      let canBuy = !limitBlocked && req >= cost;
+      let reason = limitBlocked ? '本幕已兑换' : req < cost ? `还需 ${cost - req} REQ` : '点击兑换';
+      if (id === 'battery') {
+        desc = '+3.0s 战术电量（钳制当前上限）';
+        if (aiDirector.aiBatteryMs >= aiDirector.maxBatteryMs) {
+          canBuy = false;
+          reason = '电量已满';
+        }
+      } else if (id === 'shield') {
+        desc = '能量护盾 +1（上限 2 层）';
+        if (this.player.shield >= 2) {
+          canBuy = false;
+          reason = '护盾已满';
+        }
+      } else if (id === 'bomb') {
+        desc = '炸弹 +1（上限 5 颗）';
+        if (this.player.bombs >= 5) {
+          canBuy = false;
+          reason = '炸弹已满';
+        }
+      } else if (id === 'shard') {
+        if (this.run.lives >= 5) {
+          name = '觉醒充能 +1';
+          desc = '残机已满 · 转化为武器觉醒充能 +1';
+          if (this.player.awakenTier >= 3) {
+            canBuy = false;
+            reason = '已完全觉醒';
+          }
+        } else {
+          desc = '残机碎片 +1（集齐 3 枚 1UP）';
+        }
+      } else if (id === 'support') {
+        const nextKind = aiDirector.peekNextSupportKind();
+        const nextName = nextKind === 'SUPPORT_WINGMAN' ? '翼机编队' : nextKind === 'SUPPORT_AIRSTRIKE' ? '空袭中队' : '轨道离子炮';
+        name = `支援信标 · ${nextName}`;
+        desc = '下一幕开场 3 秒后自动进场支援';
+      }
+      items.push({
+        id,
+        name,
+        en: def.en,
+        glyph: def.glyph,
+        desc,
+        cost,
+        canBuy,
+        reason,
+        count,
+        limitLabel,
+      });
+    }
+    return {
+      actNumber: this.run.actNumber,
+      overtimeLevel: this.run.overtimeLevel,
+      reqPoints: req,
+      reqRemainder: Math.floor(aiDirector.reqRemainder),
+      hoardPct: aiDirector.hoardBonusPct,
+      score: this.run.score,
+      items,
+    };
+  }
+
+  private openRequisitionShop(): void {
+    if (this.run.gameOver || this.run.finished || this.stageClearActive) {
+      this.openPreferencePrompt();
+      return;
+    }
+    // The rest-flow shop always shows its 5 slots (broke players just see greyed
+    // cards + prominent 跳过 / 继续), unless the debug/QA skip path bypasses it.
+    const payload = this.buildShopPayload();
+    this.shopOpen = true;
+    this.modalOpen = true;
+    this.input.enabled = false;
+    this.audio.playSfx('radioCall');
+    this.events.emit(EVENTS.SHOP_OPEN, payload);
+    this.scene.pause();
+  }
+
+  /** Called by HUDScene after each purchase attempt; returns refreshed offers. */
+  onShopBuy(id: string): ShopPayload {
+    if (!this.shopOpen) return this.buildShopPayload();
+    const itemId = id as ShopItemId;
+    const offer = this.buildShopPayload().items.find((it) => it.id === itemId);
+    if (!offer || !offer.canBuy) return this.buildShopPayload();
+    if (!aiDirector.purchaseShopItem(itemId)) return this.buildShopPayload();
+    if (itemId === 'battery') {
+      aiDirector.injectBattery(SHOP_BATTERY_GRANT_MS);
+    } else if (itemId === 'shield') {
+      this.player.grantShield(this.time.now);
+    } else if (itemId === 'bomb') {
+      this.player.addBomb();
+    } else if (itemId === 'shard') {
+      if (this.run.lives >= 5) this.player.addAwakenCharge(1);
+      else this.lootSystem.grantLifeShard();
+    }
+    // support: pendingShopSupport already stored by purchaseShopItem → delivered next act.
+    this.audio.playSfx('lootCrystal');
+    this.lastHudSig = '';
+    this.emitHud(true);
+    return this.buildShopPayload();
+  }
+
+  /** Called by HUDScene when the player presses 跳过 / 继续. */
+  onShopClosed(): void {
+    if (!this.shopOpen) return;
+    this.shopOpen = false;
+    this.resumeFromModal();
+    if (aiDirector.scoreRank !== this.lastScoreRank) this.onScoreRankChanged();
     this.openPreferencePrompt();
+  }
+
+  /* ================================================================ */
+  /*  v2.0 积分里程碑空投 & 评级反馈                                   */
+  /* ================================================================ */
+
+  /** Spawns one non-blocking command supply pod (or direct +2s battery) per milestone hit. */
+  private spawnMilestoneReward(): void {
+    const ctx = this.milestoneCtx;
+    const limit = DIFFICULTY_SPECS[this.run.difficulty];
+    ctx.lives = this.run.lives;
+    ctx.maxLives = limit.lives;
+    ctx.shield = this.player.shield;
+    ctx.bombs = this.player.bombs;
+    ctx.weaponLevel = this.player.weaponLevel;
+    const actIdx = Math.max(0, this.run.actNumber - 1);
+    ctx.expectedWeaponLevel = clamp(
+      1 + Math.floor(actIdx * 0.65 + this.director.actProgress * 0.7) + (this.run.mode === 'bossRush' ? 2 : 0),
+      2,
+      6,
+    );
+    ctx.awakenTier = this.player.awakenTier;
+    ctx.copilotActive = this.supportSystem.copilotActive;
+    ctx.supportActive = this.supportSystem.supportActive;
+    const ratio = this.run.lives / Math.max(1, limit.lives);
+    ctx.lowLife = ratio <= 0.35 || (this.run.lives <= 1 && limit.id !== 'hard');
+    const num = aiDirector.shiftMilestoneNumber();
+    const reward: MilestoneReward = aiDirector.pickMilestoneReward(ctx, num);
+    const label = reward === 'BATTERY_2S' ? '战术电量 +2.0s' : reward;
+    aiDirector.logDecision(`[里程碑 #${num} 达成 → 指挥部嘉奖空投 ${label}]`);
+    // Crisp radio chime + bottom safe-zone banner; NEVER pauses combat.
+    this.audio.playSfx('lootRadio');
+    this.events.emit(EVENTS.RADIO_BANNER, {
+      callsign: 'HQ COMMAND',
+      detail: '指挥部嘉奖 · 补给舱空投',
+      color: '#ffd76a',
+    });
+    if (reward === 'BATTERY_2S') {
+      aiDirector.injectBattery(2000);
+      this.fx.pulseRing(this.player.x, this.player.y, 0xffd76a, 0.22, 2.6, 560, 0.9);
+      this.fx.popupText(this.player.x, this.player.y - 66, '指挥部嘉奖 · 战术电量 +2.0s', '#ffd76a', 18);
+    } else {
+      this.lootSystem.spawnCommandPod(reward);
+      this.fx.popupText(this.player.x, this.player.y - 66, `指挥部嘉奖 · ${label}`, '#ffd76a', 18);
+    }
+    if (aiDirector.scoreRank === 'SS') {
+      // SS rank: golden medal burst feedback (pure visual, no extra budget).
+      this.fx.medalBurst(this.player.x, this.player.y - 8, 12);
+      this.fx.pulseRing(this.player.x, this.player.y, 0xffe27a, 0.25, 3.3, 640, 0.9);
+    }
+    this.audio.playSfx('lootOneUp');
+  }
+
+  private onScoreRankChanged(): void {
+    const rank = aiDirector.scoreRank;
+    this.lastScoreRank = rank;
+    if (rank === 'C') return;
+    const bonus = rank === 'SS' ? '充能 +30% · 金章爆发 · 黑曜赏金 +25% · 敌方压迫上升'
+      : rank === 'S' ? '充能 +20% · 里程碑偏向副驾/轨道炮/觉醒 · 赏金舰 +12%'
+        : rank === 'A' ? 'AI AUTO 充能 +10%' : '基础评级';
+    if (rank === 'SS') {
+      this.fx.medalBurst(this.player.x, this.player.y - 8, 14);
+      this.fx.pulseRing(this.player.x, this.player.y, 0xffd76a, 0.28, 3.6, 680, 0.95);
+      this.fx.whiteFlash(0.14, 160);
+      this.audio.playSfx('lootOneUp');
+    } else if (rank === 'S') {
+      this.fx.pulseRing(this.player.x, this.player.y, 0xffd76a, 0.22, 2.6, 560, 0.85);
+    }
+    aiDirector.logDecision(`[评分升级 ${rank} · ${bonus}]`);
+    this.events.emit(EVENTS.TOAST, { text: `评分 ${rank} · ${bonus}`, color: '#ffd76a' });
+  }
+
+  private afterPerkSelected(): void {
+    // v2.0: 幕末休整流程 = 强化三选一 → 军功补给站 → 难度表态 → 下一幕。
+    // Debug/QA harness (?debug=1) keeps the legacy deterministic flow.
+    if (this.skipPreferencePrompt) {
+      this.openPreferencePrompt();
+      return;
+    }
+    this.openRequisitionShop();
   }
 
   /* ---- Overtime / Final Boss choice ---- */
@@ -1328,7 +1580,7 @@ export class GameScene extends Phaser.Scene {
     this.fx.pulseRing(x, y, color, 0.25, 3.6, 640, 0.9);
     this.audio.playSfx('bossExplosion');
     aiDirector.noteKill();
-    const gain = this.addScore(gold ? 2600 : 6200, x, y, false);
+    const gain = this.addScore(gold ? 2600 : 6200, { useCombo: false, source: 'bounty' });
     this.fx.popupText(x, y - 30, `BOUNTY +${gain}`, '#ffe27a', 21);
 
     // Huge golden medal shower
@@ -2249,7 +2501,7 @@ export class GameScene extends Phaser.Scene {
     });
 
     const bonusBase = 5000 + this.run.orderPos * 1000 + (cfg.cinematicDeath ? 4000 : 0);
-    const gain = this.addScore(bonusBase, boss.x, boss.y - 40, false);
+    const gain = this.addScore(bonusBase, { useCombo: false, source: 'boss' });
     this.fx.popupText(boss.x, boss.y - 30, `BOSS BREAK +${gain}`, '#ffe27a', 22);
 
     // Cinematic bosses slow scene time so the four death beats read clearly;
@@ -2293,12 +2545,9 @@ export class GameScene extends Phaser.Scene {
     this.events.emit(EVENTS.BOSS_HIDE);
 
     const cfg = this.stageCfg;
-    const bonus = Math.round(
-      (3000 + this.run.orderPos * 500 + (cfg.theme.stageNumber === 'EX' ? 5000 : 0)) *
-        this.scoreMulTotal() *
-        (this.modId === 'double_medals' ? 2 : 1),
-    );
-    this.run.score += bonus;
+    const rawStageBonus = (3000 + this.run.orderPos * 500 + (cfg.theme.stageNumber === 'EX' ? 5000 : 0)) *
+      (this.modId === 'double_medals' ? 2 : 1);
+    const bonus = this.addScore(rawStageBonus, { useCombo: false, source: 'stageClear' });
     this.run.stagesCleared += 1;
     const otTag = this.run.overtimeLevel > 0 ? ` · 延战 OT-${this.run.overtimeLevel} ×${overtimeScoreMult(this.run.overtimeLevel).toFixed(1)}` : '';
 
@@ -2424,7 +2673,7 @@ export class GameScene extends Phaser.Scene {
     const y = e.y;
     const kind = e.kind;
     const leaveScorch = !e.isAir;
-    const gain = this.addScore(e.scoreValue, x, y, true);
+    const gain = this.addScore(e.scoreValue, { useCombo: true, source: 'kill' });
     this.run.kills += 1;
     if (e.scoreValue >= 650) this.fx.popupText(x, y - 18, `+${gain}`, '#ffe27a', 14, );
 
@@ -2629,7 +2878,7 @@ export class GameScene extends Phaser.Scene {
     if (sq.left > 0) return;
     sq.rewardPending = false;
     this.blitzSquad = null;
-    const gain = this.addScore(4200, x, y, false);
+    const gain = this.addScore(4200, { useCombo: false, source: 'blitzSquad' });
     this.fx.popupText(x, y - 44, `歼灭突袭队 +${gain}`, '#ff8a5c', 22);
     this.fx.pulseRing(x, y, 0xffd76a, 0.25, 3.6, 640, 0.9);
     this.events.emit(EVENTS.TOAST, { text: '歼灭突袭队！大额积分 + 必掉稀有补给 / 支援信标！', color: '#ff8a5c' });
@@ -2996,22 +3245,39 @@ export class GameScene extends Phaser.Scene {
     return true;
   }
 
-  addScore(base: number, x?: number, y?: number, useCombo = true): number {
-    if (base <= 0) return 0;
-    // Autopilot-controlled kills settle at 0.75x (Tactical Chip perk softens the penalty); manual takeover restores full score.
-    const pilotMul = this.autopilotActive && !this.autopilotManualOverride
-      ? (this.perks?.effects.autopilotScoreFloor ?? 0.75)
-      : 1;
-    const mult = (useCombo ? this.comboMultiplier() : 1) * this.scoreMulTotal() * pilotMul;
-    const gain = Math.round(base * mult);
+  /**
+   * v2.0 unified score entry point.
+   *  - run.score is never reduced by any currency/shop spend.
+   *  - Autopilot-driven score still counts for the leaderboard at 0.75× but
+   *    yields ZERO increments for battery / REQ / milestones / score rank.
+   *  - Bullet-clear conversions count at 0.5× toward reward progress.
+   *  - Reward progress is normalized: effectivePoints / max(1, scoreMult × 0.65).
+   *  - Unspent REQ adds a hoard bonus to run.score: +2% per 10 REQ, capped +20%.
+   */
+  addScore(rawPoints: number, opts: ScoreAddOptions = {}): number {
+    if (!Number.isFinite(rawPoints) || rawPoints <= 0) return 0;
+    const useCombo = opts.useCombo !== false;
+    const controlling = this.autopilotActive && !this.autopilotManualOverride;
+    const fromAutopilot = opts.fromAutopilot === true || controlling;
+    const pilotMul = controlling ? (this.perks?.effects.autopilotScoreFloor ?? 0.75) : 1;
+    const comboMul = useCombo ? this.comboMultiplier() : 1;
+    const scoreMult = this.scoreMulTotal();
+    const hoardMul = aiDirector.hoardBonusMult;
+    const gain = Math.round(rawPoints * comboMul * scoreMult * pilotMul * hoardMul);
     this.run.score = Math.min(999999999, this.run.score + gain);
     if (useCombo) {
       this.run.combo += 1;
       this.run.comboTimer = 2600;
       if (this.run.combo > this.run.maxCombo) this.run.maxCombo = this.run.combo;
     }
-    void x;
-    void y;
+    // Reward economy intake (independent from run.score; autopilot = zero increment).
+    if (!fromAutopilot) {
+      const bulletMult = opts.fromBulletClear ? 0.5 : 1;
+      const effectivePoints = rawPoints * comboMul * pilotMul * bulletMult;
+      const normScore = effectivePoints / Math.max(1, scoreMult * 0.65);
+      const milestoneHits = aiDirector.applyNormScore(normScore);
+      for (let i = 0; i < milestoneHits; i++) this.spawnMilestoneReward();
+    }
     return gain;
   }
 
@@ -3176,7 +3442,9 @@ export class GameScene extends Phaser.Scene {
     if (this.player.dead || this.player.isInvincible(now) || this.run.gameOver || this.stageClearActive) return;
     // Tactical autopilot emergency save: never consumes lives or shields while AI holds control.
     if (this.autopilotActive && !this.autopilotManualOverride) {
-      this.autopilotRemainingMs -= 3000 * (this.perks?.effects.autopilotSaveCostMult ?? 1);
+      // v2.0: emergency save drains the battery pool (-3.0s, reduced by tactical_chip, floor 1.5s).
+      const saveCost = Math.max(1500, 3000 * (this.perks?.effects.autopilotSaveCostMult ?? 1));
+      aiDirector.aiBatteryMs = Math.max(0, aiDirector.aiBatteryMs - saveCost);
       this.player.grantInvincible(now, 450);
       this.audio.playSfx('shieldBreak');
       this.fx.pulseRing(this.player.x, this.player.y, 0x56f7ff, 0.2, 3.4, 440, 0.95);
@@ -3189,8 +3457,8 @@ export class GameScene extends Phaser.Scene {
           cleared += 1;
         }
       });
-      this.fx.popupText(this.player.x, this.player.y - 54, `紧急规避 -3.0s · 清弹×${cleared}`, '#ffd76a', 18);
-      if (this.autopilotRemainingMs <= 0) {
+      this.fx.popupText(this.player.x, this.player.y - 54, `紧急规避 -${(saveCost / 1000).toFixed(1)}s · 清弹×${cleared}`, '#ffd76a', 18);
+      if (aiDirector.aiBatteryMs <= 0) {
         this.endAutopilot('depleted', 850);
       }
       this.lastHudSig = '';
@@ -3267,10 +3535,9 @@ export class GameScene extends Phaser.Scene {
     this.audio.playSfx('bomb');
 
     let cleared = 0;
-    const mult = this.scoreMulTotal();
     this.enemyBullets.clearAll((b) => {
       cleared += 1;
-      this.run.score = Math.min(999999999, this.run.score + 30 * mult);
+      this.addScore(30, { useCombo: false, fromBulletClear: true, source: 'bombClear' });
       if (cleared % 2 === 0) this.fx.medalBurst(b.x, b.y, 1);
       this.fx.graze(b.x, b.y);
     });
@@ -3314,10 +3581,30 @@ export class GameScene extends Phaser.Scene {
     return this.beams;
   }
 
-  /** Stores a picked AI_AUTOPILOT chip; a second chip converts to score + bomb charge. */
-  storeAutopilotChip(): 'stored' | 'converted' {
-    if (this.autopilotSlot) return 'converted';
-    this.autopilotSlot = true;
+  /** v2.0 chip battery injection per difficulty (Easy +6s / Normal +4s; HARD chips closed). */
+  private chipInjectMs(): number {
+    return this.run.difficulty === 'easy' ? 6000 : this.run.difficulty === 'normal' ? 4000 : 0;
+  }
+
+  /**
+   * Picks up an AI_AUTOPILOT chip: injects battery charge directly.
+   * Overflow beyond maxBatteryMs converts to +3000 score and +35% bomb charge.
+   */
+  storeAutopilotChip(): 'stored' | 'converted' | 'partial' {
+    const injectMs = this.chipInjectMs();
+    if (injectMs <= 0) {
+      this.addScore(3000, { useCombo: false, source: 'autopilot_chip_convert' });
+      this.player.addBombCharge(35);
+      this.lastHudSig = '';
+      return 'converted';
+    }
+    const overflow = aiDirector.injectBattery(injectMs);
+    if (overflow > 0) {
+      this.addScore(3000, { useCombo: false, source: 'autopilot_chip_overflow' });
+      this.player.addBombCharge(35);
+      this.lastHudSig = '';
+      return injectMs - overflow > 0 ? 'partial' : 'converted';
+    }
     this.lastHudSig = '';
     return 'stored';
   }
@@ -3336,24 +3623,21 @@ export class GameScene extends Phaser.Scene {
 
   toggleAutopilot(): void {
     if (this.autopilotActive) {
+      // Manual stop keeps the remaining battery charged for the next engagement.
       this.endAutopilot('manual');
-    } else if (this.autopilotSlot) {
+    } else if (aiDirector.aiBatteryMs >= 1000) {
       this.startAutopilot();
     } else {
-      this.events.emit(EVENTS.TOAST, { text: '主动槽为空 · 拾取 AI 战术托管芯片后按 E 启动', color: '#8aa2bd' });
+      this.events.emit(EVENTS.TOAST, {
+        text: '战术电量不足 · 需 ≥1.0s 才可启动（持续得分可为电量池充能）',
+        color: '#8aa2bd',
+      });
     }
   }
 
   private startAutopilot(): void {
-    // V2 #5: tactical autopilot counts as a "super pack" and obeys buffDurationMult.
-    const durationMs = (AUTOPILOT_DURATION[this.run.difficulty] ?? 9)
-      * 1000
-      * (this.perks?.effects.autopilotDurationMult ?? 1)
-      * aiDirector.modifiers.buffDurationMult;
-    this.autopilotSlot = false;
+    if (aiDirector.aiBatteryMs < 1000) return;
     this.autopilotActive = true;
-    this.autopilotRemainingMs = durationMs;
-    this.autopilotDurationMs = durationMs;
     this.autopilotManualOverride = false;
     this.autopilotManualHoldMs = 0;
     this.tacticalPilot.reset();
@@ -3361,10 +3645,10 @@ export class GameScene extends Phaser.Scene {
     this.audio.playSfx('energy');
     this.events.emit(EVENTS.RADIO_BANNER, {
       callsign: 'TACTICAL AI',
-      detail: 'TACTICAL AI ENGAGED · 战术托管中',
+      detail: `TACTICAL AI ENGAGED · 战术托管中 (${(aiDirector.aiBatteryMs / 1000).toFixed(1)}s)`,
       color: '#56f7ff',
     });
-    aiDirector.noteAutopilotActivated(durationMs / 1000);
+    aiDirector.noteAutopilotActivated(aiDirector.aiBatteryMs / 1000);
     this.lastHudSig = '';
   }
 
@@ -3374,7 +3658,6 @@ export class GameScene extends Phaser.Scene {
     this.autopilotActive = false;
     this.autopilotManualOverride = false;
     this.autopilotManualHoldMs = 0;
-    this.autopilotRemainingMs = 0;
     this.player.autopilotControl = false;
     this.player.autopilotVx = 0;
     this.player.autopilotVy = 0;
@@ -3403,12 +3686,12 @@ export class GameScene extends Phaser.Scene {
     this.autopilotActive = false;
     this.autopilotManualOverride = false;
     this.autopilotManualHoldMs = 0;
-    this.autopilotRemainingMs = 0;
     this.player.autopilotControl = false;
     this.player.autopilotVx = 0;
     this.player.autopilotVy = 0;
     this.tacticalPilot.reset();
     this.clearAutopilotGfx();
+    // Remaining battery is preserved across stages within the run.
     aiDirector.noteAutopilotEnded('stage');
     void now;
   }
@@ -3531,7 +3814,7 @@ export class GameScene extends Phaser.Scene {
       n += 1;
       if (n % 2 === 0) this.fx.medalBurst(b.x, b.y, 1);
       if (spawned < maxMedals && n % 6 === 0) {
-        this.pickups.spawn('MEDAL', b.x, b.y, { value: 100, launchVy: -120, fallSpeed: 120 });
+        this.pickups.spawn('MEDAL', b.x, b.y, { value: 100, launchVy: -120, fallSpeed: 120, fromBulletClear: true });
         spawned += 1;
       }
     });
@@ -3722,7 +4005,6 @@ export class GameScene extends Phaser.Scene {
     const px = this.player.x;
     const py = this.player.y;
     const fx = this.perks?.effects;
-    const gainBase = 50 * this.scoreMulTotal();
     const grazeRadius = 27 * (fx?.grazeRadiusMult ?? 1);
     const charge = 8 * (fx?.grazeChargeMult ?? 1);
     this.enemyBullets.forEachActive((b) => {
@@ -3734,7 +4016,7 @@ export class GameScene extends Phaser.Scene {
         b.grazed = true;
         this.run.graze += 1;
         aiDirector.noteGraze();
-        this.run.score = Math.min(999999999, this.run.score + gainBase);
+        this.addScore(50, { useCombo: false, source: 'graze' });
         const gotBomb = this.player.addBombCharge(charge);
         this.player.grazeUntil = now + 450;
         this.fx.graze(px + dx * 0.55, py + dy * 0.55);
@@ -4033,7 +4315,7 @@ export class GameScene extends Phaser.Scene {
         this.fx.popupText(this.player.x, this.player.y - 56, '能量过载 · 8s', '#7ef5ff', 20);
         if (gotBomb) this.fx.popupText(this.player.x, this.player.y - 82, '炸弹 +1', '#ffe27a', 17);
         this.audio.playSfx('energy');
-        this.addScore(300, this.player.x, this.player.y, false);
+        this.addScore(300, { useCombo: false, source: 'energyRing' });
         this.events.emit(EVENTS.TOAST, {
           text: `能量环充能 · 武器过载 8 秒${gotBomb ? ' · 炸弹 +1' : ''}`,
           color: '#7ef5ff',
@@ -4256,7 +4538,7 @@ export class GameScene extends Phaser.Scene {
     const chrono = this.lootSystem.isChronoActive();
     const enemyDelta = chrono ? delta * 0.5 : delta;
 
-    // ---- AI tactical autopilot (highest manual control priority) ----
+    // ---- AI tactical autopilot (credit-charged battery pool) ----
     if (this.autopilotActive) {
       const manualNow = this.player.isManualInputDown();
       if (manualNow) {
@@ -4269,7 +4551,10 @@ export class GameScene extends Phaser.Scene {
           this.autopilotManualHoldMs = 0;
         }
       }
-      this.autopilotRemainingMs -= delta;
+      // Drain 1000ms/s only while the AI is actually holding control; manual takeover pauses drain.
+      if (!this.autopilotManualOverride) {
+        aiDirector.aiBatteryMs = Math.max(0, aiDirector.aiBatteryMs - delta);
+      }
       const out = this.tacticalPilot.compute(this, this.player.x, this.player.y, 'autopilot', dt);
       this.player.autopilotControl = !this.autopilotManualOverride;
       this.player.autopilotVx = out.vx;
@@ -4278,13 +4563,16 @@ export class GameScene extends Phaser.Scene {
       const boss = this.boss;
       if (boss.active && boss.state === 'active' && boss.isAlive && boss.maxHp > 0 && boss.hp / boss.maxHp <= 0.10) {
         this.endAutopilot('bossLow', 900);
-      } else if (this.autopilotRemainingMs <= 0) {
-        this.endAutopilot('timeout', 850);
+      } else if (!this.autopilotManualOverride && aiDirector.aiBatteryMs <= 0) {
+        // Battery depleted → auto disengage with 0.85s invincibility buffer.
+        this.endAutopilot('depleted', 850);
       }
     } else {
       this.player.autopilotControl = false;
       if (this.autopilotGfxDirty) this.clearAutopilotGfx();
     }
+    // v2.0 rank rolling window: frozen while autopilot holds control (paused = update not called).
+    if (!this.autopilotActive || this.autopilotManualOverride) aiDirector.advanceScoreWindow(delta);
 
     this.player.tick(time, delta);
     this.updateLockOnSystem(time, delta);
@@ -4359,6 +4647,8 @@ export class GameScene extends Phaser.Scene {
     this.ribbons.update(time);
     this.lightRig.update(time, delta);
     this.postFx.update(time);
+    // v2.0 live rank transition feedback (S/SS glow + golden medal burst).
+    if (aiDirector.scoreRank !== this.lastScoreRank) this.onScoreRankChanged();
     this.emitHud();
   }
 
@@ -4427,6 +4717,14 @@ export class GameScene extends Phaser.Scene {
     const actLabel = this.run.mode === 'bossRush'
       ? `BOSS RUSH${evoTag}`
       : isOvertimeAct ? `OT-${Math.max(1, ot)} / 延战${evoTag}` : `ACT ${this.run.actNumber} / ${this.run.guaranteedActs}${evoTag}`;
+    // v2.0 tactical battery snapshot
+    const batteryMs = Math.max(0, aiDirector.aiBatteryMs);
+    const batteryMaxMs = Math.max(1000, aiDirector.maxBatteryMs);
+    const batteryActive = this.autopilotActive;
+    const batteryManual = this.autopilotActive && this.autopilotManualOverride;
+    const batteryState: BatteryHudState = batteryActive
+      ? (batteryManual ? 'manual' : 'active')
+      : batteryMs >= 1000 ? 'ready' : 'insufficient';
 
     return {
       mode: this.run.mode,
@@ -4493,20 +4791,37 @@ export class GameScene extends Phaser.Scene {
         missilePodLevel: this.player.missilePodLevel,
         copilotSec: this.supportSystem.copilotRemainingSec,
         copilotMaxSec: this.supportSystem.copilotMaxSec,
-        autopilotSlot: this.autopilotSlot,
-        autopilotActive: this.autopilotActive,
-        autopilotSec: Math.max(0, this.autopilotRemainingMs / 1000),
-        autopilotMaxSec: this.autopilotDurationMs / 1000,
-        autopilotManual: this.autopilotManualOverride,
+        autopilotSlot: batteryMs >= 1000,
+        autopilotActive: batteryActive,
+        autopilotSec: batteryMs / 1000,
+        autopilotMaxSec: batteryMaxMs / 1000,
+        autopilotManual: batteryManual,
         autopilotQuotaLeft: aiDirector.autopilotQuotaLeft,
         autopilotQuotaTotal: aiDirector.autopilotQuotaTotal,
+        batteryMs,
+        batteryMaxMs,
+        batteryChargeStep: aiDirector.batteryChargeStep,
+        batteryChargeProgress: aiDirector.batteryChargeProgress,
+        batteryChargeFraction: aiDirector.batteryChargeFraction,
+        batteryState,
+      },
+      scoreRewards: {
+        rank: aiDirector.scoreRank,
+        normPerMin: aiDirector.normScorePerMin,
+        reqPoints: aiDirector.reqPoints,
+        reqRemainder: aiDirector.reqRemainder,
+        hoardPct: aiDirector.hoardBonusPct,
+        milestoneIndex: aiDirector.milestoneIndex,
+        milestoneProgress: aiDirector.milestoneProgress,
+        milestoneNext: aiDirector.nextMilestoneThreshold(),
+        batteryChargeFraction: aiDirector.batteryChargeFraction,
       },
     };
   }
 
   private emitHud(force = false): void {
     const state = this.getHudState();
-    const sig = `${state.score}|${state.combo}|${state.multiplier}|${state.graze}|${state.lives}|${state.bombs}|${state.weaponType}${state.weaponLevel}:${state.awaken.tier}:${state.awaken.charge}|${Math.round(state.bombCharge)}|${state.powerBoost ? 1 : 0}|${state.progress.toFixed(3)}|${state.boss ? `${Math.round(state.boss.hp)}/${state.boss.phase}` : 'n'}|${state.miniBoss ? `${Math.round(state.miniBoss.hp)}/${state.miniBoss.partsAlive}` : 'n'}|${state.secretUnlocked ? 1 : 0}|${state.exDoubled ? 1 : 0}|${state.stageLabel}|${state.modifier}|${Math.floor(state.timeMs / 1000)}|${state.speedBoost ? 1 : 0}|${state.aiPhase}|${state.act.label}|${state.act.phase}|${Math.round(state.act.phaseProgress * 200)}|${Math.floor(state.act.stageElapsedMs / 1000)}|${state.perks.count}/${state.perks.stacks}|${state.act.waiting ? 1 : 0}|${state.loot.shield}|${state.loot.lifeShards}|${state.loot.medalChain}|${state.loot.missilePodLevel}|${Math.ceil(state.loot.overdriveSec)}|${Math.ceil(state.loot.wingmanSec)}|${Math.ceil(state.loot.magnetSec)}|${Math.ceil(state.loot.chronoSec)}|${Math.ceil(state.loot.copilotSec)}|${state.loot.autopilotSlot ? 1 : 0}${state.loot.autopilotActive ? 1 : 0}${state.loot.autopilotManual ? 1 : 0}|${Math.ceil(state.loot.autopilotSec)}|${state.loot.autopilotQuotaLeft}`;
+    const sig = `${state.score}|${state.combo}|${state.multiplier}|${state.graze}|${state.lives}|${state.bombs}|${state.weaponType}${state.weaponLevel}:${state.awaken.tier}:${state.awaken.charge}|${Math.round(state.bombCharge)}|${state.powerBoost ? 1 : 0}|${state.progress.toFixed(3)}|${state.boss ? `${Math.round(state.boss.hp)}/${state.boss.phase}` : 'n'}|${state.miniBoss ? `${Math.round(state.miniBoss.hp)}/${state.miniBoss.partsAlive}` : 'n'}|${state.secretUnlocked ? 1 : 0}|${state.exDoubled ? 1 : 0}|${state.stageLabel}|${state.modifier}|${Math.floor(state.timeMs / 1000)}|${state.speedBoost ? 1 : 0}|${state.aiPhase}|${state.act.label}|${state.act.phase}|${Math.round(state.act.phaseProgress * 200)}|${Math.floor(state.act.stageElapsedMs / 1000)}|${state.perks.count}/${state.perks.stacks}|${state.act.waiting ? 1 : 0}|${state.loot.shield}|${state.loot.lifeShards}|${state.loot.medalChain}|${state.loot.missilePodLevel}|${Math.ceil(state.loot.overdriveSec)}|${Math.ceil(state.loot.wingmanSec)}|${Math.ceil(state.loot.magnetSec)}|${Math.ceil(state.loot.chronoSec)}|${Math.ceil(state.loot.copilotSec)}|${state.loot.autopilotSlot ? 1 : 0}${state.loot.autopilotActive ? 1 : 0}${state.loot.autopilotManual ? 1 : 0}|${Math.ceil(state.loot.autopilotSec)}|${state.loot.autopilotQuotaLeft}|${state.scoreRewards.rank}|${Math.round(state.scoreRewards.normPerMin / 100)}|${state.scoreRewards.reqPoints}|${state.scoreRewards.milestoneIndex}|${Math.round(state.scoreRewards.milestoneProgress / 100)}|${state.loot.batteryState}|${Math.round(state.loot.batteryMs / 100)}|${Math.round(state.loot.batteryChargeFraction * 100)}|${state.loot.autopilotQuotaLeft}`;
     if (!force && sig === this.lastHudSig) return;
     this.lastHudSig = sig;
     this.events.emit(EVENTS.HUD_UPDATE, state);

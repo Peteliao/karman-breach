@@ -101,7 +101,8 @@ function computeEffects(stacks: Record<string, number>): PerkEffects {
     autoShieldCooldownMs: shield > 0 ? 75000 * Math.pow(0.82, shield - 1) : 0,
     supportDurationMult: 1 + 0.35 * support,
     supportPowerMult: 1 + 0.35 * support,
-    autopilotDurationMult: 1 + 0.25 * tactical,
+    // v2.0: 战术芯片优化 → 电量上限 +20%/层；紧急规避扣电 -25%/层（最低 1.5s 在 GameScene 钳制）
+    autopilotDurationMult: 1 + 0.20 * tactical,
     autopilotSaveCostMult: Math.pow(0.75, tactical),
     autopilotScoreFloor: Math.min(0.9, 0.75 + 0.06 * tactical),
     bombPowerMult: 1 + 0.35 * bomb,

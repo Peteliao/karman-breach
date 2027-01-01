@@ -30,6 +30,8 @@ import type {
   RadioBannerPayload,
   ResultData,
   RevivePromptPayload,
+  ShopItemOffer,
+  ShopPayload,
   ToastPayload,
 } from '../uiTypes';
 import { audio } from '../systems/AudioManager';
@@ -74,7 +76,7 @@ export class HUDScene extends Phaser.Scene {
   private miniBossBarFill!: Phaser.GameObjects.Rectangle;
 
   private modalContainer: Phaser.GameObjects.Container | null = null;
-  private modalKind: '' | 'perk' | 'act' | 'revive' | 'pref' = '';
+  private modalKind: '' | 'perk' | 'act' | 'revive' | 'pref' | 'shop' = '';
   private perkPayload: PerkChoicePayload | null = null;
   private actPayload: ActChoicePayload | null = null;
   private revivePayload: RevivePromptPayload | null = null;
@@ -96,6 +98,14 @@ export class HUDScene extends Phaser.Scene {
   private aiAutoLabel!: Phaser.GameObjects.Text;
   private aiAutoStatus!: Phaser.GameObjects.Text;
   private aiAutoHint!: Phaser.GameObjects.Text;
+
+  // v2.0 SCORE reward HUD (milestone bar / rank badge / REQ badge)
+  private milestoneBarBg!: Phaser.GameObjects.Rectangle;
+  private milestoneBarFill!: Phaser.GameObjects.Rectangle;
+  private rankBadgeGfx!: Phaser.GameObjects.Graphics;
+  private rankBadgeText!: Phaser.GameObjects.Text;
+  private reqBadgeText!: Phaser.GameObjects.Text;
+  private shopPayload: ShopPayload | null = null;
 
   private muteButtonText!: Phaser.GameObjects.Text;
   private muteSlash!: Phaser.GameObjects.Graphics;
@@ -168,6 +178,7 @@ export class HUDScene extends Phaser.Scene {
     this.perkPayload = null;
     this.actPayload = null;
     this.revivePayload = null;
+    this.shopPayload = null;
     this.state = null;
     this.livesIcons = [];
     this.weaponPips = [];
@@ -229,21 +240,36 @@ export class HUDScene extends Phaser.Scene {
     const ax = 392;
     const ay = 918;
     const r = 28.5;
+    const maxMs = Math.max(1, loot.batteryMaxMs);
+    const frac = clamp(loot.batteryMs / maxMs, 0, 1);
+    const state = loot.batteryState;
     g.lineStyle(2.2, 0x142238, 0.95);
     g.strokeCircle(ax, ay, r);
-    if (loot.autopilotActive) {
-      const frac = clamp(loot.autopilotSec / Math.max(0.1, loot.autopilotMaxSec), 0, 1);
-      g.lineStyle(3, loot.autopilotManual ? 0xffc857 : 0x56f7ff, 0.95);
+    // Battery ring (aiBatteryMs / maxBatteryMs)
+    if (state === 'active' || state === 'manual') {
+      g.lineStyle(3.2, state === 'manual' ? 0xffc857 : 0x56f7ff, 0.95);
       g.beginPath();
       g.arc(ax, ay, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac, false);
       g.strokePath();
-    } else if (loot.autopilotSlot) {
+    } else if (state === 'ready') {
       const pulse = 0.65 + 0.35 * Math.sin(time * 0.006);
-      g.lineStyle(2.6, 0x5cff9d, pulse);
-      g.strokeCircle(ax, ay, r);
+      g.lineStyle(2.8, 0x5cff9d, pulse);
+      g.beginPath();
+      g.arc(ax, ay, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac, false);
+      g.strokePath();
     } else {
-      g.lineStyle(1.5, 0x3a4a60, 0.6);
-      g.strokeCircle(ax, ay, r);
+      g.lineStyle(1.6, 0x4a3a4a, 0.65);
+      g.beginPath();
+      g.arc(ax, ay, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac, false);
+      g.strokePath();
+    }
+    // Inner charge-progress arc toward the next +1s battery increment.
+    const chargeFrac = clamp(loot.batteryChargeFraction, 0, 1);
+    if (chargeFrac > 0.01) {
+      g.lineStyle(1.4, 0xffd76a, 0.55);
+      g.beginPath();
+      g.arc(ax, ay, r - 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * chargeFrac, false);
+      g.strokePath();
     }
   }
 
@@ -306,13 +332,27 @@ export class HUDScene extends Phaser.Scene {
     parts.push(g);
 
     parts.push(this.text(28, 7, 'SCORE', 9, '#7d9bbd', { bold: true, letterSpacing: 2 }).setDepth(HUD_DEPTH.content));
-    this.scoreText = this.text(18, 19, '0', 28, '#f2fbff', {
+    this.scoreText = this.text(18, 16, '0', 24, '#f2fbff', {
       bold: true, mono: true, stroke: '#050814', strokeThickness: 4,
     }).setDepth(HUD_DEPTH.content);
     parts.push(this.scoreText);
 
-    this.comboText = this.text(18, 51, 'COMBO 0', 13, '#8aa2bd', { bold: true, mono: true }).setDepth(HUD_DEPTH.content);
-    this.grazeText = this.text(18, 69, '擦弹 GRAZE 0', 10, '#8fe8ff', { bold: false }).setDepth(HUD_DEPTH.content);
+    // v2.0: extreme-thin golden milestone progress bar under SCORE
+    this.milestoneBarBg = this.add.rectangle(18, 49, 112, 4, 0x1a2438, 0.95).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content);
+    this.milestoneBarFill = this.add.rectangle(18, 49, 112, 4, 0xffd76a, 1).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content + 1);
+    this.milestoneBarFill.setScale(0.0001, 1);
+    // compact rank badge (C/B/A/S/SS) with soft highlight for S/SS
+    this.rankBadgeGfx = this.add.graphics().setDepth(HUD_DEPTH.content);
+    this.rankBadgeText = this.text(147, 46, 'C', 14, '#8aa2bd', {
+      bold: true, mono: true, origin: [0.5, 0],
+    }).setDepth(HUD_DEPTH.content + 1);
+    this.reqBadgeText = this.text(165, 48, 'REQ 0 +0%', 9, '#ffd76a', {
+      bold: true, mono: true, origin: [0, 0],
+    }).setDepth(HUD_DEPTH.content);
+    parts.push(this.milestoneBarBg, this.milestoneBarFill, this.rankBadgeGfx, this.rankBadgeText, this.reqBadgeText);
+
+    this.comboText = this.text(18, 56, 'COMBO 0', 12, '#8aa2bd', { bold: true, mono: true }).setDepth(HUD_DEPTH.content);
+    this.grazeText = this.text(18, 72, '擦弹 GRAZE 0', 10, '#8fe8ff', { bold: false }).setDepth(HUD_DEPTH.content);
     this.perkText = this.text(270, 72, '强化卡 ×0', 10, '#ffd76a', {
       bold: true, origin: [0.5, 0], letterSpacing: 0.5,
     }).setDepth(HUD_DEPTH.content);
@@ -828,9 +868,9 @@ export class HUDScene extends Phaser.Scene {
     const copilotSec = loot?.copilotSec ?? 0;
     const autoState = !loot
       ? '—'
-      : loot.autopilotActive
-        ? (loot.autopilotManual ? '手动接管' : '托管中')
-        : loot.autopilotSlot ? '就绪[E]' : '空槽';
+      : loot.batteryState === 'active' ? '托管中'
+        : loot.batteryState === 'manual' ? '手动接管'
+          : loot.batteryState === 'ready' ? '就绪[E]' : '电量不足';
     const autoQuota = `${loot?.autopilotQuotaLeft ?? d.autopilotQuotaLeft}/${loot?.autopilotQuotaTotal ?? d.autopilotQuotaTotal}`;
     const awaken = s ? `${s.awaken.label || '—'} ${s.awaken.tier > 0 ? `MK-${s.awaken.tier}` : '未觉醒'} ${s.awaken.tier < 3 ? `${s.awaken.charge}/${Math.max(1, s.awaken.need)}` : 'MAX'}` : '—';
     const perkLine = s ? `强化 ${s.perks.count} 卡 / ${s.perks.stacks} 层 · 觉醒 ${awaken}` : '';
@@ -845,6 +885,7 @@ export class HUDScene extends Phaser.Scene {
       `LOOT BUDGET ${Math.round(d.budget)}/${Math.round(d.budgetMax)}  ACT预算 ${d.actBudgetLeft}/${d.actBudgetMax}  PITY U:${d.pityUpgradeSec.toFixed(0)}s S:${d.pitySustainSec.toFixed(0)}s\n`
       + `BULLETS P:${pb} / E:${eb}   1UP ${d.oneUpLeft}/${d.oneUpTotal}   ACT ${d.actNumber}${d.overtimeLevel > 0 ? ` OT-${d.overtimeLevel}` : ''}\n`
       + `COPILOT ${copilotSec.toFixed(1)}s   AUTO ${autoState}   配额 ${autoQuota}\n`
+      + `RANK: ${d.scoreRank} (${Math.round(d.normPerMin / 1000)}k/m) | REQ: ${d.reqPoints} (+${d.hoardPct}%) | BATT: ${(d.batteryMs / 1000).toFixed(1)}/${(d.batteryMaxMs / 1000).toFixed(1)}s | MS#${d.milestoneIndex + 1}: ${(d.milestoneProgress / 1000).toFixed(1)}k/${(d.nextMilestone / 1000).toFixed(1)}k\n`
       + `${v3Power}\n`
       + `${v3Ttk}\n`
       + `${v3Tactic}\n`
@@ -886,6 +927,7 @@ export class HUDScene extends Phaser.Scene {
       [EVENTS.ACT_CHOICE, this.onActChoice],
       [EVENTS.REVIVE_PROMPT, this.onRevivePrompt],
       [EVENTS.PREFERENCE_PROMPT, this.onPreferencePrompt],
+      [EVENTS.SHOP_OPEN, this.onShopOpen],
     ];
     for (const [evt, fn] of handlers) this.bind(evt, fn);
   }
@@ -937,6 +979,30 @@ export class HUDScene extends Phaser.Scene {
     this.aiPhaseText.setColor(phaseColor);
     this.renderLootStatus(s);
     this.setText(this.scoreText, s.score.toLocaleString('en-US'));
+    // v2.0 SCORE-driven HUD: golden milestone bar / rank badge / REQ hoard badge
+    const sr = s.scoreRewards;
+    const msNext = Math.max(1, sr.milestoneNext);
+    const msFrac = clamp(sr.milestoneProgress / msNext, 0, 1);
+    this.milestoneBarFill.setScale(Math.max(0.0001, msFrac), 1);
+    this.milestoneBarFill.setFillStyle(sr.rank === 'SS' ? 0xfff0b8 : 0xffd76a, 1);
+    const rankColor = sr.rank === 'SS' ? '#fff0b8' : sr.rank === 'S' ? '#ffd76a' : sr.rank === 'A' ? '#ffc857' : sr.rank === 'B' ? '#7ef5ff' : '#8aa2bd';
+    const rankBorder = sr.rank === 'SS' ? 0xffe9a8 : sr.rank === 'S' ? 0xffd76a : sr.rank === 'A' ? 0xffb347 : sr.rank === 'B' ? 0x5fe8ff : 0x4a5a70;
+    const rankBg = sr.rank === 'SS' ? 0x3a2410 : sr.rank === 'S' ? 0x2c220e : sr.rank === 'A' ? 0x2a200c : sr.rank === 'B' ? 0x0c2634 : 0x18202f;
+    this.rankBadgeText.setText(sr.rank);
+    this.rankBadgeText.setColor(rankColor);
+    if (sr.rank === 'S' || sr.rank === 'SS') {
+      this.rankBadgeText.setShadow(0, 0, rankColor, sr.rank === 'SS' ? 9 : 6, true, true);
+    } else {
+      this.rankBadgeText.setShadow(0, 0, '#000000', 0, false, false);
+    }
+    const rg = this.rankBadgeGfx;
+    rg.clear();
+    rg.fillStyle(rankBg, 0.92);
+    rg.fillRoundedRect(133, 45, 28, 18, 5);
+    rg.lineStyle(sr.rank === 'SS' ? 1.8 : 1.2, rankBorder, sr.rank === 'S' || sr.rank === 'SS' ? 0.95 : 0.65);
+    rg.strokeRoundedRect(133, 45, 28, 18, 5);
+    this.setText(this.reqBadgeText, `REQ ${sr.reqPoints} +${sr.hoardPct}%`);
+    this.reqBadgeText.setColor(sr.reqPoints > 0 ? '#ffd76a' : '#7d8fa8');
     this.setText(this.stageLabelText, s.stageLabel);
     this.setText(this.stageNameText, s.stageName);
     const sub = s.modifier ? `词缀「${s.modifier}」` : s.stageSubtitle;
@@ -1044,37 +1110,46 @@ export class HUDScene extends Phaser.Scene {
     this.bombButtonCircle.setStrokeStyle(2.5, empty ? 0x3a4a60 : 0x5fe8ff, empty ? 0.6 : 0.9 + 0.1 * Math.sin(this.time.now * 0.006));
     this.bombButtonRing.setStrokeStyle(1, empty ? 0x3a4a60 : 0x5fe8ff, empty ? 0.25 : 0.35);
 
-    // AI AUTO active-skill slot
+    // AI AUTO battery pool button: shows aiBatteryMs / maxBatteryMs + state label
     const auto = s.loot;
-    let autoStatus = '空槽';
+    const battSec = Math.max(0, auto.batteryMs / 1000).toFixed(1);
+    const battMaxSec = Math.max(1, auto.batteryMaxMs / 1000).toFixed(1);
+    const autoStatus = `${battSec}/${battMaxSec}`;
     let autoColor = '#6f829b';
     let autoStroke = 0x3a4a60;
-    let autoAlpha = 0.6;
+    let autoAlpha = 0.65;
     let autoFill = 0x0a1120;
-    let autoHint = '';
-    let autoFontSize = 9;
-    if (auto.autopilotActive) {
-      autoStatus = auto.autopilotManual ? '手动接管' : `${Math.max(0, auto.autopilotSec).toFixed(1)}s`;
-      autoColor = auto.autopilotManual ? '#ffd76a' : '#7ef5ff';
-      autoStroke = auto.autopilotManual ? 0xffc857 : 0x56f7ff;
+    let autoHint = '电量不足';
+    let hintColor = '#7a8aa0';
+    if (auto.batteryState === 'active') {
+      autoColor = '#7ef5ff';
+      autoStroke = 0x56f7ff;
       autoAlpha = 0.95;
       autoFill = 0x081a34;
-      autoHint = '[E]';
-      if (auto.autopilotManual) autoFontSize = 8;
-    } else if (auto.autopilotSlot) {
-      autoStatus = '就绪';
+      autoHint = '托管中';
+      hintColor = '#7ef5ff';
+    } else if (auto.batteryState === 'manual') {
+      autoColor = '#ffd76a';
+      autoStroke = 0xffc857;
+      autoAlpha = 0.95;
+      autoFill = 0x2a220e;
+      autoHint = '接管中';
+      hintColor = '#ffd76a';
+    } else if (auto.batteryState === 'ready') {
       autoColor = '#8dffc4';
       autoStroke = 0x5cff9d;
       autoAlpha = 0.95;
       autoFill = 0x082018;
-      autoHint = '[E]';
+      autoHint = '就绪';
+      hintColor = '#8dffc4';
     }
     this.setText(this.aiAutoStatus, autoStatus);
     this.aiAutoStatus.setColor(autoColor);
-    if (this.aiAutoStatus.style.fontSize !== `${autoFontSize}px`) this.aiAutoStatus.setFontSize(autoFontSize);
+    if (this.aiAutoStatus.style.fontSize !== '8px') this.aiAutoStatus.setFontSize(8);
     this.aiAutoCircle.setFillStyle(autoFill, 0.94);
     this.aiAutoCircle.setStrokeStyle(2, autoStroke, autoAlpha);
     this.setText(this.aiAutoHint, autoHint);
+    this.aiAutoHint.setColor(hintColor);
 
     // boss bar / mini-boss bar
     if (s.miniBoss) {
@@ -1337,6 +1412,7 @@ export class HUDScene extends Phaser.Scene {
     this.actPayload = null;
     this.revivePayload = null;
     this.prefPayload = null;
+    this.shopPayload = null;
   }
 
   private onPerkChoices = (payload: PerkChoicePayload): void => {
@@ -1442,6 +1518,42 @@ export class HUDScene extends Phaser.Scene {
     this.ensureGameplayResumed();
   }
 
+  /* ---- v2.0 军功补给站 modal ---- */
+
+  private onShopOpen = (payload: ShopPayload): void => {
+    if (this.resultShown) return;
+    this.closeModal();
+    this.hideTransientOverlays();
+    this.modalKind = 'shop';
+    this.shopPayload = payload;
+    domUi.showShopModal(payload, (id) => this.buyShopItem(id), () => this.closeShop());
+  };
+
+  private renderShop(payload: ShopPayload): void {
+    this.shopPayload = payload;
+    domUi.showShopModal(payload, (id) => this.buyShopItem(id), () => this.closeShop());
+  }
+
+  private buyShopItem(id: string): void {
+    if (this.modalKind !== 'shop' || !this.shopPayload) return;
+    const offer = this.shopPayload.items.find((it) => it.id === id);
+    if (!offer || !offer.canBuy) return;
+    audio.playSfx('click');
+    const next = this.gs?.onShopBuy(id);
+    if (next) this.renderShop(next);
+  }
+
+  private closeShop(): void {
+    if (this.modalKind !== 'shop') return;
+    audio.playSfx('click');
+    this.closeModal();
+    if (this.gs) {
+      this.scene.resume('GameScene');
+      this.gs.onShopClosed();
+    }
+    this.ensureGameplayResumed();
+  }
+
   private chooseRevive(accept: boolean): void {
     if (this.modalKind !== 'revive') return;
     audio.playSfx('click');
@@ -1463,6 +1575,9 @@ export class HUDScene extends Phaser.Scene {
     } else if (this.modalKind === 'revive') {
       if (n === 1) this.chooseRevive(true);
       else if (n === 2) this.chooseRevive(false);
+    } else if (this.modalKind === 'shop' && this.shopPayload) {
+      const offer = this.shopPayload.items[n - 1];
+      if (offer) this.buyShopItem(offer.id);
     }
   }
 

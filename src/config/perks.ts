@@ -93,7 +93,7 @@ export const PERKS: PerkDef[] = [
   },
   {
     id: 'tactical_chip', name: '战术芯片优化', en: 'TACTICAL CHIP', glyph: '芯', tier: 'rare', maxStacks: 2,
-    desc: 'AI 托管时长 +25%，紧急规避扣时 -25%',
+    desc: 'AI 托管电量上限 +20%/层，紧急规避扣电 -25%/层（最低 1.5s）',
   },
   {
     id: 'bomb_overload', name: '炸弹超载', en: 'BOMB OVERLOAD', glyph: '炸', tier: 'common', maxStacks: 3,

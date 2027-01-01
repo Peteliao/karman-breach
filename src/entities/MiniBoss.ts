@@ -285,7 +285,7 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
       this.scene.fx.hitstop(30);
       this.scene.audio.playSfx('explosion');
       disablePooledBody(part.sprite);
-      this.scene.addScore(900, px, py, false);
+      this.scene.addScore(900, { useCombo: false, source: 'minibossPart' });
       this.scene.onMiniBossPartDestroyed(px, py);
       if (this.alivePartCount === 0) {
         this.scene.fx.popupText(this.x, this.y + 42, '装甲击穿 · 核心暴露!', '#ffe27a', 20);

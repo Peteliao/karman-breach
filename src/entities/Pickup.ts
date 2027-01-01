@@ -33,6 +33,10 @@ export interface PickupSpawnOptions {
   /** Upward launch speed (-140~-200 by default); positive skips the arc. */
   launchVy?: number;
   launchVx?: number;
+  /** v2.0: milestone command supply pod (slow descent, strong magnet, glow). */
+  commandPod?: boolean;
+  /** v2.0: this medal came from bullet-clear conversion (0.5× reward progress). */
+  fromBulletClear?: boolean;
 }
 
 export class Pickup extends Phaser.Physics.Arcade.Image {
@@ -46,9 +50,12 @@ export class Pickup extends Phaser.Physics.Arcade.Image {
   sway = 18;
   baseX = 0;
   seed = 0;
+  commandPod = false;
+  fromBulletClear = false;
   private vy = -170;
   private vx = 0;
   private cycleTimer = 0;
+  private podPulseTimer = 0;
 
   constructor(scene: GameScene, x: number, y: number) {
     super(scene, x, y, 'pickup_medal');
@@ -67,24 +74,28 @@ export class Pickup extends Phaser.Physics.Arcade.Image {
     this.age = 0;
     this.cycleTimer = Phaser.Math.FloatBetween(0, CRYSTAL_CYCLE_MS * 0.5);
     this.seed = opts.seed ?? Math.random() * 10;
-    this.sway = opts.sway ?? (kind === 'MEDAL' ? 14 : 12);
-    this.fallSpeed = opts.fallSpeed ?? (kind === 'MEDAL' ? 118 : 78);
+    this.commandPod = opts.commandPod === true;
+    this.fromBulletClear = opts.fromBulletClear === true;
+    this.podPulseTimer = 0;
+    this.sway = this.commandPod ? 0 : (opts.sway ?? (kind === 'MEDAL' ? 14 : 12));
+    this.fallSpeed = opts.fallSpeed ?? (this.commandPod ? 26 : kind === 'MEDAL' ? 118 : 78);
     this.colorIndex = opts.colorIndex ?? Phaser.Math.Between(0, 2);
-    this.vy = opts.launchVy ?? (-140 - Math.random() * 60);
-    this.vx = opts.launchVx ?? (Math.random() - 0.5) * 76;
+    this.vy = this.commandPod ? 0 : (opts.launchVy ?? (-140 - Math.random() * 60));
+    this.vx = this.commandPod ? 0 : (opts.launchVx ?? (Math.random() - 0.5) * 76);
 
     const texKey = kind === 'CRYSTAL_WEAPON' ? CRYSTAL_TEXTURES[this.colorIndex] : TEXTURE_BY_KIND[kind];
     this.setTexture(texKey);
     enablePooledBody(this, this.baseX, y);
     this.setDepth(DEPTH.PICKUP + (this.isSupport ? 1 : 0));
     this.setOrigin(0.5, 0.5);
-    this.setScale(kind === 'MEDAL' ? 0.86 : 1);
+    this.setScale(this.commandPod ? 1.34 : kind === 'MEDAL' ? 0.86 : 1);
     this.setAlpha(1);
-    this.setBlendMode(kind === 'MEDAL' || kind === 'REPAIR_KIT' || kind === 'LIFE_SHARD' ? Phaser.BlendModes.NORMAL : Phaser.BlendModes.ADD);
+    this.setBlendMode(this.commandPod || !(kind === 'MEDAL' || kind === 'REPAIR_KIT' || kind === 'LIFE_SHARD')
+      ? Phaser.BlendModes.ADD : Phaser.BlendModes.NORMAL);
     this.setRotation(0);
     const body = this.body as Phaser.Physics.Arcade.Body;
     body.setAllowGravity(false);
-    const radius = kind === 'MEDAL' ? 12 : kind === 'ONE_UP' ? 18 : 15;
+    const radius = this.commandPod ? 20 : kind === 'MEDAL' ? 12 : kind === 'ONE_UP' ? 18 : 15;
     setWorldCircleBody(this, radius);
     this.setVelocity(0, 0);
   }
@@ -95,7 +106,16 @@ export class Pickup extends Phaser.Physics.Arcade.Image {
     this.age += dt;
     const player = this.scene.player;
 
-    if (this.kind === 'CRYSTAL_WEAPON') {
+    if (this.commandPod) {
+      // v2.0 milestone command pod: slow glowing descent + periodic halo pulse.
+      this.podPulseTimer -= dt;
+      if (this.podPulseTimer <= 0) {
+        this.podPulseTimer = 0.7;
+        this.scene.fx.pulseRing(this.x, this.y, 0xffd76a, 0.14, 1.9, 520, 0.55);
+      }
+      this.setScale(1.3 + Math.sin(time * 0.006 + this.seed) * 0.1);
+      this.setRotation(Math.sin(this.age * 1.4 + this.seed) * 0.12);
+    } else if (this.kind === 'CRYSTAL_WEAPON') {
       this.cycleTimer += delta;
       if (this.cycleTimer >= CRYSTAL_CYCLE_MS) {
         this.cycleTimer -= CRYSTAL_CYCLE_MS;
@@ -125,14 +145,14 @@ export class Pickup extends Phaser.Physics.Arcade.Image {
       dist = Math.hypot(dx, dy);
     }
     const globalMagnet = this.scene.lootSystem?.isGlobalMagnet() ?? false;
-    const magnetRange = 110 * (this.scene.perks?.effects.magnetRangeMult ?? 1);
+    const magnetRange = this.commandPod ? 320 : 110 * (this.scene.perks?.effects.magnetRangeMult ?? 1);
     const magnet = dist < magnetRange || globalMagnet || (this.scene.isBombActive() && dist < 420);
     if (magnet && dist > 1) {
-      const pull = globalMagnet ? 660 : this.scene.isBombActive() ? 620 : 340;
+      const pull = this.commandPod ? 620 : globalMagnet ? 660 : this.scene.isBombActive() ? 620 : 340;
       this.x += (dx / dist) * pull * dt;
       this.y += (dy / dist) * pull * dt;
       this.baseX = this.x;
-    } else if (this.age < 0.48) {
+    } else if (!this.commandPod && this.age < 0.48) {
       // Slight upward parabolic toss before settling into a gentle drift
       this.y += this.vy * dt;
       this.vy += 520 * dt;
@@ -143,8 +163,10 @@ export class Pickup extends Phaser.Physics.Arcade.Image {
     }
 
     if (this.y > GAME_HEIGHT + 44) {
-      if (this.kind === 'MEDAL') this.scene.lootSystem?.onMedalMissed();
-      else this.scene.lootSystem?.onItemMissed(this.kind);
+      if (!this.commandPod) {
+        if (this.kind === 'MEDAL') this.scene.lootSystem?.onMedalMissed();
+        else this.scene.lootSystem?.onItemMissed(this.kind);
+      }
       disablePooledBody(this);
     }
   }

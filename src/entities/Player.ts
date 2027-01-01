@@ -314,6 +314,20 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     return 'switch';
   }
 
+  /** v2.0: direct awaken gauge charge (shop "满级可选 觉醒充能 +1"). */
+  addAwakenCharge(amount = 1): 'charge' | 'awaken' | 'max' {
+    if (this.awakenTier >= AWAKEN_MAX_TIER) return 'max';
+    this.awakenCharge += Math.max(1, amount);
+    const need = AWAKEN_NEED[this.awakenTier];
+    if (this.awakenCharge >= need) {
+      this.awakenCharge = 0;
+      this.awakenTier += 1;
+      this.scene.weaponVisuals?.onAwaken(this.x, this.y, this.awakenTier);
+      return 'awaken';
+    }
+    return 'charge';
+  }
+
   energyBoost(now: number): boolean {
     const mult = (this.scene.perks?.effects.overdriveDurationMult ?? 1)
       * this.scene.aiDirector.modifiers.buffDurationMult;

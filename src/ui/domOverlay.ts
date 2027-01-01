@@ -17,7 +17,7 @@
  * that was just rendered underneath. `hideAll()` still wipes every layer on
  * scene shutdown / restart.
  */
-import type { ActChoicePayload, PerkChoicePayload, PreferencePromptPayload, ResultData, RevivePromptPayload } from '../uiTypes';
+import type { ActChoicePayload, PerkChoicePayload, PreferencePromptPayload, ResultData, RevivePromptPayload, ShopPayload } from '../uiTypes';
 import { APP_VERSION } from '../constants';
 import { PERK_TIER_COLOR } from '../config/perks';
 import type { PerkChoice } from '../systems/PerkSystem';
@@ -429,6 +429,43 @@ export function showPreferenceModal(payload: PreferencePromptPayload, onPick: (c
   bindAction(node, '[data-pref="lower"]', () => onPick('lower'));
   bindAction(node, '[data-pref="maintain"]', () => onPick('maintain'));
   bindAction(node, '[data-pref="raise"]', () => onPick('raise'));
+}
+
+/**
+ * v2.0 军功补给站 (Requisition Shop): 5 compact exchange cards + prominent
+ * skip/continue button. Purchases never lower run.score — REQ is independent.
+ */
+export function showShopModal(
+  payload: ShopPayload,
+  onBuy: (id: string) => void,
+  onClose: () => void,
+): void {
+  const node = layer('modal');
+  const cards = payload.items.map((it, i) => `
+      <button type="button" class="kb-shop-slot${it.canBuy ? '' : ' is-disabled'}" data-shop="${it.id}"${it.canBuy ? '' : ' disabled'}>
+        <span class="kb-shop-glyph">${it.glyph}</span>
+        <span class="kb-shop-name">${it.name}</span>
+        <span class="kb-shop-desc">${it.desc}</span>
+        <span class="kb-shop-meta">${it.limitLabel} · 已购 ${it.count}</span>
+        <span class="kb-shop-cost">${it.cost} REQ</span>
+        <span class="kb-shop-reason">${it.canBuy ? '点击兑换' : it.reason}</span>
+        <span class="kb-shop-key">[${i + 1}]</span>
+      </button>`).join('');
+  node.innerHTML = `
+    <div class="kb-modal-card kb-shop-card">
+      <div class="kb-modal-top-bar gold"></div>
+      <h2 class="kb-modal-title gold">军功补给站 · REQUISITION</h2>
+      <p class="kb-modal-sub">ACT ${payload.actNumber} 中 Boss 击破 · 未花费军功 <b class="kb-shop-req">${payload.reqPoints} REQ</b> · 守财加成 +${payload.hoardPct}%（每 10 REQ +2% · 封顶 20%）</p>
+      <div class="kb-shop-grid">${cards}</div>
+      <div class="kb-shop-actions">
+        <button type="button" class="kb-btn kb-btn-primary accent-gold" data-act="shop-continue">跳过 / 继续</button>
+      </div>
+      <div class="kb-modal-foot">兑换仅消耗独立军功 REQ，不扣除排行榜总分 · 支援信标下一幕开场 3 秒后抵达</div>
+    </div>`;
+  for (const it of payload.items) {
+    if (it.canBuy) bindAction(node, `[data-shop="${it.id}"]`, () => onBuy(it.id));
+  }
+  bindAction(node, '[data-act="shop-continue"]', onClose);
 }
 
 /** Closes the perk / act / revive modal (never the result or pause layers). */

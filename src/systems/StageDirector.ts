@@ -270,12 +270,17 @@ export class StageDirector {
     if (blitzCount >= 2) add(this.randInt(108000, 128000), 'blitz');
 
     // ---- Bounty ships: 1~2 per act, overtime always includes an obsidian ship ----
-    const bountyCount = ot > 0 || this.rng() < 0.55 ? 2 : 1;
+    // v2.0: S/SS rank + high REQ hoarding nudge bounty frequency; SS raises obsidian odds.
+    const bountyBonus = this.scene.aiDirector.bountyRateBonus();
+    const obsidianBonus = this.scene.aiDirector.obsidianRateBonus();
+    const bountyCount = ot > 0 || this.rng() < Math.min(0.95, 0.55 + bountyBonus) ? 2 : 1;
     const t1 = this.randInt(34000, 62000);
     add(t1, 'bounty', { bounty: ot > 0 && this.rng() < 0.5 ? 'obsidian' : 'gold' });
     if (bountyCount >= 2) {
       const t2 = this.randInt(76000, 118000);
-      add(t2, 'bounty', { bounty: ot > 0 ? 'obsidian' : (this.rng() < 0.25 ? 'obsidian' : 'gold') });
+      add(t2, 'bounty', {
+        bounty: ot > 0 ? 'obsidian' : (this.rng() < Math.min(0.85, 0.25 + obsidianBonus) ? 'obsidian' : 'gold'),
+      });
     }
     add(70000, 'supply');
 

@@ -2,6 +2,7 @@ import type { GameMode } from './systems/Storage';
 import type { FlowPhase } from './systems/AIDirector';
 import type { ActPhaseId } from './config/runModes';
 import type { PerkChoice } from './systems/PerkSystem';
+import type { ScoreRank, ShopItemId } from './systems/AIDirector';
 
 export interface BossHudState {
   name: string;
@@ -88,6 +89,43 @@ export interface PreferencePromptPayload {
 
 export type DifficultyStance = 'lower' | 'maintain' | 'raise';
 
+export interface ShopItemOffer {
+  id: ShopItemId;
+  name: string;
+  en: string;
+  glyph: string;
+  desc: string;
+  cost: number;
+  canBuy: boolean;
+  reason: string;
+  count: number;
+  limitLabel: string;
+}
+
+export interface ShopPayload {
+  actNumber: number;
+  overtimeLevel: number;
+  reqPoints: number;
+  reqRemainder: number;
+  hoardPct: number;
+  score: number;
+  items: ShopItemOffer[];
+}
+
+export interface ScoreRewardHudState {
+  rank: ScoreRank;
+  normPerMin: number;
+  reqPoints: number;
+  reqRemainder: number;
+  hoardPct: number;
+  milestoneIndex: number;
+  milestoneProgress: number;
+  milestoneNext: number;
+  batteryChargeFraction: number;
+}
+
+export type BatteryHudState = 'ready' | 'active' | 'manual' | 'insufficient';
+
 export interface HudState {
   mode: GameMode;
   score: number;
@@ -138,7 +176,16 @@ export interface HudState {
     autopilotManual: boolean;
     autopilotQuotaLeft: number;
     autopilotQuotaTotal: number;
+    /** v2.0 tactical battery pool (ms) + charge progress + state machine label. */
+    batteryMs: number;
+    batteryMaxMs: number;
+    batteryChargeStep: number;
+    batteryChargeProgress: number;
+    batteryChargeFraction: number;
+    batteryState: BatteryHudState;
   };
+  /** v2.0 SCORE-driven reward readouts (milestone bar / rank badge / REQ). */
+  scoreRewards: ScoreRewardHudState;
 }
 
 export interface BannerPayload {

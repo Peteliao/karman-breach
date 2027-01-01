@@ -1,5 +1,5 @@
 /** Shown on the title screen and pause menu so players can confirm the live build. Keep in sync with package.json. */
-export const APP_VERSION = '1.9.5';
+export const APP_VERSION = '2.0.0';
 
 export const GAME_WIDTH = 540;
 /**
@@ -104,6 +104,8 @@ export const EVENTS = {
   REVIVE_PROMPT: 'kb:revive-prompt',
   /** V2 #8: per-act manual difficulty stance prompt. */
   PREFERENCE_PROMPT: 'kb:preference-prompt',
+  /** v2.0: requisition shop modal opened after mini-boss rest flow. */
+  SHOP_OPEN: 'kb:shop-open',
 } as const;
 
 export const STORAGE_KEY = 'karman-breach-save-v1';

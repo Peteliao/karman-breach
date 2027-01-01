@@ -29,6 +29,99 @@ export type LootKind =
   | 'MAGNET'
   | 'CHRONO_CHIP';
 
+/* ================================================================ */
+/*  v2.0 SCORE 驱动奖励与 AI 导演双向联动系统                        */
+/* ================================================================ */
+
+export type ScoreRank = 'C' | 'B' | 'A' | 'S' | 'SS';
+export type MilestoneReward = LootKind | 'BATTERY_2S';
+export type ShopItemId = 'battery' | 'shield' | 'bomb' | 'shard' | 'support';
+export type ShopSupportKind = 'SUPPORT_WINGMAN' | 'SUPPORT_AIRSTRIKE' | 'SUPPORT_ORBITAL';
+
+export interface BatterySpec {
+  /** Opening battery charge (ms). HARD starts at 0 so the player must earn it. */
+  startMs: number;
+  /** Base ceiling before perk bonuses (ms). */
+  maxMs: number;
+  /** normScore required for the first +1s charge increment. */
+  baseCost: number;
+  /** Each subsequent +1s increment cost multiplies by this factor. */
+  growth: number;
+}
+
+/** Track A: credit-charged tactical battery pool per difficulty. */
+export const AUTOPILOT_BATTERY_SPECS: Record<DifficultyMode, BatterySpec> = {
+  easy: { startMs: 6000, maxMs: 18000, baseCost: 6000, growth: 1.12 },
+  normal: { startMs: 3000, maxMs: 13000, baseCost: 10000, growth: 1.18 },
+  hard: { startMs: 0, maxMs: 8000, baseCost: 16000, growth: 1.25 },
+};
+
+/** Track B: milestone base thresholds per difficulty (growth 1.48^n). */
+export const MILESTONE_BASE_SCORE: Record<DifficultyMode, number> = {
+  easy: 15000,
+  normal: 22000,
+  hard: 30000,
+};
+export const MILESTONE_GROWTH = 1.48;
+
+/** Track C: every 2,000 normScore converts to 1 REQ requisition point. */
+export const REQ_SCORE_UNIT = 2000;
+
+/** Rank thresholds at NORMAL baseline (EASY ×0.75, HARD ×1.25). */
+export const SCORE_RANK_BASE = { B: 12000, A: 24000, S: 42000, SS: 65000 } as const;
+export const SCORE_RANK_DIFF_MULT: Record<DifficultyMode, number> = { easy: 0.75, normal: 1, hard: 1.25 };
+/** Rolling window: 15 buckets × 2s = 30s of normScore history. */
+export const SCORE_WINDOW_BUCKETS = 15;
+export const SCORE_BUCKET_MS = 2000;
+
+export interface ShopItemDef {
+  id: ShopItemId;
+  name: string;
+  en: string;
+  glyph: string;
+  base: number;
+  growth: number;
+}
+
+export const SHOP_ITEM_DEFS: Record<ShopItemId, ShopItemDef> = {
+  battery: { id: 'battery', name: 'AI AUTO 电量 +3s', en: 'BATTERY', glyph: '⚡', base: 12, growth: 1.45 },
+  shield: { id: 'shield', name: '能量护盾 ×1', en: 'SHIELD', glyph: '⬡', base: 16, growth: 1.50 },
+  bomb: { id: 'bomb', name: '炸弹 +1 BOMB', en: 'BOMB', glyph: '✹', base: 18, growth: 1.45 },
+  shard: { id: 'shard', name: '残机碎片 1/3', en: 'LIFE SHARD', glyph: '✦', base: 28, growth: 1.60 },
+  support: { id: 'support', name: '支援信标', en: 'SUPPORT BEACON', glyph: '✈', base: 22, growth: 1.40 },
+};
+export const SHOP_ITEM_ORDER: ShopItemId[] = ['battery', 'shield', 'bomb', 'shard', 'support'];
+export const SHOP_BATTERY_GRANT_MS = 3000;
+
+export interface ShopPurchaseRecord {
+  count: number;
+  lastAct: number;
+}
+export type ShopPurchaseMap = Record<ShopItemId, ShopPurchaseRecord>;
+
+export interface MilestoneCtx {
+  lives: number;
+  maxLives: number;
+  shield: number;
+  bombs: number;
+  weaponLevel: number;
+  expectedWeaponLevel: number;
+  awakenTier: number;
+  copilotActive: boolean;
+  supportActive: boolean;
+  lowLife: boolean;
+}
+
+function makeShopPurchases(): ShopPurchaseMap {
+  return {
+    battery: { count: 0, lastAct: 0 },
+    shield: { count: 0, lastAct: 0 },
+    bomb: { count: 0, lastAct: 0 },
+    shard: { count: 0, lastAct: 0 },
+    support: { count: 0, lastAct: 0 },
+  };
+}
+
 export interface DifficultySpec {
   id: DifficultyMode;
   label: string;
@@ -283,6 +376,16 @@ export interface DirectorDebugState {
   evoRushMult: number;
   evoLastCounter: string;
   lockOn: boolean;
+  /** v2.0 SCORE 奖励系统调试（F9） */
+  scoreRank: ScoreRank;
+  normPerMin: number;
+  reqPoints: number;
+  hoardPct: number;
+  batteryMs: number;
+  batteryMaxMs: number;
+  milestoneIndex: number;
+  milestoneProgress: number;
+  nextMilestone: number;
   logs: string[];
 }
 
@@ -312,6 +415,20 @@ export interface DirectorSnapshot {
   ttkIntegral?: number;
   /** 整轮战役已通关关卡累计幕数，用于跨关配额递进 */
   clearedStageActs?: number;
+  /* ---- v2.0 SCORE reward economy (all optional for legacy checkpoints) ---- */
+  aiBatteryMs?: number;
+  batteryChargeStep?: number;
+  batteryChargeProgress?: number;
+  reqPoints?: number;
+  reqRemainder?: number;
+  reqPurchases?: Partial<Record<ShopItemId, { count?: number; lastAct?: number }>>;
+  milestoneIndex?: number;
+  milestoneProgress?: number;
+  scoreRank?: ScoreRank;
+  rollingBuckets?: number[];
+  rollingBucketPos?: number;
+  rollingBucketMs?: number;
+  pendingShopSupport?: ShopSupportKind | '';
 }
 
 /** Fair global active enemy bullet soft caps by difficulty (v1.9 recalibrated). */
@@ -724,6 +841,8 @@ export class AIDirector {
     t3Cap: 2, tactic: 'NONE', tacticLabel: '',
     evoLevel: 0, evoLabel: 'EVO 0', evoHpMult: 1, evoEliteShieldChance: 0, evoRushMult: 1,
     evoLastCounter: '', lockOn: false,
+    scoreRank: 'C', normPerMin: 0, reqPoints: 0, hoardPct: 0,
+    batteryMs: 0, batteryMaxMs: 13000, milestoneIndex: 0, milestoneProgress: 0, nextMilestone: 22000,
     logs: ['', '', ''],
   };
   private categories: Record<CategoryKey, CategoryState> = {
@@ -764,6 +883,39 @@ export class AIDirector {
   private lockOnY = 0;
   private lockOnRushPending = false;
   lockOnTriggerCount = 0;
+
+  /* ================================================================ */
+  /*  v2.0 SCORE 驱动奖励状态（全部原始数值，零每帧分配）              */
+  /* ================================================================ */
+  /** Persistent tactical battery pool (ms) — cross-act / cross-stage. */
+  aiBatteryMs = 0;
+  /** Number of +1s charge increments already bought with normScore this run. */
+  batteryChargeStep = 0;
+  /** normScore progress toward the next +1s battery increment. */
+  batteryChargeProgress = 0;
+  /** Unspent requisition points (military merit). */
+  reqPoints = 0;
+  /** Fractional normScore remainder toward the next REQ (0..1999.999). */
+  reqRemainder = 0;
+  /** Per-item purchase history for exponential pricing + per-act limits. */
+  readonly reqPurchases: ShopPurchaseMap = makeShopPurchases();
+  /** Completed milestones count (0-based exponent in 1.48^n). */
+  milestoneIndex = 0;
+  /** normScore accumulated toward the next milestone. */
+  milestoneProgress = 0;
+  /** Live C/B/A/S/SS rank derived from the 30s rolling normScore window. */
+  scoreRank: ScoreRank = 'C';
+  /** Rolling 15 × 2s normScore buckets (fixed allocation). */
+  readonly rollingBuckets = new Float64Array(SCORE_WINDOW_BUCKETS);
+  private rollingBucketPos = 0;
+  private rollingBucketMs = 0;
+  normScorePerMin = 0;
+  /** Support beacon bought in the shop, delivered 3s after the next act opens. */
+  pendingShopSupport: ShopSupportKind | '' = '';
+  /** Milestone numbers crossed in the current intake (consumed by GameScene airdrops). */
+  private milestoneQueue: number[] = [];
+  /** Perk-driven battery ceiling multiplier (tactical_chip: +20% per stack). */
+  private batteryMaxMult = 1;
 
   constructor() {
     this.profile = this.loadProfile();
@@ -950,6 +1102,306 @@ export class AIDirector {
     this.lockOnTriggerCount = 0;
   }
 
+  /* ================================================================ */
+  /*  v2.0 SCORE 驱动奖励系统：电池池 / 军功 / 里程碑 / 评级 / 补给站  */
+  /* ================================================================ */
+
+  get batterySpec(): BatterySpec {
+    return AUTOPILOT_BATTERY_SPECS[this.spec.id];
+  }
+
+  /** Current battery ceiling = difficulty base × tactical_chip perk mult. */
+  get maxBatteryMs(): number {
+    return this.batterySpec.maxMs * this.batteryMaxMult;
+  }
+
+  /** Called by GameScene whenever the tactical_chip perk stacks change / load. */
+  setBatteryMaxMult(mult: number): void {
+    const m = Number.isFinite(mult) ? clamp(mult, 1, 3) : 1;
+    this.batteryMaxMult = m;
+    if (this.aiBatteryMs > this.maxBatteryMs) this.aiBatteryMs = this.maxBatteryMs;
+  }
+
+  /** Unspent REQ hoard bonus to score: +2% per full 10 REQ, hard-capped +20%. */
+  get hoardBonusPct(): number {
+    return Math.min(20, Math.floor(Math.max(0, this.reqPoints) / 10) * 2);
+  }
+
+  get hoardBonusMult(): number {
+    return 1 + this.hoardBonusPct / 100;
+  }
+
+  /** Battery charge efficiency bonus granted by the live score rank. */
+  get rankChargeMult(): number {
+    return this.scoreRank === 'SS' ? 1.30 : this.scoreRank === 'S' ? 1.20 : this.scoreRank === 'A' ? 1.10 : 1;
+  }
+
+  /** normScore cost of the next +1s battery increment (increments ×growth each step). */
+  nextBatteryChargeCost(): number {
+    const bs = this.batterySpec;
+    return bs.baseCost * Math.pow(bs.growth, this.batteryChargeStep);
+  }
+
+  get batteryChargeFraction(): number {
+    const cost = this.nextBatteryChargeCost();
+    return cost > 0 ? clamp(this.batteryChargeProgress / cost, 0, 1) : 0;
+  }
+
+  /** Milestone threshold for the NEXT award: round(base × 1.48^milestoneIndex). */
+  nextMilestoneThreshold(): number {
+    return Math.round(MILESTONE_BASE_SCORE[this.spec.id] * Math.pow(MILESTONE_GROWTH, this.milestoneIndex));
+  }
+
+  /** Bonus bounty-ship rate from live rank (S +12% / SS +25%) + high REQ hoarding. */
+  bountyRateBonus(): number {
+    let b = 0;
+    if (this.scoreRank === 'S') b += 0.12;
+    else if (this.scoreRank === 'SS') b += 0.25;
+    b += Math.min(0.10, Math.floor(Math.max(0, this.reqPoints) / 20) * 0.01);
+    return b;
+  }
+
+  /** SS rank additionally raises the obsidian bounty-ship rate by +25%. */
+  obsidianRateBonus(): number {
+    return this.scoreRank === 'SS' ? 0.25 : 0;
+  }
+
+  /** New run: reset the whole score-driven economy to difficulty defaults. */
+  private resetScoreRewards(): void {
+    this.batteryMaxMult = 1;
+    this.aiBatteryMs = this.batterySpec.startMs;
+    this.batteryChargeStep = 0;
+    this.batteryChargeProgress = 0;
+    this.reqPoints = 0;
+    this.reqRemainder = 0;
+    for (let i = 0; i < SHOP_ITEM_ORDER.length; i++) {
+      const rec = this.reqPurchases[SHOP_ITEM_ORDER[i]];
+      rec.count = 0;
+      rec.lastAct = 0;
+    }
+    this.milestoneIndex = 0;
+    this.milestoneProgress = 0;
+    this.scoreRank = 'C';
+    this.normScorePerMin = 0;
+    this.rollingBuckets.fill(0);
+    this.rollingBucketPos = 0;
+    this.rollingBucketMs = 0;
+    this.pendingShopSupport = '';
+    this.milestoneQueue.length = 0;
+  }
+
+  /** Recompute normScorePerMin + C/B/A/S/SS rank from the 30s rolling buckets. */
+  private recomputeScoreRank(): void {
+    let sum = 0;
+    for (let i = 0; i < SCORE_WINDOW_BUCKETS; i++) {
+      const v = this.rollingBuckets[i];
+      if (Number.isFinite(v) && v > 0) sum += v;
+    }
+    this.normScorePerMin = sum * (60000 / (SCORE_WINDOW_BUCKETS * SCORE_BUCKET_MS));
+    const m = SCORE_RANK_DIFF_MULT[this.spec.id];
+    const perMin = this.normScorePerMin;
+    this.scoreRank = perMin >= SCORE_RANK_BASE.SS * m ? 'SS'
+      : perMin >= SCORE_RANK_BASE.S * m ? 'S'
+        : perMin >= SCORE_RANK_BASE.A * m ? 'A'
+          : perMin >= SCORE_RANK_BASE.B * m ? 'B'
+            : 'C';
+  }
+
+  /**
+   * Central reward intake fed by GameScene.addScore with normalized score.
+   * NEVER called for autopilot-generated score. Returns how many milestones
+   * were crossed (GameScene spawns one airdrop per hit, never pausing combat).
+   */
+  applyNormScore(norm: number): number {
+    if (!Number.isFinite(norm) || norm <= 0) return 0;
+    // Track C: 2,000 normScore → 1 REQ (fractional remainder preserved).
+    this.reqRemainder += norm;
+    while (this.reqRemainder >= REQ_SCORE_UNIT) {
+      this.reqRemainder -= REQ_SCORE_UNIT;
+      this.reqPoints += 1;
+    }
+    // Track A: charge the battery pool (rank boosts charge efficiency).
+    this.batteryChargeProgress += norm * this.rankChargeMult;
+    let guard = 0;
+    while (this.aiBatteryMs < this.maxBatteryMs && guard < 64) {
+      const cost = this.nextBatteryChargeCost();
+      if (this.batteryChargeProgress < cost) break;
+      this.batteryChargeProgress -= cost;
+      this.batteryChargeStep += 1;
+      this.aiBatteryMs = Math.min(this.maxBatteryMs, this.aiBatteryMs + 1000);
+      guard += 1;
+    }
+    // While full, never bank more than one pending increment (anti-hoard).
+    if (this.aiBatteryMs >= this.maxBatteryMs) {
+      const cap = this.nextBatteryChargeCost();
+      if (this.batteryChargeProgress > cap) this.batteryChargeProgress = cap;
+    }
+    // Track B: milestones (1.48^n). Multiple level-ups resolve in one intake.
+    let hits = 0;
+    this.milestoneProgress += norm;
+    let threshold = this.nextMilestoneThreshold();
+    while (this.milestoneProgress >= threshold && hits < 8) {
+      this.milestoneProgress -= threshold;
+      this.milestoneIndex += 1;
+      hits += 1;
+      this.milestoneQueue.push(this.milestoneIndex);
+      this.pushLog(`[积分里程碑 #${this.milestoneIndex} 达成 → 指挥部嘉奖空投]`);
+      threshold = this.nextMilestoneThreshold();
+    }
+    // Rank rolling window (frozen while autopilot drives — intake is skipped then).
+    this.rollingBuckets[this.rollingBucketPos] += norm;
+    const prevRank = this.scoreRank;
+    this.recomputeScoreRank();
+    if (this.scoreRank !== prevRank) this.recomputeModifiers();
+    return hits;
+  }
+
+  /** Advance the rolling rank window clock (called only when not paused / not autopilot). */
+  advanceScoreWindow(deltaMs: number): void {
+    if (!Number.isFinite(deltaMs) || deltaMs <= 0) return;
+    this.rollingBucketMs += deltaMs;
+    let guard = 0;
+    while (this.rollingBucketMs >= SCORE_BUCKET_MS && guard < 4) {
+      this.rollingBucketMs -= SCORE_BUCKET_MS;
+      this.rollingBucketPos = (this.rollingBucketPos + 1) % SCORE_WINDOW_BUCKETS;
+      this.rollingBuckets[this.rollingBucketPos] = 0;
+      const prevRank = this.scoreRank;
+      this.recomputeScoreRank();
+      if (this.scoreRank !== prevRank) this.recomputeModifiers();
+      guard += 1;
+    }
+  }
+
+  /**
+   * Inject battery charge (chip pickup / milestone / shop). Returns overflow ms
+   * beyond the current ceiling (GameScene converts overflow to score + bomb).
+   */
+  injectBattery(ms: number): number {
+    if (!Number.isFinite(ms) || ms <= 0) return 0;
+    const max = this.maxBatteryMs;
+    const cur = clamp(this.aiBatteryMs, 0, max);
+    const next = Math.min(max, cur + ms);
+    const added = Math.max(0, next - cur);
+    this.aiBatteryMs = next;
+    return Math.max(0, ms - added);
+  }
+
+  /** Consume the oldest crossed milestone number for airdrop selection. */
+  shiftMilestoneNumber(): number {
+    const n = this.milestoneQueue.length > 0 ? this.milestoneQueue.shift() : undefined;
+    return n ?? this.milestoneIndex;
+  }
+
+  /** AI Director milestone smart pick (independent from the normal loot budget). */
+  pickMilestoneReward(ctx: MilestoneCtx, numOverride?: number): MilestoneReward {
+    const num = numOverride ?? this.milestoneIndex;
+    const diff = this.spec.id;
+    // Classic arcade EXTEND: every 3rd milestone guarantees a life shard / 1UP.
+    if (num > 0 && num % 3 === 0) {
+      if ((num === 6 || num === 9) && diff !== 'hard' && ctx.lowLife && ctx.lives <= 2 && this.oneUpQuotaLeft > 0) {
+        return 'ONE_UP';
+      }
+      return 'LIFE_SHARD';
+    }
+    if (ctx.lowLife && ctx.shield <= 0) {
+      return ctx.shield >= 2 ? 'REPAIR_KIT' : 'SHIELD';
+    }
+    if (ctx.bombs <= 1) return 'BOMB_CELL';
+    if (ctx.weaponLevel < ctx.expectedWeaponLevel) {
+      if (ctx.weaponLevel >= 6 || ctx.awakenTier >= 3) return 'OVERDRIVE';
+      return 'CRYSTAL_WEAPON';
+    }
+    const highRank = this.scoreRank === 'A' || this.scoreRank === 'S' || this.scoreRank === 'SS';
+    if (highRank && !ctx.lowLife) {
+      // S/SS bias toward copilot / orbital / awaken charge.
+      if (this.scoreRank === 'S' || this.scoreRank === 'SS') {
+        if (ctx.weaponLevel >= 6 && ctx.awakenTier < 3 && this.rng() < 0.4) return 'CRYSTAL_WEAPON';
+        if (!ctx.copilotActive) return 'AI_COPILOT';
+        if (this.rng() < 0.6) return 'SUPPORT_ORBITAL';
+        return this.rng() < 0.7 ? 'SUPPORT_AIRSTRIKE' : 'BATTERY_2S';
+      }
+      if (!ctx.copilotActive) return 'AI_COPILOT';
+      if (!ctx.supportActive) return this.rng() < 0.55 ? 'SUPPORT_AIRSTRIKE' : 'SUPPORT_ORBITAL';
+      return this.rng() < 0.5 ? 'SUPPORT_ORBITAL' : 'BATTERY_2S';
+    }
+    if (ctx.lowLife && ctx.lives < ctx.maxLives) return 'REPAIR_KIT';
+    if (ctx.weaponLevel < 6) return 'CRYSTAL_WEAPON';
+    if (ctx.bombs < 5) return 'BOMB_CELL';
+    if (ctx.shield < 2) return 'SHIELD';
+    return 'BATTERY_2S';
+  }
+
+  /* ---- Track C: requisition shop ---- */
+
+  private shopActIndex(): number {
+    return Math.max(1, this.clearedStageActs + this.actNumber);
+  }
+
+  shopCost(id: ShopItemId): number {
+    const def = SHOP_ITEM_DEFS[id];
+    if (!def) return 0;
+    const rec = this.reqPurchases[id];
+    return Math.round(def.base * Math.pow(def.growth, rec ? rec.count : 0));
+  }
+
+  /** Purchase cadence limit in acts (0 = unlimited). */
+  shopLimitInterval(id: ShopItemId): number {
+    if (id === 'shield') return this.spec.id === 'hard' ? 2 : 1;
+    if (id === 'bomb') return 1;
+    if (id === 'shard') return 2;
+    if (id === 'support') return 1;
+    return 0;
+  }
+
+  shopLimitLabel(id: ShopItemId): string {
+    if (id === 'battery') return '不限购';
+    if (id === 'shield') return this.spec.id === 'hard' ? '每 2 幕限 1' : '每幕限 1';
+    if (id === 'shard') return '每 2 幕限 1';
+    return '每幕限 1';
+  }
+
+  shopLimitBlocked(id: ShopItemId): boolean {
+    const interval = this.shopLimitInterval(id);
+    if (interval <= 0) return false;
+    const rec = this.reqPurchases[id];
+    if (!rec || rec.lastAct <= 0) return false;
+    return this.shopActIndex() - rec.lastAct < interval;
+  }
+
+  peekNextSupportKind(): ShopSupportKind {
+    const i = this.reqPurchases.support.count % 3;
+    return i === 0 ? 'SUPPORT_WINGMAN' : i === 1 ? 'SUPPORT_AIRSTRIKE' : 'SUPPORT_ORBITAL';
+  }
+
+  /** Deducts REQ + updates exponential price count + act limit + decision log. */
+  purchaseShopItem(id: ShopItemId): boolean {
+    const def = SHOP_ITEM_DEFS[id];
+    if (!def) return false;
+    if (this.shopLimitBlocked(id)) return false;
+    const cost = this.shopCost(id);
+    if (this.reqPoints < cost) return false;
+    const supportNext = id === 'support' ? this.peekNextSupportKind() : '';
+    this.reqPoints -= cost;
+    const rec = this.reqPurchases[id];
+    rec.count += 1;
+    rec.lastAct = this.shopActIndex();
+    if (id === 'support') this.pendingShopSupport = supportNext;
+    // Defensive purchases nudge the sustain statistics (no extra sustain pity).
+    if (id === 'shield' || id === 'bomb') {
+      this.sinceSustainMs = 0;
+      this.budget = Math.max(0, this.budget - 10);
+    }
+    this.pushLog(`[军功补给站兑换 ${def.name} · -${cost} REQ · 余 ${this.reqPoints}]`);
+    return true;
+  }
+
+  /** Called at next-act start to deliver a purchased support beacon. */
+  consumePendingShopSupport(): ShopSupportKind | '' {
+    const s = this.pendingShopSupport;
+    this.pendingShopSupport = '';
+    return s;
+  }
+
   /** 玩家在强化三选一中选下 1 张卡 → 敌军立即同步反制进化。 */
   onPerkPicked(perkId: PerkId, label: string): void {
     const gain = this.spec.id === 'hard' ? 1.25 : 1;
@@ -1069,6 +1521,8 @@ export class AIDirector {
     this.setDifficulty(opts.difficulty);
     // v1.9: 新一局清零 EVO 进化与 LOCK_ON 点名状态（同局跨关累计）。
     this.resetEvo();
+    // v2.0: 新一局清零积分奖励经济（电池池 / 军功 / 里程碑 / 评级窗口）。
+    this.resetScoreRewards();
 
     // 清零单例 telemetry 全部单局累计字段，杜绝重试/第2局污染
     const t = this.telemetry;
@@ -1384,6 +1838,8 @@ export class AIDirector {
     this.actsCompleted = this.actNumber - 1;
     this.pendingOneUps = 0;
     this.pendingAutopilot = 0;
+    // v2.0: 新幕适度回落一半充能递增阶数（严禁被动自动回电）。
+    this.batteryChargeStep = Math.floor(this.batteryChargeStep * 0.5);
     // 注：每幕开始前 startMiniBoss() 已执行 clearRemainingEnemies() 清空杂兵
     this.t3Active = 0;
     this.consumePendingBias('nextAct');
@@ -1872,7 +2328,9 @@ export class AIDirector {
     // V3: high-control / stomp read (waves wiped far below target TTK) actively
     // raises pressure and StageDirector shrinks breathing gaps with it.
     const stompTerm = this.stompScore * 0.16;
-    const raw = spec.baseAggression + historyTerm + biasTerm + prefTerm + skillTerm + streakTerm + bossTerm + stompTerm;
+    // v2.0: SS rank slightly lifts elite pressure (high score = hunted by enemies).
+    const rankTerm = this.scoreRank === 'SS' ? 0.04 : 0;
+    const raw = spec.baseAggression + historyTerm + biasTerm + prefTerm + skillTerm + streakTerm + bossTerm + stompTerm + rankTerm;
     return clamp(raw, spec.clampMin, spec.clampMax);
   }
 
@@ -1953,12 +2411,14 @@ export class AIDirector {
     const powerK = Math.pow(clamp(this.playerPowerEstimate, 0.35, 24), 0.72);
     m.enemyHpMult = clamp(
       base.enemyHp * powerK * (1 + 0.04 * ot) * biasStrength
-        * (1 + this.ttkPiTerm) * (0.92 + 0.08 * this.intensity) * this.evoHpMult,
+        * (1 + this.ttkPiTerm) * (0.92 + 0.08 * this.intensity) * this.evoHpMult
+        * (this.scoreRank === 'SS' ? 1.02 : 1),
       spec.hpClamp[0],
       spec.hpClamp[1],
     );
     m.eliteChance = clamp(
-      base.eliteChance * (0.7 + 0.45 * this.intensity) + (this.elitePressure ? 0.14 : 0) + 0.04 * ot + 0.03 * this.evoLevel,
+      base.eliteChance * (0.7 + 0.45 * this.intensity) + (this.elitePressure ? 0.14 : 0) + 0.04 * ot + 0.03 * this.evoLevel
+        + (this.scoreRank === 'SS' ? 0.03 : 0),
       0,
       0.48,
     );
@@ -2163,6 +2623,11 @@ export class AIDirector {
     } else if (this.actBiasChoice === 'lower') {
       t2 *= 0.5;
       t3 *= 0.4;
+    }
+    // v2.0: SS rank is "hunted by enemies" — slightly higher reinforced-tier odds.
+    if (this.scoreRank === 'SS') {
+      t2 += 0.04;
+      t3 += 0.02;
     }
     t2 = clamp(t2, 0, 0.75);
     t3 = clamp(t3, 0, 0.35);
@@ -2560,7 +3025,32 @@ export class AIDirector {
       categories,
       ttkIntegral: this.ttkIntegral,
       clearedStageActs: this.clearedStageActs,
+      // v2.0 SCORE reward economy (sanitized so checkpoints never contain NaN)
+      aiBatteryMs: this.finiteNum(this.aiBatteryMs, 0),
+      batteryChargeStep: Math.max(0, Math.floor(this.finiteNum(this.batteryChargeStep, 0))),
+      batteryChargeProgress: Math.max(0, this.finiteNum(this.batteryChargeProgress, 0)),
+      reqPoints: Math.max(0, Math.floor(this.finiteNum(this.reqPoints, 0))),
+      reqRemainder: clamp(this.finiteNum(this.reqRemainder, 0), 0, REQ_SCORE_UNIT),
+      reqPurchases: {
+        battery: { count: this.reqPurchases.battery.count, lastAct: this.reqPurchases.battery.lastAct },
+        shield: { count: this.reqPurchases.shield.count, lastAct: this.reqPurchases.shield.lastAct },
+        bomb: { count: this.reqPurchases.bomb.count, lastAct: this.reqPurchases.bomb.lastAct },
+        shard: { count: this.reqPurchases.shard.count, lastAct: this.reqPurchases.shard.lastAct },
+        support: { count: this.reqPurchases.support.count, lastAct: this.reqPurchases.support.lastAct },
+      },
+      milestoneIndex: Math.max(0, Math.floor(this.finiteNum(this.milestoneIndex, 0))),
+      milestoneProgress: Math.max(0, this.finiteNum(this.milestoneProgress, 0)),
+      scoreRank: this.scoreRank,
+      rollingBuckets: Array.from(this.rollingBuckets, (v) => Math.max(0, this.finiteNum(v, 0))),
+      rollingBucketPos: this.rollingBucketPos,
+      rollingBucketMs: Math.max(0, this.finiteNum(this.rollingBucketMs, 0)),
+      pendingShopSupport: this.pendingShopSupport,
     };
+  }
+
+  private finiteNum(v: unknown, fallback: number): number {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
   }
 
   /** Restores a checkpoint snapshot right after beginRun()/prepareStage(). */
@@ -2620,6 +3110,51 @@ export class AIDirector {
     if (Number.isFinite(Number(snap.clearedStageActs))) {
       this.clearedStageActs = Math.max(0, Math.floor(Number(snap.clearedStageActs)));
     }
+    // v2.0: restore SCORE reward economy with safe defaults for legacy saves.
+    {
+      const bs = this.batterySpec;
+      const maxBat = this.maxBatteryMs;
+      const rawBat = Number(snap.aiBatteryMs);
+      if (snap.aiBatteryMs !== undefined && snap.aiBatteryMs !== null && Number.isFinite(rawBat)) {
+        this.aiBatteryMs = clamp(rawBat, 0, maxBat);
+      } else {
+        this.aiBatteryMs = clamp(bs.startMs, 0, maxBat);
+      }
+      this.batteryChargeStep = Math.max(0, Math.min(100, Math.floor(clampNum(snap.batteryChargeStep, 0, 100, 0))));
+      this.batteryChargeProgress = clampNum(snap.batteryChargeProgress, 0, 1e9, 0);
+      this.reqPoints = Math.max(0, Math.floor(clampNum(snap.reqPoints, 0, 1e7, 0)));
+      this.reqRemainder = clampNum(snap.reqRemainder, 0, REQ_SCORE_UNIT - 0.001, 0);
+      for (let i = 0; i < SHOP_ITEM_ORDER.length; i++) {
+        const id = SHOP_ITEM_ORDER[i];
+        const rec = this.reqPurchases[id];
+        const src = snap.reqPurchases && typeof snap.reqPurchases === 'object' ? snap.reqPurchases[id] : undefined;
+        rec.count = src ? Math.max(0, Math.min(9999, Math.floor(clampNum(src.count, 0, 9999, 0)))) : 0;
+        rec.lastAct = src ? Math.max(0, Math.min(999999, Math.floor(clampNum(src.lastAct, 0, 999999, 0)))) : 0;
+      }
+      this.milestoneIndex = Math.max(0, Math.min(9999, Math.floor(clampNum(snap.milestoneIndex, 0, 9999, 0))));
+      this.milestoneProgress = clampNum(snap.milestoneProgress, 0, 1e9, 0);
+      this.rollingBuckets.fill(0);
+      let hasBuckets = false;
+      if (Array.isArray(snap.rollingBuckets)) {
+        const n = Math.min(SCORE_WINDOW_BUCKETS, snap.rollingBuckets.length);
+        for (let i = 0; i < n; i++) {
+          const v = Number(snap.rollingBuckets[i]);
+          this.rollingBuckets[i] = Number.isFinite(v) && v > 0 ? v : 0;
+        }
+        hasBuckets = snap.rollingBuckets.length > 0;
+      }
+      this.rollingBucketPos = Math.max(0, Math.min(SCORE_WINDOW_BUCKETS - 1, Math.floor(clampNum(snap.rollingBucketPos, 0, SCORE_WINDOW_BUCKETS - 1, 0))));
+      this.rollingBucketMs = clampNum(snap.rollingBucketMs, 0, SCORE_BUCKET_MS - 1, 0);
+      this.recomputeScoreRank();
+      if (!hasBuckets) {
+        const r = snap.scoreRank;
+        if (r === 'C' || r === 'B' || r === 'A' || r === 'S' || r === 'SS') this.scoreRank = r;
+      }
+      this.pendingShopSupport =
+        snap.pendingShopSupport === 'SUPPORT_WINGMAN' || snap.pendingShopSupport === 'SUPPORT_AIRSTRIKE' || snap.pendingShopSupport === 'SUPPORT_ORBITAL'
+          ? snap.pendingShopSupport : '';
+      this.milestoneQueue.length = 0;
+    }
     this.recomputeModifiers();
     this.pushLog(`[读档恢复 · ACT ${this.actNumber}${this.overtimeLevel > 0 ? ` · OT-${this.overtimeLevel}` : ''} · ${this.phase}]`);
   }
@@ -2676,6 +3211,16 @@ export class AIDirector {
     s.evoRushMult = this.evoRushMult;
     s.evoLastCounter = this.lastEvoCounter;
     s.lockOn = this.lockOnActive;
+    // v2.0 SCORE reward debug line
+    s.scoreRank = this.scoreRank;
+    s.normPerMin = this.normScorePerMin;
+    s.reqPoints = this.reqPoints;
+    s.hoardPct = this.hoardBonusPct;
+    s.batteryMs = this.aiBatteryMs;
+    s.batteryMaxMs = this.maxBatteryMs;
+    s.milestoneIndex = this.milestoneIndex;
+    s.milestoneProgress = this.milestoneProgress;
+    s.nextMilestone = this.nextMilestoneThreshold();
     s.budget = this.budget;
     s.budgetMax = this.budgetMax;
     s.pityUpgradeSec = Math.max(0, (spec.upgradePityMs - this.sinceUpgradeMs) / 1000);

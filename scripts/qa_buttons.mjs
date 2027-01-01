@@ -163,6 +163,28 @@ async function triggerMiniBossAndModal(page) {
   return waitFor(page, () => window.__karmanGame.scene.getScene('HUDScene').modalKind === 'perk', 7000);
 }
 
+/**
+ * v2.0: after a perk pick the rest flow may open the requisition shop before
+ * the stance prompt. Dismiss it through its 跳过 / 继续 button and wait for pref.
+ */
+async function reachPreference(page, timeout = 6000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    const kind = await page.evaluate(() => window.__karmanGame.scene.getScene('HUDScene').modalKind);
+    if (kind === 'pref') return true;
+    if (kind === 'shop') {
+      const btn = await page.$('#kb-layer-modal [data-act="shop-continue"]');
+      if (btn) {
+        await btn.click();
+        await sleep(200);
+      }
+      continue;
+    }
+    await sleep(80);
+  }
+  return false;
+}
+
 async function keyboardDx(page, key = 'ArrowLeft', ms = 380) {
   const x0 = await page.evaluate(() => window.__karmanGame.scene.getScene('GameScene').player.x);
   await page.keyboard.down(key);
@@ -235,7 +257,7 @@ async function suiteDesktop(browser, url) {
       if (!gotPerk) { check(`A ${o.label}: 强化三选一弹出`, false); break; }
       await sleep(250);
       await clickSel(page, '#kb-layer-modal [data-perk]', false, 70);
-      const gotPref = await waitFor(page, () => window.__karmanGame.scene.getScene('HUDScene').modalKind === 'pref', 6000);
+      const gotPref = await reachPreference(page, 6000);
       await sleep(220);
       const prefCount = await page.evaluate(() => document.querySelectorAll('#kb-layer-modal [data-pref]').length);
       await clickSel(page, `#kb-layer-modal [data-pref="${o.choice}"]`, false, 70);
@@ -267,7 +289,7 @@ async function suiteDesktop(browser, url) {
     await triggerMiniBossAndModal(page);
     await sleep(250);
     await clickSel(page, '#kb-layer-modal [data-perk]', false, 50);
-    await waitFor(page, () => window.__karmanGame.scene.getScene('HUDScene').modalKind === 'pref', 6000);
+    await reachPreference(page, 6000);
     await sleep(200);
     const pt = await centerOf(page, '#kb-layer-modal [data-pref="lower"]');
     // 真实双击：down/up/down/up → 两次 pointerup + 两次 click
@@ -325,7 +347,7 @@ async function suiteDesktop(browser, url) {
       `duringDrag=${during.dragging} atModalDrag=${atModal.dragging}/${atModal.dragId} kindAfterUp=${afterUp.modalKind}`,
     );
     await clickSel(page, '#kb-layer-modal [data-perk]', false, 60);
-    await waitFor(page, () => window.__karmanGame.scene.getScene('HUDScene').modalKind === 'pref', 6000);
+    await reachPreference(page, 6000);
     await sleep(200);
     await clickSel(page, '#kb-layer-modal [data-pref="raise"]', false, 60);
     await sleep(650);
@@ -351,7 +373,7 @@ async function suiteDesktop(browser, url) {
     await triggerMiniBossAndModal(page);
     await sleep(250);
     await clickSel(page, '#kb-layer-modal [data-perk]', false, 60);
-    await waitFor(page, () => window.__karmanGame.scene.getScene('HUDScene').modalKind === 'pref', 6000);
+    await reachPreference(page, 6000);
     await sleep(220);
     await clickSel(page, '#kb-layer-modal [data-pref="maintain"]', false, 60);
     await waitFor(page, () => window.__karmanGame.scene.getScene('HUDScene').modalKind === 'act', 6000);
@@ -373,7 +395,7 @@ async function suiteDesktop(browser, url) {
     await triggerMiniBossAndModal(page);
     await sleep(250);
     await clickSel(page, '#kb-layer-modal [data-perk]', false, 60);
-    await waitFor(page, () => window.__karmanGame.scene.getScene('HUDScene').modalKind === 'pref', 6000);
+    await reachPreference(page, 6000);
     await sleep(220);
     await clickSel(page, '#kb-layer-modal [data-pref="raise"]', false, 60);
     await waitFor(page, () => window.__karmanGame.scene.getScene('HUDScene').modalKind === 'act', 6000);
@@ -420,7 +442,7 @@ async function suiteMultiAct(browser, url) {
       if (!gotPerk) { allOk = false; rows.push(`act${act}:no-modal`); break; }
       await sleep(320);
       await clickSel(page, '#kb-layer-modal [data-perk]', touch);
-      const gotPref = await waitFor(page, () => window.__karmanGame.scene.getScene('HUDScene').modalKind === 'pref', 5000);
+      const gotPref = await reachPreference(page, 5000);
       if (!gotPref) { allOk = false; rows.push(`act${act}:no-pref`); break; }
       await sleep(420);
       await clickSel(page, `#kb-layer-modal [data-pref="${choices[i]}"]`, touch);
@@ -502,7 +524,9 @@ async function suiteMobile(browser, url) {
     await sleep(250);
     // 点强化卡正中心（该坐标下方正是表态卡「降低压力」按钮）
     await clickSel(page, '#kb-layer-modal [data-perk]', true);
-    await sleep(600);
+    // v2.0 rest flow: perk → requisition shop → stance prompt; dismiss the shop if shown.
+    await reachPreference(page, 5000);
+    await sleep(350);
     const s = await state(page);
     const prefButtons = await page.evaluate(() => document.querySelectorAll('#kb-layer-modal [data-pref]').length);
     check(
@@ -538,7 +562,7 @@ async function suiteMobile(browser, url) {
       await triggerMiniBossAndModal(page);
       await sleep(250);
       await clickSel(page, '#kb-layer-modal [data-perk]', true);
-      const gotPref = await waitFor(page, () => window.__karmanGame.scene.getScene('HUDScene').modalKind === 'pref', 5000);
+      const gotPref = await reachPreference(page, 5000);
       await sleep(250);
       await clickSel(page, `#kb-layer-modal [data-pref="${o.choice}"]`, true);
       await sleep(700);
@@ -591,7 +615,7 @@ async function suiteMobile(browser, url) {
       `during=${during.dragging} atModal=${atModal.dragging}/${atModal.dragId} kindAfterLift=${afterLift.modalKind}`,
     );
     await clickSel(page, '#kb-layer-modal [data-perk]', true);
-    await waitFor(page, () => window.__karmanGame.scene.getScene('HUDScene').modalKind === 'pref', 5000);
+    await reachPreference(page, 5000);
     await sleep(250);
     await clickSel(page, '#kb-layer-modal [data-pref="maintain"]', true);
     await sleep(700);

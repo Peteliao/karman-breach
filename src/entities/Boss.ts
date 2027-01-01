@@ -414,7 +414,7 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
       }
       this.scene.audio.playSfx('explosion');
       disablePooledBody(part.sprite);
-      this.scene.addScore(1500, px, py, false);
+      this.scene.addScore(1500, { useCombo: false, source: 'bossPart' });
       this.scene.onBossPartDestroyed(px, py);
       const remaining = this.partAliveCount();
       if (remaining === 0) {
