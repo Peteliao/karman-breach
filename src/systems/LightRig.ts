@@ -306,9 +306,13 @@ export class LightRig {
     const br = (a.ambientLate >> 16) & 0xff;
     const bg = (a.ambientLate >> 8) & 0xff;
     const bb = a.ambientLate & 0xff;
-    this.ambTargetR = (ar + (br - ar) * t) / 255;
-    this.ambTargetG = (ag + (bg - ag) * t) / 255;
-    this.ambTargetB = (ab + (bb - ab) * t) / 255;
+    // Gameplay readability floor: raw stage ambient (0.10~0.23) multiplied
+    // dark procedural enemy hulls into the background under flagship lights.
+    // Keep the stage's colour temperature but never dim lit objects below ~0.40.
+    const readable = (c: number): number => Math.max(0.4, Math.min(1, c * 1.15 + 0.22));
+    this.ambTargetR = readable((ar + (br - ar) * t) / 255);
+    this.ambTargetG = readable((ag + (bg - ag) * t) / 255);
+    this.ambTargetB = readable((ab + (bb - ab) * t) / 255);
   }
 
   private pushAmbient(): void {

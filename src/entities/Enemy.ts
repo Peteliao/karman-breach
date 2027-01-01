@@ -128,8 +128,17 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     this.setTexture(stats.texture);
     // HD hot-plug skin (no-op when the manifest has no entry for this enemy).
     HdAssetLoader.applyTexture(this, stats.texture);
-    // Dynamic lighting: every enemy is lit; ground units also self-shadow.
-    this.scene.lightRig?.attach(this, !stats.air);
+    // Air enemies stay unlit so their silhouettes and cockpit/core accents keep
+    // full contrast against dark HD terrain under flagship full lighting;
+    // ground units remain lit + self-shadowed so they sit naturally on the map.
+    // configure() is reused by the pool, so explicitly detach when switching.
+    if (stats.air) {
+      this.scene.lightRig?.detach(this);
+      this.setLighting?.(false);
+      this.setSelfShadow?.(false);
+    } else {
+      this.scene.lightRig?.attach(this, true);
+    }
     this.setOrigin(0.5, 0.5);
     this.setScale(1);
     this.setRotation(0);

@@ -124,9 +124,12 @@ async function runStageCase(browser, base, tierDef, stage, doPauseSwitch) {
     if (tierDef.lights) {
       check(`${tag}: lights actively illuminating`, lights.active >= 2, `active=${lights.active} roles=${(lights.roles || []).join(',')}`);
       check(`${tag}: lit objects registered (terrain+player+entities)`, litTotal >= 5 && (st.bgLitLayers || 0) >= 2, `lit=${lights.lit} bgLayers=${st.bgLitLayers}`);
+      // Readability floor (v1.9.5): ambient stays tinted and below full white,
+      // but high enough that lit hulls never disappear into dark terrain.
       const amb = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(lights.ambient || '');
-      const ambDark = !!amb && [1, 2, 3].every((i) => parseInt(amb[i], 16) <= 0x48) && parseInt(amb[1], 16) + parseInt(amb[2], 16) + parseInt(amb[3], 16) < 0xa0;
-      check(`${tag}: ambient is dark tinted`, ambDark, `ambient=${lights.ambient}`);
+      const ch = amb ? [1, 2, 3].map((i) => parseInt(amb[i], 16)) : [];
+      const ambReadable = !!amb && ch.every((v) => v >= 0x60 && v <= 0x98) && ch.reduce((s, v) => s + v, 0) < 0x1e0;
+      check(`${tag}: ambient is tinted & readability-floored`, ambReadable, `ambient=${lights.ambient}`);
     } else {
       check(`${tag}: no lit objects in saver`, lights.lit === 0 && (st.bgLitLayers || 0) === 0, `lit=${lights.lit} bgLayers=${st.bgLitLayers}`);
     }
