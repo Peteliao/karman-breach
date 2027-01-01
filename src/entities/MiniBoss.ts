@@ -109,11 +109,9 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
     this.setTintMode(Phaser.TintModes.MULTIPLY);
     // Bespoke art at native scale — NO boss-texture reuse, NO tint re-skin.
     this.setTexture(def.texture);
+    HdAssetLoader.applyTexture(this, def.texture);
     this.setOrigin(0.5, 0.5);
     this.setScale(1);
-    // HD hot-plug skin, applied AFTER setScale(1) so the normalized display
-    // size (procedural footprint) is the final state for the body below.
-    HdAssetLoader.applyTextureNormalized(this, def.texture);
     this.scene.lightRig?.attach(this, true);
     this.refreshQualityFx();
     this.setRotation(0);
@@ -151,9 +149,8 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
       enablePooledBody(sprite, this.x + ox, this.y + oy);
       sprite.setDepth(DEPTH.BOSS + 1);
       // Each turret is its own lit object (Containers / parents never share lighting state).
+      HdAssetLoader.applyTexture(sprite, def.turretTexture);
       sprite.setScale(1);
-      // HD skin applied AFTER setScale(1) so the normalized display size is final.
-      HdAssetLoader.applyTextureNormalized(sprite, def.turretTexture);
       this.scene.lightRig?.attach(sprite, true);
       const body = sprite.body as Phaser.Physics.Arcade.Body;
       body.setAllowGravity(false);
@@ -524,8 +521,7 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
       if (p.alive) {
         p.sprite.setPosition(this.x + offs[i][0], this.y + offs[i][1]);
         const pulse = 1 + Math.sin(this.hoverTime * 5) * 0.035;
-        const base = (p.sprite.getData('hdBaseScale') as number | undefined) ?? 1;
-        p.sprite.setScale(base * pulse);
+        p.sprite.setScale(pulse);
       }
     }
   }

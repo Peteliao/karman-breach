@@ -27,9 +27,9 @@ const SHOT_DIR = path.resolve('qa/hd-verify');
 fs.mkdirSync(SHOT_DIR, { recursive: true });
 
 const CASES = [
-  { index: 0, id: 'stage1_desert', label: 's01_desert_bright', playerKey: 'hd_player' },
-  { index: 6, id: 'stage7_city', label: 's07_city_dark', playerKey: 'hd_player_dark' },
-  { index: 2, id: 'stage3_base', label: 's03_base_bright', playerKey: 'hd_player' },
+  { index: 0, id: 'stage1_desert', label: 's01_desert' },
+  { index: 6, id: 'stage7_city', label: 's07_city' },
+  { index: 2, id: 'stage3_base', label: 's03_base' },
 ];
 
 const results = [];
@@ -88,7 +88,7 @@ async function main() {
         const booted = await waitGame(page);
         check(`${tag}: GameScene booted`, booted);
         if (!booted) continue;
-        await sleep(3500); // HD batch + enemies + settle
+        await sleep(3500); // HD terrain batch + enemies + settle
 
         const st = await page.evaluate(() => {
           const g = window.__karmanGame;
@@ -114,9 +114,9 @@ async function main() {
           };
         });
 
-        check(`${tag}: HD core batch loaded`, st.hdImages.length >= 20, `images=${st.hdImages.length}: ${st.hdImages.slice(0, 8).join(',')}...`);
-        check(`${tag}: player texture = ${c.playerKey}`, st.playerTex === c.playerKey, st.playerTex);
-        check(`${tag}: player display normalized 64x88`, Math.abs(st.playerW - 64) <= 2 && Math.abs(st.playerH - 88) <= 3, `${st.playerW}x${st.playerH}`);
+        check(`${tag}: HD terrain batch loaded`, st.hdImages.length >= 1 && st.hdImages.every((k) => /^s(\d+|EX)_near$/.test(k)), `images=${st.hdImages.length}: ${st.hdImages.join(',')}`);
+        check(`${tag}: player texture procedural (v1.7 baseline)`, st.playerTex === 'player', st.playerTex);
+        check(`${tag}: player display 64x88`, Math.abs(st.playerW - 64) <= 2 && Math.abs(st.playerH - 88) <= 3, `${st.playerW}x${st.playerH}`);
         check(`${tag}: ground layer = hd_${c.id.replace('stage', 's').replace('_desert', '')}`, st.groundKey.startsWith('hd_s'), st.groundKey);
         check(`${tag}: ground tileScale 0.5 (composition parity)`, st.groundTileScale === 0.5, String(st.groundTileScale));
         if (c.index === 2) {
@@ -140,8 +140,8 @@ async function main() {
           }
           check(`${tag}: live enemy present`, tank.count > 0 || !!tank.key, `count=${tank.count}`);
           if (tank.key) {
-            check(`${tag}: live enemy on HD skin`, tank.key.startsWith('hd_e_'), `${tank.key} (${tank.base})`);
-            check(`${tag}: live enemy display <= 68px (procedural parity)`, tank.w <= 68 && tank.h <= 68, `${tank.w}x${tank.h}`);
+            check(`${tag}: live enemy procedural (v1.7 baseline)`, !tank.key.startsWith('hd_e_'), `${tank.key} (${tank.base})`);
+            check(`${tag}: live enemy display <= 68px`, tank.w <= 68 && tank.h <= 68, `${tank.w}x${tank.h}`);
           }
         }
         check(`${tag}: zero console/page errors`, errors.length === 0, errors.slice(0, 3).join(' || '));
@@ -167,10 +167,11 @@ async function main() {
         await sleep(1600); // HD manifest + batch
         const hero = await page.evaluate(() => {
           const ts = window.__karmanGame.scene.getScene('TitleScene');
-          const ship = ts.heroShip;
+          const list = [...(ts.contentWrap?.list ?? []), ...ts.children.list];
+          const ship = list.find((o) => o.type === 'Image' && o.texture?.key === 'player');
           return ship ? { key: ship.texture.key, w: Math.round(ship.displayWidth), h: Math.round(ship.displayHeight) } : null;
         });
-        check('title: hero ship on HD skin', !!hero && hero.key === 'hd_player', JSON.stringify(hero));
+        check('title: hero ship procedural (v1.7 baseline)', !!hero && hero.key === 'player', JSON.stringify(hero));
         check('title: hero display ~56x77 (0.88 scale)', !!hero && Math.abs(hero.w - 56) <= 3 && Math.abs(hero.h - 77) <= 4, JSON.stringify(hero));
         check('title: zero console errors', errors.length === 0, errors.slice(0, 3).join(' || '));
         await page.screenshot({ path: path.join(SHOT_DIR, 'title.png') });

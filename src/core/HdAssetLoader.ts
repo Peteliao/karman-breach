@@ -33,8 +33,6 @@ export interface HdAtlasEntry {
 export interface HdManifest {
   version?: number;
   player?: HdImageEntry;
-  /** Dark-map fighter skin (selected per stage by src/core/HdPlayerSkin.ts). */
-  playerDark?: HdImageEntry;
   enemies?: Record<string, HdImageEntry | HdAtlasEntry | undefined>;
   bosses?: Record<string, HdImageEntry>;
   miniBosses?: Record<string, HdImageEntry>;
@@ -104,7 +102,6 @@ class HdAssetLoaderImpl {
     const nonEmpty = (o: unknown): boolean => !!o && typeof o === 'object' && Object.keys(o as object).length > 0;
     return !!(
       m.player?.url ||
-      m.playerDark?.url ||
       nonEmpty(m.enemies) ||
       nonEmpty(m.bosses) ||
       nonEmpty(m.miniBosses) ||
@@ -141,55 +138,6 @@ class HdAssetLoaderImpl {
     } catch {
       return false;
     }
-  }
-
-  /**
-   * Applies the HD texture when available AND normalizes the object's display
-   * size to the procedural base texture footprint, so gameplay geometry
-   * (hitbox offsets, formation spacing, muzzle anchors) stays exactly as
-   * tuned regardless of the HD texture's pixel dimensions. When no HD texture
-   * is loaded the procedural texture is applied unchanged (scale-preserving).
-   *
-   * Call BEFORE physics-body setup when spawning, and again on `kb:hd-ready`.
-   */
-  applyTextureNormalized(
-    obj: {
-      setTexture: (key: string, frame?: string | number) => unknown;
-      setDisplaySize: (w: number, h: number) => unknown;
-      scaleX?: number;
-      setData?: (key: string, value: unknown) => unknown;
-    },
-    baseKey: string,
-    /** Texture whose footprint defines the target display size (defaults to baseKey). */
-    footprintKey?: string,
-  ): boolean {
-    const textures = this.game?.textures;
-    const fpKey = footprintKey ?? baseKey;
-    const fpTex = textures?.exists(fpKey) ? textures.get(fpKey) : null;
-    const src = fpTex?.getSourceImage() as { width?: number; height?: number } | undefined;
-    const fpW = src?.width ?? 0;
-    const fpH = src?.height ?? 0;
-    let applied = false;
-    try {
-      applied = this.applyTexture(obj, baseKey);
-      if (!applied) obj.setTexture(baseKey);
-    } catch {
-      /* keep whatever texture the object already has */
-    }
-    if (fpW > 0 && fpH > 0 && typeof obj.setDisplaySize === 'function') {
-      try {
-        obj.setDisplaySize(fpW, fpH);
-        // Remember the normalization factor so later setScale() calls that
-        // assume "procedural scale = 1" (spawn animations, elite tiers, part
-        // pulses) can multiply by it and stay visually correct.
-        if (typeof obj.setData === 'function' && typeof obj.scaleX === 'number') {
-          obj.setData('hdBaseScale', obj.scaleX);
-        }
-      } catch {
-        /* non-fatal */
-      }
-    }
-    return applied;
   }
 
   status(): { manifestLoaded: boolean; hasHd: boolean; images: string[]; frames: string[]; pending: number } {
@@ -350,11 +298,6 @@ class HdAssetLoaderImpl {
       const jobs: Promise<void>[] = [];
       if (m.player?.url) {
         jobs.push(this.loadImageEntry('player', m.player, 'img:player').then((ok) => { if (ok) keys.push('player'); }));
-      }
-      if (m.playerDark?.url) {
-        jobs.push(this.loadImageEntry('player_dark', m.playerDark, 'img:player_dark').then((ok) => {
-          if (ok) keys.push('player_dark');
-        }));
       }
       const groups: [Record<string, HdImageEntry> | undefined, string][] = [
         [m.bosses, 'img'],

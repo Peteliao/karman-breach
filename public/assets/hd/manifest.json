@@ -1,102 +1,9 @@
 {
-  "_readme": "HD asset hot-plug manifest. Empty by default: the game ships 100% procedural art + procedural normal maps and runs with zero external files. Drop WebP diffuse/normal maps (and optional CC0 OGG samples) into this folder and declare them below — see manifest.example.json for the full schema. Missing / failed entries are ignored silently and fall back to the procedural textures.",
+  "_readme": "HD asset hot-plug manifest. The game ships 100% procedural fighter / enemy / boss / weapon art (v1.7 baseline); only the 9 main stage ground maps use the maintainer HD WebP + normal maps below. Missing / failed entries are ignored silently and fall back to procedural textures.",
   "version": 1,
-  "player": {
-    "url": "player.webp",
-    "normalMap": "player_n.webp"
-  },
-  "enemies": {
-    "e_blitz": {
-      "url": "e_blitz.webp",
-      "normalMap": "e_blitz_n.webp"
-    },
-    "e_bomber": {
-      "url": "e_bomber.webp",
-      "normalMap": "e_bomber_n.webp"
-    },
-    "e_commTower": {
-      "url": "e_commTower.webp",
-      "normalMap": "e_commTower_n.webp"
-    },
-    "e_drone": {
-      "url": "e_drone.webp",
-      "normalMap": "e_drone_n.webp"
-    },
-    "e_energyTower": {
-      "url": "e_energyTower.webp",
-      "normalMap": "e_energyTower_n.webp"
-    },
-    "e_fortress": {
-      "url": "e_fortress.webp",
-      "normalMap": "e_fortress_n.webp"
-    },
-    "e_gunship": {
-      "url": "e_gunship.webp",
-      "normalMap": "e_gunship_n.webp"
-    },
-    "e_hiddenTurret": {
-      "url": "e_hiddenTurret.webp",
-      "normalMap": "e_hiddenTurret_n.webp"
-    },
-    "e_hiddenTurret_awake": {
-      "url": "e_hiddenTurret_awake.webp",
-      "normalMap": "e_hiddenTurret_awake_n.webp"
-    },
-    "e_interceptor": {
-      "url": "e_interceptor.webp",
-      "normalMap": "e_interceptor_n.webp"
-    },
-    "e_laserEmitter": {
-      "url": "e_laserEmitter.webp",
-      "normalMap": "e_laserEmitter_n.webp"
-    },
-    "e_missileTruck": {
-      "url": "e_missileTruck.webp",
-      "normalMap": "e_missileTruck_n.webp"
-    },
-    "e_oilTank": {
-      "url": "e_oilTank.webp",
-      "normalMap": "e_oilTank_n.webp"
-    },
-    "e_runwayPlane": {
-      "url": "e_runwayPlane.webp",
-      "normalMap": "e_runwayPlane_n.webp"
-    },
-    "e_scout": {
-      "url": "e_scout.webp",
-      "normalMap": "e_scout_n.webp"
-    },
-    "e_stealth": {
-      "url": "e_stealth.webp",
-      "normalMap": "e_stealth_n.webp"
-    },
-    "e_tank": {
-      "url": "e_tank.webp",
-      "normalMap": "e_tank_n.webp"
-    },
-    "e_transport": {
-      "url": "e_transport.webp",
-      "normalMap": "e_transport_n.webp"
-    },
-    "e_turret": {
-      "url": "e_turret.webp",
-      "normalMap": "e_turret_n.webp"
-    },
-    "e_valve": {
-      "url": "e_valve.webp",
-      "normalMap": "e_valve_n.webp"
-    }
-  },
-  "bosses": {
-    "boss_ironclad": {
-      "url": "boss_ironclad.webp",
-      "normalMap": "boss_ironclad_n.webp"
-    },
-    "boss_omega": {
-      "url": "boss_omega.webp",
-      "normalMap": "boss_omega_n.webp"
-    }
-  },
+  "player": null,
+  "enemies": {},
+  "bosses": {},
   "miniBosses": {},
   "terrain": {
     "stage1_desert": {
@@ -155,9 +62,5 @@
     }
   },
   "particles": {},
-  "sfx": {},
-  "playerDark": {
-    "url": "player_dark.webp",
-    "normalMap": "player_dark_n.webp"
-  }
+  "sfx": {}
 }

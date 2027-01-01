@@ -717,8 +717,6 @@ export class GameScene extends Phaser.Scene {
     this.stageCfg = cfg;
     this.run.activeStageId = stageId;
     this.run.exDoubled = stageId === 'stageEX_sky';
-    // Fighter skin follows the map brightness (bright/dark stage variants).
-    this.player?.applySkin(stageId);
     if (this.run.mode === 'endless') this.run.prevEndlessId = stageId;
 
     this.modalOpen = false;
@@ -4566,27 +4564,23 @@ export class GameScene extends Phaser.Scene {
         if (!payload.stageId || payload.stageId === this.stageCfg?.theme.id) this.bg?.refreshHd();
         return;
       }
-      if ((wants('player') || wants('player_dark')) && this.player) {
-        this.player.applySkin(this.stageCfg?.theme.id);
-      }
+      if (wants('player') && this.player) HdAssetLoader.applyTexture(this.player, 'player');
       const list = this.enemies?.getChildren() ?? [];
       for (let i = 0; i < list.length; i++) {
         const e = list[i] as Enemy;
-        if (e.active && e.stats && wants(e.stats.texture)) {
-          HdAssetLoader.applyTextureNormalized(e, e.stats.texture);
-        }
+        if (e.active && e.stats && wants(e.stats.texture)) HdAssetLoader.applyTexture(e, e.stats.texture);
       }
       if (this.boss?.config && wants(this.boss.config.texture)) {
-        HdAssetLoader.applyTextureNormalized(this.boss, this.boss.config.texture);
+        HdAssetLoader.applyTexture(this.boss, this.boss.config.texture);
       }
       if (this.miniBoss?.def && wants(this.miniBoss.def.texture)) {
-        HdAssetLoader.applyTextureNormalized(this.miniBoss, this.miniBoss.def.texture);
+        HdAssetLoader.applyTexture(this.miniBoss, this.miniBoss.def.texture);
       }
       if (wants('boss_part')) {
         const parts = this.boss?.partGroup?.getChildren() ?? [];
         for (let i = 0; i < parts.length; i++) {
           const p = parts[i] as Phaser.GameObjects.Image;
-          if (p.active) HdAssetLoader.applyTextureNormalized(p, 'boss_part');
+          if (p.active) HdAssetLoader.applyTexture(p, 'boss_part');
         }
       }
       // HD fx_atlas frames never touch UI/bullets; the terrain refresh is cheap
