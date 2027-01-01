@@ -20,6 +20,9 @@ body {
     radial-gradient(ellipse 70% 50% at 80% 90%, rgba(108, 56, 170, 0.28), transparent 70%),
     #02030c;
   font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 /* Game mode locks the viewport to the portrait stage; site mode stays scrollable. */
@@ -297,6 +300,28 @@ body.kb-game .kb-pwa-toast {
 /*  DOM game overlays (#1/#2): result / pause / perk / act / revive /  */
 /*  resume gate / WebGL context recovery — vector text, reliable taps  */
 /* ------------------------------------------------------------------ */
+
+/* Crisp DOM mirror of Phaser canvas Text (title / HUD / banners / popups).
+   Sits above the WebGL canvas and below all interactive dialogs. */
+#kb-hd-text {
+  position: absolute;
+  inset: 0;
+  z-index: 55;
+  pointer-events: none;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+.kb-hd-text {
+  position: absolute;
+  display: block;
+  white-space: pre;
+  transform-origin: 0 0;
+  pointer-events: none;
+  will-change: transform, left, top;
+}
 
 #kb-overlay {
   position: absolute;

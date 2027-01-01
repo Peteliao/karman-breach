@@ -33,6 +33,7 @@ import {
   type DurationPresetId,
 } from '../config/runModes';
 import type { GameStartData } from './GameScene';
+import { hdTextMirror } from '../ui/hdText';
 
 export class TitleScene extends Phaser.Scene {
   /**
@@ -344,6 +345,9 @@ export class TitleScene extends Phaser.Scene {
       (child) => child !== bg && child !== vignette && child !== starEmitter && child !== this.contentWrap,
     );
     for (const child of wrapChildren) this.contentWrap.add(child);
+
+    // Crisp vector DOM mirror for all canvas text (title, cards, hints, footer).
+    hdTextMirror.mount(this);
 
     // optional automated start for local testing: ?auto=1&mode=campaign&stage=2&preset=min15 / ?resume=1
     // (first title entry of this page load only — see allowAutoParams above)

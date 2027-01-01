@@ -1,5 +1,5 @@
 /** Shown on the title screen and pause menu so players can confirm the live build. Keep in sync with package.json. */
-export const APP_VERSION = '1.9.2';
+export const APP_VERSION = '1.9.3';
 
 export const GAME_WIDTH = 540;
 /**

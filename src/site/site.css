@@ -31,6 +31,9 @@ body.kb-site {
   font-family: var(--site-font);
   overflow-x: hidden;
   scroll-behavior: smooth;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 /* ---------- background layers ---------- */

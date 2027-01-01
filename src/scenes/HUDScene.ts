@@ -15,6 +15,7 @@ import {
   clamp,
 } from '../constants';
 import * as domUi from '../ui/domOverlay';
+import { hdTextMirror } from '../ui/hdText';
 import { quality } from '../core/Quality';
 import { releaseWakeLock, requestWakeLock } from '../utils/wakeLock';
 import { WEAPONS, MAX_WEAPON_LEVEL } from '../config/weapons';
@@ -192,6 +193,9 @@ export class HUDScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
     // Task #2: keep HUD blocks glued to the safe areas when the viewport changes.
     this.game.events.on(VIEW_RESIZE_EVENT, this.onViewResize, this);
+
+    // Crisp vector DOM mirror for HUD text, banners, toasts and popups.
+    hdTextMirror.mount(this);
 
     this.time.delayedCall(0, () => {
       if (this.gs && this.gs.scene && this.gs.forceHudRefresh) this.gs.forceHudRefresh();

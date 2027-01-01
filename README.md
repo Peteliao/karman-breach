@@ -169,6 +169,7 @@ karman-breach/
 - **自动法线贴图**：`NormalMapGen.ts` 用 Sobel 把程序化贴图的亮度转成切线空间法线并挂到 `Texture#setDataSource`，开箱即得金属接缝与沙丘棱角反光。
 - **外置高清素材热插拔**：把高清 WebP + `_n.webp` 法线图放进 `public/assets/hd/` 并在 `manifest.json` 登记即可无缝切换；缺失 / 失败静默回退、零报错。`assets/hd/**` **不会**进入首屏预缓存，而是由 Workbox `runtimeCaching` 按 `CacheFirst`（60 条 / 90 天）按关离线缓存。完整生图铁律、主角机 / 9 大 Boss / 9 关无缝地形提示词库见 [`public/assets/hd/PROMPTS.md`](./public/assets/hd/PROMPTS.md)；`npm run hd:pipeline` 可一键完成纯黑底抠图、炮口居中裁切、Sobel 法线烘焙、WebP 压缩（diffuse q82 / normal q90）与 `manifest.json` 同步。
 - **音频升级**：Web Audio 合成器新增 120→35 Hz Sub-bass 冲击层、0.35 s 程序化卷积混响与动态低通（受击 / 子弹时间压暗高频）；`manifest.json` 登记 CC0 OGG 采样后自动优先播放真实采样。
+- **高清矢量文字（v1.9.3+）**：标题页与游戏内 HUD / 横幅 / 浮字由 `src/ui/hdText.ts` 自动镜像为 DOM 矢量文本，按容器缩放精确定位，高 DPR 手机与桌面均不再受 540 宽画布放大栅格化影响；Phaser 文本对象、交互热区与战斗逻辑完全保留。
 - **许可合规**：程序化资产与外置素材的署名规范见 [`ASSETS_LICENSE.md`](./ASSETS_LICENSE.md)，外置素材投放说明见 [`public/assets/hd/README.md`](./public/assets/hd/README.md)。
 
 ### 战斗公平性与难度重构（v1.9+）

@@ -21,6 +21,7 @@ import type { ActChoicePayload, PerkChoicePayload, PreferencePromptPayload, Resu
 import { APP_VERSION } from '../constants';
 import { PERK_TIER_COLOR } from '../config/perks';
 import type { PerkChoice } from '../systems/PerkSystem';
+import { hdTextMirror } from './hdText';
 
 let root: HTMLElement | null = null;
 
@@ -41,6 +42,7 @@ export function syncOverlayScale(): void {
   const rect = root.getBoundingClientRect();
   const scale = rect.width > 0 ? rect.width / 540 : 1;
   root.style.setProperty('--kb-scale', String(scale));
+  hdTextMirror.updateScale();
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
