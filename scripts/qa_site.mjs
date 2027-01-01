@@ -32,75 +32,48 @@ async function main() {
   const errors = [];
 
   try {
+    // Static HTML check: crawlers (X / OG) do NOT execute JS, so the absolute
+    // HTTPS image URL must be present in the raw index.html itself.
+    const rawHtml = fs.readFileSync('index.html', 'utf8');
+    const ogMatch = rawHtml.match(/<meta property="og:image" content="([^"]+)"/);
+    const twMatch = rawHtml.match(/<meta name="twitter:image" content="([^"]+)"/);
+    const expectedImage = 'https://peteliao.github.io/karman-breach/share-og.png';
+    check('静态 HTML 中 OG / Twitter 图片为绝对 HTTPS 地址',
+      ogMatch?.[1] === expectedImage && twMatch?.[1] === expectedImage,
+      `og=${ogMatch?.[1]} twitter=${twMatch?.[1]}`);
+    check('静态 HTML 中 twitter:card 为 summary_large_image',
+      /<meta name="twitter:card" content="summary_large_image"/.test(rawHtml));
+
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
     page.on('console', (msg) => {
       if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
     });
-    await page.addInitScript(() => {
-      window.__openedUrls = [];
-      window.open = (u) => {
-        window.__openedUrls.push(String(u));
-        return null;
-      };
-    });
 
-    // ---------- 1. desktop landing & share preview ----------
+    // ---------- 1. desktop landing ----------
     await page.goto(`${url}?site=1&debug=1`, { waitUntil: 'load' });
     await sleep(250);
-    const desktop = await page.evaluate(() => {
-      const img = document.querySelector('.share-card img');
-      return {
-        siteVisible: !document.getElementById('site-root').hidden,
-        gameHidden: document.getElementById('game-root').hidden,
-        overflow: document.documentElement.scrollWidth - window.innerWidth,
-        shareCount: document.querySelectorAll('.share-icon').length,
-        featureCount: document.querySelectorAll('.feature-card').length,
-        promoRemoved: !document.getElementById('promo') && !document.getElementById('analytics'),
-        imageLoaded: !!img && img.complete && img.naturalWidth === 1200,
-        ogImage: document.querySelector('meta[property="og:image"]')?.getAttribute('content') || '',
-        twitterCard: document.querySelector('meta[name="twitter:card"]')?.getAttribute('content') || '',
-        previewUrl: document.getElementById('share-url-display').textContent,
-        gameBundleLoaded: !!window.__karmanGame,
-      };
-    });
+    const desktop = await page.evaluate(() => ({
+      siteVisible: !document.getElementById('site-root').hidden,
+      gameHidden: document.getElementById('game-root').hidden,
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+      shareCount: document.querySelectorAll('.share-icon').length,
+      shareSection: !!document.getElementById('share'),
+      wechatModal: !!document.getElementById('wechat-modal'),
+      shareNav: !!document.querySelector('.nav-links a[href="#share"]'),
+      featureCount: document.querySelectorAll('.feature-card').length,
+      promoRemoved: !document.getElementById('promo') && !document.getElementById('analytics'),
+      gameBundleLoaded: !!window.__karmanGame,
+    }));
     check('桌面端默认展示官网且游戏未加载', desktop.siteVisible && desktop.gameHidden && !desktop.gameBundleLoaded);
     check('旧推广卡片与分析看板已移除', desktop.promoRemoved);
     check('桌面端无横向溢出', desktop.overflow <= 1, `overflow=${desktop.overflow}px`);
-    check('渲染 6 个特色卡片与 7 个分享图标', desktop.featureCount === 6 && desktop.shareCount === 7);
-    check('分享预览图 1200x630 正常加载', desktop.imageLoaded);
-    check('OG / Twitter 图片 meta 为绝对地址', desktop.ogImage === 'https://peteliao.github.io/karman-breach/share-og.png' && desktop.twitterCard === 'summary_large_image', desktop.ogImage);
-    check('默认生成带 UTM 的分享链接', desktop.previewUrl.includes('utm_source=share_x'), desktop.previewUrl);
+    check('一键分享区块与微信弹窗已移除',
+      desktop.shareCount === 0 && !desktop.shareSection && !desktop.wechatModal && !desktop.shareNav);
+    check('渲染 6 个特色卡片', desktop.featureCount === 6);
 
-    // ---------- 2. share icon clicks & stats ----------
-    await page.click('[data-share="x"]');
-    await page.click('[data-share="weibo"]');
-    await page.click('[data-share="wechat"]');
-    await sleep(150);
-    const shareState = await page.evaluate(() => ({
-      opened: window.__openedUrls,
-      modalVisible: !document.getElementById('wechat-modal').hidden,
-      modalUrl: document.getElementById('wechat-share-url').textContent,
-      total: document.getElementById('share-total').textContent,
-      xCount: document.querySelector('[data-share-count="x"]').textContent,
-      weiboCount: document.querySelector('[data-share-count="weibo"]').textContent,
-      wechatCount: document.querySelector('[data-share-count="wechat"]').textContent,
-      storedEvents: JSON.parse(localStorage.getItem('kb-site-analytics-v1') || '[]').filter((e) => e.type === 'share').length,
-    }));
-    const xIntent = shareState.opened.find((u) => u.startsWith('https://twitter.com/intent/tweet'));
-    const weiboIntent = shareState.opened.find((u) => u.startsWith('https://service.weibo.com/share/share.php'));
-    check('X 图标生成分享链接并跳转', !!xIntent && xIntent.includes('utm_source%3Dshare_x'), xIntent || '');
-    check('微博图标跳转链接携带预览图 pic 参数', !!weiboIntent && weiboIntent.includes('pic=https%3A%2F%2Fpeteliao.github.io%2Fkarman-breach%2Fshare-og.png'), weiboIntent || '');
-    check('微信图标弹出带图分享卡片', shareState.modalVisible && shareState.modalUrl.includes('utm_source=share_wechat'));
-    check('各平台分享点击计数生效并持久化', shareState.total.includes('3') && shareState.xCount === '1 次' && shareState.weiboCount === '1 次' && shareState.wechatCount === '1 次' && shareState.storedEvents === 3,
-      `${shareState.total} / stored=${shareState.storedEvents}`);
-
-    await page.click('#wechat-modal .share-modal-close');
-    await page.click('#copy-share-link');
-    await sleep(100);
-
-    // ---------- 3. play button -> game -> back to site ----------
+    // ---------- 2. play button -> game -> back to site ----------
     await page.click('#hero-play');
     const enter = await page.evaluate(() => ({
       siteHidden: document.getElementById('site-root').hidden,
@@ -133,7 +106,7 @@ async function main() {
     }));
     check('返回官网按钮正常且游戏冻结', back.siteVisible && back.gameHidden && back.bodyClass.includes('kb-site'));
 
-    // ---------- 4. mobile responsive ----------
+    // ---------- 3. mobile responsive ----------
     const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     const mp = await mobile.newPage();
     mp.on('pageerror', (e) => errors.push(`mobile pageerror: ${e.message}`));
@@ -147,11 +120,10 @@ async function main() {
       navHidden: getComputedStyle(document.querySelector('.nav-links')).display === 'none',
       heroBtnWidth: document.getElementById('hero-play').getBoundingClientRect().width,
       featureCols: getComputedStyle(document.getElementById('feature-grid')).gridTemplateColumns.split(' ').length,
-      shareCols: getComputedStyle(document.getElementById('share-icons')).gridTemplateColumns.split(' ').length,
     }));
     check('移动端无横向溢出', mInfo.overflow <= 1, `overflow=${mInfo.overflow}px`);
     check('移动端导航收起且按钮全宽', mInfo.navHidden && mInfo.heroBtnWidth > 300, `btn=${Math.round(mInfo.heroBtnWidth)}px`);
-    check('移动端卡片单列、分享图标三列', mInfo.featureCols === 1 && mInfo.shareCols === 3);
+    check('移动端卡片单列', mInfo.featureCols === 1);
 
     await mp.click('#hero-play');
     await sleep(900);

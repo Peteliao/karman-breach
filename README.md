@@ -24,7 +24,7 @@
 - [九大关卡与首领](#九大关卡与首领)
 - [技术架构](#技术架构)
 - [本地运行与构建](#本地运行与构建)
-- [部署与分享配置](#部署与分享配置)
+- [部署配置](#部署配置)
 - [常见问题](#常见问题)
 - [参与贡献](#参与贡献)
 - [协议与版权](#协议与版权)
@@ -37,7 +37,7 @@
 
 **<https://peteliao.github.io/karman-breach/>**
 
-进入官网后点击「进入游戏」按钮即可起飞；官网同时提供一键分享图标，可生成带预览图的分享链接并跳转到 X、微博、微信、QQ、Telegram、Facebook 等平台。直接使用带 `?play=1` 的链接可以跳过官网进入游戏标题页。
+进入官网后点击「进入游戏」按钮即可起飞；直接使用带 `?play=1` 的链接可以跳过官网进入游戏标题页。
 
 推荐环境：Chrome、Edge、Firefox、Safari 等现代浏览器；手机端建议使用竖屏全屏游玩。首次访问后资源会被缓存，断网状态下依然可以继续战斗。
 
@@ -149,7 +149,7 @@ karman-breach/
 │   ├── systems/               # AI 导演、战利品、天气、音效、检查点、强化等
 │   │   ├── weapons/           # 数据驱动武器视觉 Profile 与六阶段视觉管线
 │   │   └── boss/              # Boss 分层死亡演出导演
-│   └── site/                  # 官网页面、分享图标、来源统计与配置
+│   └── site/                  # 官网页面、来源统计与配置
 └── scripts/
     ├── generate-share-image.mjs  # 生成分享预览图
     ├── generate-pwa-icons.mjs    # 生成 PWA 图标
@@ -217,7 +217,7 @@ Windows 用户也可直接双击根目录的 `start.bat`：默认启动开发服
 自动化验收命令：
 
 ```bash
-npm run qa:site      # 官网响应式、分享链接、点击统计、进入游戏与返回
+npm run qa:site      # 官网响应式、OG 绝对图片、进入游戏与返回
 npm run qa:longrun   # 长局多幕、强化、觉醒、检查点、延战与弹幕上限压测
 npm run qa:v19       # v1.9 平衡验收：逐弹种碰撞 / 爆率统计 / EVO 联动 / AFK 必死测试
 ```
@@ -226,21 +226,11 @@ npm run qa:v19       # v1.9 平衡验收：逐弹种碰撞 / 爆率统计 / EVO 
 
 ---
 
-## 部署与分享配置
+## 部署配置
 
 构建产物位于 `dist/`，为纯静态站点，可直接部署到 GitHub Pages、Cloudflare Pages、Netlify 或任意静态托管服务。本项目通过 `.github/workflows/deploy-pages.yml` 在推送到 `main` 后自动构建并发布至 GitHub Pages，访问地址为 <https://peteliao.github.io/karman-breach/>。构建配置的 `base` 为相对路径 `./`，支持根路径与子路径访问。
 
-上线前建议在 `src/site/config.ts` 中确认以下配置：
-
-| 配置项 | 用途 |
-| --- | --- |
-| `siteUrl` | 部署后的完整官网地址，用于生成分享链接与绝对 `og:image` 地址 |
-| `shareText` | 分享到各平台时附带的默认文案 |
-| `shareImage` | 分享预览图路径，默认 `./share-og.png`，可通过 `node scripts/generate-share-image.mjs` 重新生成 |
-| `analyticsEndpoint` | 可选，填写 HTTPS 统计接收地址后，分享与进入游戏事件会通过 `sendBeacon` 上报；留空则仅保存在浏览器本地 |
-| `repoUrl` | 页脚 GitHub 仓库入口 |
-
-官网分享模块会为不同平台生成带来源标记的链接（例如 `utm_source=share_x`），微博与 QQ 空间跳转时还会直接携带预览图地址；X、Telegram、Facebook 通过页面 `og:image` 与 `twitter:card` 元信息展示大图卡片。点击统计按平台分别记录，便于了解哪些渠道带来了更多访问与开局。
+社交平台（X / Telegram / Facebook 等）抓取链接预览时**不执行 JavaScript**，因此 `index.html` 中的 `og:image` / `twitter:image` 必须写成绝对 HTTPS 地址（当前为 `https://peteliao.github.io/karman-breach/share-og.png`），不能使用 `./share-og.png` 这类相对路径，否则 X 会显示灰色占位图。更换域名时请同步修改这两处 meta 及 `src/site/config.ts` 的 `siteUrl`。预览图由 `node scripts/generate-share-image.mjs` 生成（1200×630）。
 
 ---
 
@@ -265,7 +255,7 @@ npm run qa:v19       # v1.9 平衡验收：逐弹种碰撞 / 爆率统计 / EVO 
 桌面端支持键盘（WASD / 方向键 / 空格 / X / E / P / ESC / M）与鼠标；移动端支持多点触控。推荐 Chrome、Edge、Firefox、Safari 的最新稳定版本。
 
 **如何把游戏分享到社交平台？**
-在官网「一键分享 · 带图链接」区域点击 X、微博、微信、QQ、Telegram、Facebook 或复制链接图标，系统会自动生成带预览图与来源标记的链接；也可直接下载 1200 × 630 的分享预览图。
+直接复制本页网址粘贴到 X / 微信 / Telegram 等平台，系统会根据 `index.html` 中的 `og:image` / `twitter:image` 元信息自动展示 1200 × 630 的分享预览图。
 
 **可以基于这个游戏做二次开发吗？**
 可以。项目采用 GNU GPL-3.0 协议，允许自由运行、研究、修改与再分发；分发修改版本时须保留相同协议、注明修改并附带完整对应源码。

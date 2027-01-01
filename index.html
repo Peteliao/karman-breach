@@ -6,16 +6,22 @@
     <meta name="theme-color" content="#02030c" />
     <meta name="description" content="卡门线突围 Karman Breach 官方网站 — 从地表一路战至深空的纵版弹幕射击游戏，支持桌面与移动端，点击即可免费开玩。" />
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="卡门线突围 · KARMAN BREACH" />
+    <meta property="og:url" content="https://peteliao.github.io/karman-breach/" />
     <meta property="og:title" content="卡门线突围 · KARMAN BREACH" />
     <meta property="og:description" content="从地表一路战至深空 · 长局多幕纵版弹幕射击游戏，点击即可免费开玩" />
-    <meta property="og:image" content="./share-og.png" />
+    <!-- Social crawlers do NOT run JS: og/twitter images must be absolute HTTPS URLs. -->
+    <meta property="og:image" content="https://peteliao.github.io/karman-breach/share-og.png" />
+    <meta property="og:image:secure_url" content="https://peteliao.github.io/karman-breach/share-og.png" />
+    <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="卡门线突围 · 穿越大气层，冲破最后一道防线" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="卡门线突围 · KARMAN BREACH" />
     <meta name="twitter:description" content="从地表一路战至深空 · 长局多幕纵版弹幕射击游戏，点击即可免费开玩" />
-    <meta name="twitter:image" content="./share-og.png" />
+    <meta name="twitter:image" content="https://peteliao.github.io/karman-breach/share-og.png" />
+    <meta name="twitter:image:alt" content="卡门线突围 · 穿越大气层，冲破最后一道防线" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -58,7 +64,6 @@
         <nav class="nav-links" aria-label="主导航">
           <a href="#features">游戏特色</a>
           <a href="#controls">操作说明</a>
-          <a href="#share">分享游戏</a>
         </nav>
         <button class="btn btn-sm btn-primary nav-play" type="button" data-play>
           <span>立即开战</span><span aria-hidden="true">→</span>
@@ -172,50 +177,6 @@
           </div>
         </section>
 
-        <!-- ------------------------ SHARE ----------------------- -->
-        <section class="section section-alt" id="share">
-          <div class="container">
-            <div class="section-head">
-              <div class="section-kicker">SHARE THE BREACH</div>
-              <h2>一键分享 · 带图链接</h2>
-              <p>点击平台图标即可生成带预览图的分享链接并跳转到对应平台；每次分享点击都会自动计数。</p>
-            </div>
-
-            <div class="share-layout">
-              <div class="share-icons" id="share-icons"></div>
-
-              <div class="share-preview">
-                <div class="share-preview-head">
-                  <span>链接预览卡片</span>
-                  <button class="btn btn-xs" type="button" id="download-share-image">下载分享图</button>
-                </div>
-                <div class="share-card">
-                  <img src="./share-og.png" alt="卡门线突围 分享预览图" width="1200" height="630" />
-                  <div class="share-card-body">
-                    <strong>卡门线突围 · KARMAN BREACH</strong>
-                    <span>从地表一路战至深空 · 免费开玩</span>
-                    <code id="share-url-display"></code>
-                  </div>
-                </div>
-                <div class="share-preview-actions">
-                  <button class="btn btn-xs btn-primary" type="button" id="copy-share-link">复制链接</button>
-                  <span id="share-last-platform">点击下方图标生成分享链接</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="share-stats">
-              <div class="share-stats-head">
-                <span>分享点击统计</span>
-                <div class="panel-actions">
-                  <span class="share-total" id="share-total">累计 0 次</span>
-                  <button class="btn btn-xs btn-danger" type="button" id="reset-analytics">清空统计</button>
-                </div>
-              </div>
-              <div class="share-stat-chips" id="share-stat-chips"></div>
-            </div>
-          </div>
-        </section>
       </main>
 
       <footer class="site-footer">
@@ -231,24 +192,6 @@
           </div>
         </div>
       </footer>
-    </div>
-
-    <!-- 微信分享弹窗：展示带图卡片并复制链接 -->
-    <div class="share-modal" id="wechat-modal" hidden>
-      <div class="share-modal-backdrop" data-close-wechat></div>
-      <div class="share-modal-card" role="dialog" aria-modal="true" aria-labelledby="wechat-modal-title">
-        <div class="share-modal-head">
-          <strong id="wechat-modal-title">分享到微信</strong>
-          <button class="share-modal-close" type="button" data-close-wechat aria-label="关闭">✕</button>
-        </div>
-        <img src="./share-og.png" alt="卡门线突围 分享预览图" />
-        <p>微信暂不支持网页一键唤起，请复制下方链接后粘贴到微信聊天或朋友圈，即可显示这张预览图。</p>
-        <code id="wechat-share-url"></code>
-        <div class="share-modal-actions">
-          <button class="btn btn-primary btn-sm" type="button" id="wechat-copy">复制链接</button>
-          <button class="btn btn-sm btn-ghost" type="button" data-close-wechat>关闭</button>
-        </div>
-      </div>
     </div>
 
     <!-- ============================ 游戏 ============================ -->
