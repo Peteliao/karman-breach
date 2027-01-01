@@ -317,6 +317,23 @@ export class GameScene extends Phaser.Scene {
   private blitzWarnSide: -1 | 0 | 1 = 0;
   private blitzSquad: { left: number; deadline: number; rewardPending: boolean } | null = null;
 
+  // ---- v1.9 anti-AFK LOCK_ON state ----
+  private lockOnGfx!: Phaser.GameObjects.Graphics;
+  /** Scene-clock timestamp when the current 2.5s movement window opened (-1 = unset). */
+  private lockWindowStartAt = -1;
+  private lockMoveAccum = 0;
+  private lastLockPx = -1;
+  private lastLockPy = -1;
+  /** v1.9: boss-fight harassment spawner (absolute scene-clock next-fire time, 0 = unset). */
+  private bossHarassNextAt = 0;
+  /** v1.9: last time the player produced any control input (keys / pointer). */
+  private lastControlInputAt = 0;
+  /** v1.9: smoothed player velocity for LOCK_ON lead-aiming (px per ms, scene clock). */
+  private lockVelX = 0;
+  private lockVelY = 0;
+  /** Scene-clock timestamp of the previous lock-tracking frame (-1 = unset). */
+  private lastLockAt = -1;
+
   private normalBulletKey = '';
   private heavyBulletKey = '';
   private outlineDark = false;
@@ -526,6 +543,8 @@ export class GameScene extends Phaser.Scene {
     this.blitzWarnUntil = 0;
     this.blitzWarnSide = 0;
     this.blitzSquad = null;
+    // v1.9 anti-AFK LOCK_ON reticle overlay.
+    this.lockOnGfx = this.add.graphics().setDepth(DEPTH.OVERLAY - 6).setBlendMode(Phaser.BlendModes.ADD);
 
     // High-visibility red alert overlay for body hits (alpha 0.65 -> 0 over 350ms).
     this.hitAlertRect = this.add
@@ -582,6 +601,14 @@ export class GameScene extends Phaser.Scene {
     this.events.on('kb:fx-lightning', this.onLightning, this);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
     this.input.keyboard?.on('keydown-E', this.onAutopilotKey, this);
+    // v1.9 anti-AFK: any real control input marks the player as "present"
+    // (exempts the LOCK_ON drift allowance; movement also breaks the lock).
+    const markInput = (): void => {
+      this.lastControlInputAt = this.time.now;
+    };
+    this.input.keyboard?.on('keydown', markInput);
+    this.input.on(Phaser.Input.Events.POINTER_DOWN, markInput);
+    this.input.on(Phaser.Input.Events.POINTER_MOVE, markInput);
 
     // QA / console diagnostics mirror.
     (window as unknown as { __kbVfx?: () => unknown }).__kbVfx = () => this.vfxDebugState();
@@ -1023,7 +1050,10 @@ export class GameScene extends Phaser.Scene {
     this.clearRemainingEnemies();
     this.clearHazardsState();
     this.clearBounties();
-    this.player.grantInvincible(this.time.now, 999999);
+    // v1.9 修复：曾用 grantInvincible(now, 999999)，而 resetInvincible 只在切关调用——
+    // 中 Boss 死在幕中，导致整幕剩余时间完全无敌（"碰弹不掉血"主凶）。
+    // 现改为有限的过场保护；弹窗用 scene.pause 冻结时钟，不会在选卡期间耗尽。
+    this.player.resetInvincible(this.time.now, 2800);
     this.audio.playSfx('bossExplosion');
     this.fx.whiteFlash(0.4, 220);
     this.fx.shake(480, 0.018);
@@ -1119,9 +1149,12 @@ export class GameScene extends Phaser.Scene {
     if (added) {
       this.fx.pulseRing(this.player.x, this.player.y, 0xffd76a, 0.2, 2.8, 520, 0.9);
       this.fx.popupText(this.player.x, this.player.y - 64, `强化：${choice.name}`, '#ffd76a', 19);
+      // v1.9 EVO: 每选 1 张卡 → 敌军立即同步反制进化（卡片 UI 红字已预告）。
+      const evoLabel = choice.evoLabel || '⚠ 敌军同步：敌军进化';
+      aiDirector.onPerkPicked(choice.id, evoLabel);
       this.events.emit(EVENTS.TOAST, {
-        text: `强化卡生效 · ${choice.name}（${choice.desc}） 当前 ${this.perks.stacksOf(choice.id)}/${choice.maxStacks} 层`,
-        color: '#ffd76a',
+        text: `强化卡生效 · ${choice.name}（${choice.desc}） 当前 ${this.perks.stacksOf(choice.id)}/${choice.maxStacks} 层 · ${evoLabel} · ${aiDirector.evoLabel}`,
+        color: '#ff8a94',
       });
       this.audio.playSfx('lootCrystal');
     }
@@ -1674,6 +1707,11 @@ export class GameScene extends Phaser.Scene {
       e.elite = true;
       e.setScale(1.14);
       this.fx.pulseRing(x, y, 0xffd76a, 0.12, 0.62, 260, 0.62);
+      // v1.9 EVO 视觉：EVO II+ 的精英带红紫脉冲尾翼标识（更高压迫感一眼可辨）。
+      if (aiDirector.evoLevel >= 2) {
+        e.setTint(0xff9ad9);
+        this.fx.pulseRing(x, y, 0xff4fd8, 0.14, 0.72, 300, 0.7);
+      }
     }
     // ---- V2 #6: AI-assigned weapon reinforcement tier for enemy fighters ----
     if (kind === 'scout' || kind === 'interceptor' || kind === 'bomber' || kind === 'gunship' || kind === 'stealth') {
@@ -1863,8 +1901,9 @@ export class GameScene extends Phaser.Scene {
     const a = (angleDeg * Math.PI) / 180;
     const sp = speed * this.enemyBulletSpeedMul() * aiDirector.modifiers.bulletSpeedMult;
     const frame = extra?.frame ?? (heavy ? this.heavyBulletKey : this.normalBulletKey);
-    // Arcade golden rule: hitbox is ~0.68x the solid white core radius (never includes outer glow/halo).
-    const hitRadius = (heavy ? 8.5 : 5.6) * 0.68 * (extra?.radiusScale ?? 1);
+    // v1.9 校准：判定圆 = 可见实心白芯 × 0.90（不含外层虚化光晕）——
+    // 肉眼穿透驾驶舱必掉血，消除"明明撞到了却不算"。
+    const hitRadius = (heavy ? 8.5 : 5.6) * 0.90 * (extra?.radiusScale ?? 1);
     const scale = extra?.radiusScale ?? 1;
     const homing = extra?.homing === true;
     const turn = homing
@@ -1909,7 +1948,8 @@ export class GameScene extends Phaser.Scene {
     const p = this.player;
     // V2 #5: AI-regulated aim scatter — struggling players see ±10~18° wild spray
     // (near misses instead of guaranteed hits), dominators face ±2~5° precision.
-    const scatter = aiDirector.modifiers.aimScatterDeg;
+    // v1.9: LOCK_ON 期间强制归零（精确瞄准站桩位置）。
+    const scatter = aiDirector.effectiveAimScatterDeg();
     const jitter = (Math.random() - 0.5) * 2 * scatter;
     const base = radToDeg(Math.atan2(p.y - y, p.x - x)) + jitter;
     for (let i = 0; i < count; i++) {
@@ -2197,7 +2237,8 @@ export class GameScene extends Phaser.Scene {
     this.clearRemainingEnemies();
     this.playerBullets.clearAll();
     this.clearHazardsState();
-    this.player.grantInvincible(this.time.now, 999999);
+    // v1.9: bounded cinematic guard (was 999999ms) — next loadStage also resets.
+    this.player.resetInvincible(this.time.now, 2800);
     this.audio.playSfx('bossExplosion');
     this.fx.whiteFlash(0.45, 240);
     this.fx.shake(520, 0.02);
@@ -2245,7 +2286,8 @@ export class GameScene extends Phaser.Scene {
     this.stageClearActive = true;
     this.miniBoss.cleanup();
     this.clearBounties();
-    this.player.grantInvincible(this.time.now, 999999);
+    // v1.9: bounded stage-clear guard (was 999999ms).
+    this.player.resetInvincible(this.time.now, 3000);
     this.clearEnemyBulletsToSparks();
     this.clearRemainingEnemies();
     this.playerBullets.clearAll();
@@ -2979,6 +3021,158 @@ export class GameScene extends Phaser.Scene {
   /*  Player actions                                                  */
   /* ================================================================ */
 
+  /* ================================================================ */
+  /*  v1.9 反挂机 LOCK_ON 静止目标点名                                  */
+  /* ================================================================ */
+
+  /**
+   * Tracks player displacement in 2.5s windows. If the player stays almost
+   * still (< 28px moved) while enemies/bosses are on screen, LOCK_ON fires:
+   * a red shrinking reticle + lock beep, enemy aim scatter forced to 0°, and
+   * a high-speed rush squad dispatched at the player's column. Any real
+   * movement (> 26px from the lock point) clears it immediately.
+   */
+  private updateLockOnSystem(time: number, delta: number): void {
+    const gfx = this.lockOnGfx;
+    const activeGameplay = !this.run.gameOver && !this.stageClearActive && !this.player.dead && !this.modalOpen && !this.bossDying;
+    if (!activeGameplay) {
+      this.lockWindowStartAt = -1;
+      this.lockMoveAccum = 0;
+      this.lastLockPx = -1;
+      this.lastLockPy = -1;
+      this.lockVelX = 0;
+      this.lockVelY = 0;
+      this.lastLockAt = -1;
+      aiDirector.updateLockOn(time, this.player.x, this.player.y);
+      gfx.clear();
+      return;
+    }
+
+    const px = this.player.x;
+    const py = this.player.y;
+    let stepX = 0;
+    let stepY = 0;
+    if (this.lastLockPx >= 0) {
+      stepX = px - this.lastLockPx;
+      stepY = py - this.lastLockPy;
+      this.lockMoveAccum += Math.abs(stepX) + Math.abs(stepY);
+    }
+    this.lastLockPx = px;
+    this.lastLockPy = py;
+    // Smoothed velocity (px per scene-clock ms) for lead-aiming. Uses the
+    // scene-clock frame interval — NOT the clamped `delta`, which in low-FPS
+    // environments is ~8x smaller than the real interval and would blow the
+    // lead estimate up by 8x. Ignores teleports / big jumps.
+    const frameMs = this.lastLockAt >= 0 ? time - this.lastLockAt : 0;
+    if (frameMs > 0 && frameMs < 2000 && Math.abs(stepX) < 60 && Math.abs(stepY) < 60) {
+      const k = 0.25;
+      this.lockVelX += (stepX / frameMs - this.lockVelX) * k;
+      this.lockVelY += (stepY / frameMs - this.lockVelY) * k;
+    }
+    this.lastLockAt = time;
+    // Window timing uses the scene clock (time), NOT accumulated clamped delta —
+    // headless / low-FPS environments clamp delta and would stretch 2.5s to ~50s.
+    if (this.lockWindowStartAt < 0) this.lockWindowStartAt = time;
+    // Input-idle: no key/pointer activity for 2.5s. A player who is genuinely
+    // hands-off can be nudged by environmental drift (desert sandstorm gusts
+    // push ~14px/s = 35px per window) and must still be caught; anyone who is
+    // actively steering (any input) is exempt from the drift allowance.
+    const idleInput = time - this.lastControlInputAt > 2500;
+
+    if (time - this.lockWindowStartAt >= 2500) {
+      const enemiesPresent = this.activeEnemyCount() > 0
+        || (this.boss.active && this.boss.state === 'active')
+        || (this.miniBoss.active && this.miniBoss.state === 'active');
+      const still = this.lockMoveAccum < 28 || (idleInput && this.lockMoveAccum < 64);
+      if (still && enemiesPresent) {
+        const wasActive = aiDirector.lockOnActive;
+        aiDirector.triggerLockOn(px, py, time);
+        if (!wasActive && aiDirector.lockOnActive) {
+          this.audio.playSfx('lockOn');
+          this.fx.popupText(px, py - 58, 'LOCK ON · 静止目标点名!', '#ff2a45', 17);
+          this.fx.pulseRing(px, py, 0xff2a45, 0.2, 1.8, 420, 0.85);
+        }
+      }
+      this.lockWindowStartAt = time;
+      this.lockMoveAccum = 0;
+    }
+
+    aiDirector.updateLockOn(time, px, py, idleInput);
+    if (aiDirector.consumeLockOnRush()) this.dispatchLockOnRush(px, py);
+
+    // Red shrinking reticle drawn on the player craft while locked.
+    gfx.clear();
+    if (aiDirector.lockOnActive) {
+      const pulse = 0.5 + 0.5 * Math.sin(time * 0.03);
+      const base = 34 + 6 * pulse;
+      const tick = 9;
+      gfx.lineStyle(2.2, 0xff2a45, 0.9);
+      gfx.strokeCircle(px, py, base);
+      gfx.lineStyle(1.4, 0xff6a78, 0.7);
+      gfx.strokeCircle(px, py, base + 7);
+      // 4 corner bracket ticks that rotate slowly
+      const rot = time * 0.004;
+      for (let i = 0; i < 4; i++) {
+        const a = rot + (i * Math.PI) / 2;
+        const x1 = px + Math.cos(a) * (base - 3);
+        const y1 = py + Math.sin(a) * (base - 3);
+        const x2 = px + Math.cos(a) * (base + tick);
+        const y2 = py + Math.sin(a) * (base + tick);
+        gfx.lineStyle(3, 0xff2a45, 0.95);
+        gfx.beginPath();
+        gfx.moveTo(x1, y1);
+        gfx.lineTo(x2, y2);
+        gfx.strokePath();
+      }
+      // inner converging ring
+      gfx.lineStyle(1.6, 0xffd0d6, 0.75);
+      gfx.strokeCircle(px, py, 16 + 4 * pulse);
+    }
+  }
+
+  /** LOCK_ON 触发时：派出一波高速直冲玩家坐标的突袭战机（+ 边角激光发射器）。 */
+  private dispatchLockOnRush(px: number, py: number): void {
+    if (this.run.gameOver || this.stageClearActive) return;
+    const x = clamp(px, 44, GAME_WIDTH - 44);
+    this.spawnEnemy('blitz', x - 34, -34, { speedY: 320 });
+    this.spawnEnemy('blitz', x + 34, -62, { speedY: 300 });
+    // One laser emitter on the nearer top corner (harassment at the stationary column).
+    const sideX = px < GAME_WIDTH / 2 ? GAME_WIDTH - 54 : 54;
+    this.spawnEnemy('laserEmitter', sideX, 96, { targetY: 96 });
+    // 点名直射齐射：从玩家正上方朝锁定坐标打 3 连扇面（LOCK_ON 期间散偏=0）。
+    // 带速度提前量：被沙暴阵风匀速吹偏的挂机玩家会被算中；轻推变向走位即可甩掉。
+    const tFlight = 2.9;
+    const leadX = clamp(px + this.lockVelX * 1000 * tFlight, 12, GAME_WIDTH - 12);
+    const leadY = clamp(py + this.lockVelY * 1000 * tFlight, 60, GAME_HEIGHT - 40);
+    const base = (Math.atan2(leadY - 26, leadX - x) * 180) / Math.PI;
+    for (let i = -1; i <= 1; i++) this.enemyShot(x, 26, base + i * 12, 255, false);
+    this.fx.pulseRing(px, py, 0xff2a45, 0.18, 2.6, 480, 0.8);
+    this.audio.playSfx('radioCall');
+  }
+
+  /**
+   * v1.9: 常规敌机在 Boss 战中保留适量骚扰火力（此前 stopForFinalBoss 让全场
+   * 完全哑火）。按难度节制：EASY 仅偶尔单机 / NORMAL 双机 / HARD 双机+概率突袭机。
+   */
+  private updateBossHarass(time: number, delta: number): void {
+    if (!this.bossReady || !this.boss.active || this.boss.state !== 'active'
+      || this.run.gameOver || this.stageClearActive || this.modalOpen || this.player.dead) {
+      this.bossHarassNextAt = 0;
+      return;
+    }
+    const diff = aiDirector.spec.id;
+    const interval = diff === 'hard' ? 6200 : diff === 'normal' ? 8200 : 12000;
+    if (this.bossHarassNextAt === 0) this.bossHarassNextAt = time + interval;
+    if (time < this.bossHarassNextAt) return;
+    this.bossHarassNextAt = time + interval;
+    if (this.activeEnemyCount() >= 4) return; // keep the boss the star of the show
+    const cx = Phaser.Math.Between(70, GAME_WIDTH - 70);
+    const kind: StageWave['kind'] = diff === 'hard' && Math.random() < 0.4 ? 'interceptor' : 'scout';
+    this.spawnEnemy(kind, cx - 30, -30, { speedY: diff === 'hard' ? 195 : 160 });
+    if (diff !== 'easy') this.spawnEnemy(kind, cx + 34, -64, { speedY: 178 });
+    if (diff === 'hard' && Math.random() < 0.35) this.spawnEnemy('blitz', cx, -92, { speedY: 255 });
+  }
+
   hitPlayer(): void {
     const now = this.time.now;
     if (this.player.dead || this.player.isInvincible(now) || this.run.gameOver || this.stageClearActive) return;
@@ -3015,9 +3209,10 @@ export class GameScene extends Phaser.Scene {
       this.fx.shake(140, 0.01);
       const fx = this.perks?.effects;
       const clearedShield = this.clearBulletsAroundPlayer(140 * (fx?.blastRadiusMult ?? 1), 0x9fe8ff);
-      this.player.grantInvincible(now, 1200 + (fx?.invulnBufferMs ?? 0));
+      // v1.9: 护盾破碎保护 1.2s → 0.8s（连环失误真正致命）。
+      this.player.grantInvincible(now, 800 + (fx?.invulnBufferMs ?? 0));
       this.fx.popupText(this.player.x, this.player.y - 52, '护盾破碎!', '#7ef5ff', 20);
-      this.events.emit(EVENTS.TOAST, { text: '护盾破碎 · 清除近身弹幕并获得 1.2s 保护', color: '#7ef5ff' });
+      this.events.emit(EVENTS.TOAST, { text: '护盾破碎 · 清除近身弹幕并获得 0.8s 保护', color: '#7ef5ff' });
       void clearedShield;
       this.lastHudSig = '';
       this.emitHud(true);
@@ -4094,6 +4289,8 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.player.tick(time, delta);
+    this.updateLockOnSystem(time, delta);
+    this.updateBossHarass(time, delta);
     this.playerBullets.forEachActive((b) => b.tick(time, delta));
     this.enemyBullets.forEachActive((b) => b.tick(time, enemyDelta));
 
@@ -4228,9 +4425,10 @@ export class GameScene extends Phaser.Scene {
 
     const ot = this.run.overtimeLevel;
     const isOvertimeAct = this.run.actNumber > this.run.guaranteedActs;
+    const evoTag = aiDirector.evoLevel > 0 ? ` · ${aiDirector.evoLabel}` : '';
     const actLabel = this.run.mode === 'bossRush'
-      ? 'BOSS RUSH'
-      : isOvertimeAct ? `OT-${Math.max(1, ot)} / 延战` : `ACT ${this.run.actNumber} / ${this.run.guaranteedActs}`;
+      ? `BOSS RUSH${evoTag}`
+      : isOvertimeAct ? `OT-${Math.max(1, ot)} / 延战${evoTag}` : `ACT ${this.run.actNumber} / ${this.run.guaranteedActs}${evoTag}`;
 
     return {
       mode: this.run.mode,
@@ -4462,6 +4660,22 @@ export class GameScene extends Phaser.Scene {
       bgLitLayers: this.bg?.litLayerCount() ?? 0,
       mapLayers: this.bg?.layerRoles() ?? {},
       mapEvents: this.environmentDirector?.debugState() ?? null,
+      // v1.9: EVO 敌军同步进化 + LOCK_ON 反挂机状态（F9 / QA 可见）
+      evo: {
+        level: aiDirector.evoLevel,
+        label: aiDirector.evoLabel,
+        progress: Number(aiDirector.evoProgress.toFixed(3)),
+        hpMult: Number(aiDirector.evoHpMult.toFixed(3)),
+        eliteShieldChance: Number(aiDirector.evoEliteShieldChance.toFixed(3)),
+        rushMult: Number(aiDirector.evoRushMult.toFixed(3)),
+        tierBonus: Number(aiDirector.evoTierBonus.toFixed(3)),
+        lastCounter: aiDirector.lastEvoCounterLabel,
+      },
+      lockOn: {
+        active: aiDirector.lockOnActive,
+        triggers: aiDirector.lockOnTriggerCount,
+        scatterDeg: aiDirector.effectiveAimScatterDeg(),
+      },
       weaponVisuals: this.weaponVisuals?.debugState() ?? null,
       bossDamage: this.boss?.damageState() ?? null,
       bossDeath: this.bossDeathDirector?.debugState() ?? null,

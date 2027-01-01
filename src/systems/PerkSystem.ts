@@ -1,12 +1,14 @@
 import {
   PERKS,
   PERK_BY_ID,
+  PERK_EVO,
   PERK_IDS,
   PERK_TIER_LABEL,
   type PerkDef,
   type PerkId,
   type PerkTier,
 } from '../config/perks';
+import { aiDirector } from './AIDirector';
 
 export interface PerkEffects {
   weaponDamageMult: number;
@@ -54,6 +56,8 @@ export interface PerkChoice {
   desc: string;
   stacks: number;
   maxStacks: number;
+  /** v1.9: 卡片底部红色反制说明（⚠ 敌军同步：…）。 */
+  evoLabel: string;
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -79,7 +83,9 @@ function computeEffects(stacks: Record<string, number>): PerkEffects {
   const crystal = s('crystal_resonance');
   const overdrive = s('overdrive_ext');
   return {
-    weaponDamageMult: 1 + 0.18 * dmg,
+    // v1.9 收敛：主武器 +18%→+10%（上限 3 层）；暴击 +15%→+8%（上限 3 层）；
+    // 自动护盾冷却 45s→75s（HARD 上限 1 层）——防止叠出挂机秒全屏的无敌号。
+    weaponDamageMult: 1 + 0.10 * dmg,
     fireIntervalMult: 1 / (1 + 0.12 * rate),
     bulletScaleBonus: 0.12 * heavy,
     pierceBonus: heavy,
@@ -88,11 +94,11 @@ function computeEffects(stacks: Record<string, number>): PerkEffects {
     blastRadiusMult: 1 + 0.35 * blast,
     chainArcChance: clamp(0.25 * chain, 0, 0.75),
     chainArcMult: chain > 0 ? 0.45 + 0.15 * (chain - 1) : 0,
-    critChance: clamp(0.15 * crit, 0, 0.75),
+    critChance: clamp(0.08 * crit, 0, 0.75),
     critMult: crit > 0 ? 2.2 + 0.15 * (crit - 1) : 2.2,
     grazeRadiusMult: 1 + 0.35 * graze,
     grazeChargeMult: graze > 0 ? 2 : 1,
-    autoShieldCooldownMs: shield > 0 ? 45000 * Math.pow(0.72, shield - 1) : 0,
+    autoShieldCooldownMs: shield > 0 ? 75000 * Math.pow(0.82, shield - 1) : 0,
     supportDurationMult: 1 + 0.35 * support,
     supportPowerMult: 1 + 0.35 * support,
     autopilotDurationMult: 1 + 0.25 * tactical,
@@ -141,15 +147,23 @@ export class PerkSystem {
     return this.stacks[id] ?? 0;
   }
 
+  /** v1.9: 难度自适应叠加上限（HARD 下自动护盾上限 1 层）。 */
+  maxStacksFor(id: PerkId): number {
+    const def = PERK_BY_ID[id];
+    if (!def) return 0;
+    if (id === 'auto_shield' && aiDirector.spec.id === 'hard') return Math.min(def.maxStacks, 1);
+    return def.maxStacks;
+  }
+
   canAdd(id: PerkId): boolean {
-    return this.stacksOf(id) < PERK_BY_ID[id].maxStacks;
+    return this.stacksOf(id) < this.maxStacksFor(id);
   }
 
   add(id: PerkId): boolean {
     const def = PERK_BY_ID[id];
     if (!def) return false;
     const cur = this.stacksOf(id);
-    if (cur >= def.maxStacks) return false;
+    if (cur >= this.maxStacksFor(id)) return false;
     this.stacks[id] = cur + 1;
     this.effects = computeEffects(this.stacks);
     return true;
@@ -207,7 +221,8 @@ export class PerkSystem {
       tierLabel: PERK_TIER_LABEL[def.tier],
       desc: def.desc,
       stacks: this.stacksOf(def.id),
-      maxStacks: def.maxStacks,
+      maxStacks: this.maxStacksFor(def.id),
+      evoLabel: PERK_EVO[def.id]?.label ?? '',
     };
   }
 
@@ -220,7 +235,7 @@ export class PerkSystem {
     const ot = Math.max(0, ctx.overtimeLevel ?? 0);
     const act = Math.max(1, ctx.actNumber ?? 1);
     const biasRare = Math.max(0.2, ctx.biasRare ?? 1);
-    let pool = PERKS.filter((p) => this.stacksOf(p.id) < p.maxStacks);
+    let pool = PERKS.filter((p) => this.stacksOf(p.id) < this.maxStacksFor(p.id));
     if (pool.length < count) pool = PERKS.slice();
     const picked: PerkDef[] = [];
     const available = pool.slice();

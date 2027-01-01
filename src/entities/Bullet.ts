@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { DEPTH, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
-import { disablePooledBody, enablePooledBody } from '../core/PhysicsLifecycle';
+import { disablePooledBody, enablePooledBody, setWorldCircleBody } from '../core/PhysicsLifecycle';
 import { getAwakeningVisual, WEAPON_VISUAL_PROFILES, type WeaponVisualId } from '../systems/weapons/WeaponVisualProfile';
 import type { GameScene } from '../scenes/GameScene';
 
@@ -170,7 +170,8 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
     this.setRotation(opts.rotation ?? 0);
 
     const body = this.body as Phaser.Physics.Arcade.Body;
-    body.setCircle(this.radius, this.width / 2 - this.radius, this.height / 2 - this.radius);
+    // v1.9: 世界空间圆 body —— 判定半径不受贴图缩放/池化复用影响，圆心严格对齐贴图中心。
+    setWorldCircleBody(this, this.radius);
     body.setAllowGravity(false);
     this.setVelocity(opts.vx, opts.vy);
 

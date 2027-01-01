@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { DEPTH, GAME_HEIGHT, GAME_WIDTH, PLAYER_SPEED, SAFE_BOTTOM, SAFE_TOP, clamp } from '../constants';
 import { MAX_WEAPON_LEVEL, WEAPONS, type WeaponType } from '../config/weapons';
 import { AWAKEN_LABEL, AWAKEN_MAX_TIER, AWAKEN_NEED } from '../config/perks';
-import { disablePooledBody } from '../core/PhysicsLifecycle';
+import { disablePooledBody, setWorldCircleBody } from '../core/PhysicsLifecycle';
 import { applyPlayerSkin } from '../core/HdPlayerSkin';
 import { quality } from '../core/Quality';
 import { addInternalGlow } from '../systems/PostFx';
@@ -28,6 +28,8 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
   missilePodLevel = 0;
   overdriveUntil = 0;
   invincibleUntil = 0;
+  /** v1.9 核心受击圆半径（6.5px，HARD 7.0px）；白芯视觉按 coreRadius/5 等比放大。 */
+  coreRadius = 6.5;
   powerBoostUntil = 0;
   bombCooldownUntil = 0;
   grazeUntil = 0;
@@ -76,8 +78,13 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     scene.lightRig?.attach(this, true);
 
     const body = this.body as Phaser.Physics.Arcade.Body;
-    const radius = 5;
-    body.setCircle(radius, this.width / 2 - radius, this.height / 2 - radius);
+    // v1.9: 核心受击圆 5px → 6.5px（HARD 7.0px），肉眼穿透驾驶舱必掉血。
+    const hardMode = scene.aiDirector.spec.id === 'hard';
+    this.coreRadius = hardMode ? 7.0 : 6.5;
+    // v1.9: 世界空间圆 body —— HD 皮肤归一化后 scaleX≈0.15，直接 setCircle 会把
+    // 命中圆缩到 ~1px（"碰弹不掉血"真凶之一）。helper 按缩放反算源半径，保持世界半径精确。
+    const radius = this.coreRadius;
+    setWorldCircleBody(this, radius);
     body.setAllowGravity(false);
 
     this.hitbox = scene.add.image(x, y, 'player_hitbox');
@@ -367,8 +374,11 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
 
   takeHit(now: number): void {
     const buffer = this.scene.perks?.effects.invulnBufferMs ?? 0;
+    const diff = this.scene.aiDirector.spec.id;
+    // v1.9: 受击后无敌 2.5s → 1.4s（HARD 1.0s，EASY 1.6s）——连环失误真正致命。
+    const baseMs = diff === 'hard' ? 1000 : diff === 'easy' ? 1600 : 1400;
     this.weaponLevel = Math.max(1, this.weaponLevel - 1);
-    this.invincibleUntil = now + 2500 + buffer;
+    this.invincibleUntil = now + baseMs + buffer;
     this.grazeUntil = now + 400;
   }
 
@@ -467,10 +477,12 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     const nearestDist = Math.sqrt(nearestD2);
     const nearBullet = nearestDist < 95;
     const showHit = inv || grazeGlow || this.bombCharge >= 90 || nearBullet;
-    const hitAlpha = inv ? 1 : nearBullet ? clamp(0.6 + ((95 - nearestDist) / 95) * 0.4, 0.6, 1) : 0.9;
+    // v1.9: 白芯高亮更清晰，且视觉半径 = 实际受击圆（coreRadius / 5 等比放大）。
+    const hitAlpha = inv ? 1 : nearBullet ? clamp(0.75 + ((95 - nearestDist) / 95) * 0.25, 0.75, 1) : 0.9;
+    const coreScale = this.coreRadius / 5;
     this.hitbox.setAlpha(showHit ? hitAlpha : 0);
     this.hitbox.setVisible(showHit);
-    this.hitbox.setScale(inv ? 1.15 : nearBullet ? 1.08 + 0.12 * (1 - nearestDist / 95) : 1);
+    this.hitbox.setScale((inv ? 1.15 : nearBullet ? 1.08 + 0.12 * (1 - nearestDist / 95) : 1) * coreScale);
     this.aura.setPosition(this.x, this.y);
     const overdrive = this.overdriveActive(time);
     this.setTint(overdrive ? 0xffe6a8 : 0xffffff);

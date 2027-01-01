@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { DEPTH, EVENTS, GAME_HEIGHT, GAME_WIDTH, clamp, radToDeg } from '../constants';
 import type { MiniBossAttack, MiniBossDef } from '../config/miniBosses';
-import { disablePooledBody, enablePooledBody } from '../core/PhysicsLifecycle';
+import { disablePooledBody, enablePooledBody, setWorldCircleBody } from '../core/PhysicsLifecycle';
 import { HdAssetLoader } from '../core/HdAssetLoader';
 import { quality } from '../core/Quality';
 import { addInternalGlow } from '../systems/PostFx';
@@ -123,7 +123,7 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
     const body = this.body as Phaser.Physics.Arcade.Body;
     body.setAllowGravity(false);
     const r = def.radius;
-    body.setCircle(r, this.width / 2 - r, this.height / 2 - r);
+    setWorldCircleBody(this, r);
     this.setVelocity(0, 0);
     this.createParts(def);
     if (this.shield) this.shield.detach();
@@ -158,7 +158,7 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
       const body = sprite.body as Phaser.Physics.Arcade.Body;
       body.setAllowGravity(false);
       const pr = 15;
-      body.setCircle(pr, sprite.width / 2 - pr, sprite.height / 2 - pr);
+      setWorldCircleBody(sprite, pr);
       sprite.setData('partIndex', i);
       sprite.setData('baseTint', undefined);
       sprite.setTintMode(Phaser.TintModes.MULTIPLY);
@@ -313,7 +313,10 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
     const ot = Math.min(4, this.overtimeLevel);
     const baseInterval = this.phaseIndex === 1 ? 1.45 : 1.9;
     const otSpeed = Math.max(0.78, 1 - 0.05 * ot);
-    this.attackTimer = (baseInterval * otSpeed * art.phasePaceMult)
+    // v1.9: HARD 中 Boss 攻击间隔收紧 12%，EASY 放缓 10%。
+    const mbDiff = this.scene.aiDirector.spec.id;
+    const diffPace = mbDiff === 'hard' ? 0.88 : mbDiff === 'easy' ? 1.10 : 1;
+    this.attackTimer = (baseInterval * otSpeed * art.phasePaceMult * diffPace)
       / Math.max(0.6, this.scene.aiDirector.modifiers.fireRateMult);
   }
 
@@ -340,11 +343,14 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
       }
       case 'ringGap': {
         const c = this.corePos();
-        s.enemyRing(c.x, c.y, 12 + Math.min(4, ot), 168, 0, false, this.aimDeg(), 86);
+        // v1.9: 安全缺口按难度收紧 — EASY 82° / NORMAL 68° / HARD 58°。
+        const mgd = this.scene.aiDirector.spec.id;
+        const gapDeg = mgd === 'hard' ? 58 : mgd === 'normal' ? 68 : 82;
+        s.enemyRing(c.x, c.y, 12 + Math.min(4, ot), 168, 0, false, this.aimDeg(), gapDeg);
         this.addTimer(540, () => {
           if (this.state !== 'active') return;
           const q = this.corePos();
-          s.enemyRing(q.x, q.y, 12, 176, 9, false, this.aimDeg(), 80);
+          s.enemyRing(q.x, q.y, 12, 176, 9, false, this.aimDeg(), gapDeg - 6);
         });
         break;
       }

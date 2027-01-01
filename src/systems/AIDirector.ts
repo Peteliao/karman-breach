@@ -1,4 +1,5 @@
 import { AUTOPILOT_QUOTA, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
+import { PERK_EVO, type PerkId } from '../config/perks';
 
 export type DifficultyMode = 'easy' | 'normal' | 'hard';
 export type FlowPhase = 'BUILD_UP' | 'PEAK' | 'RELAX' | 'RESCUE';
@@ -60,14 +61,15 @@ export const DIFFICULTY_SPECS: Record<DifficultyMode, DifficultySpec> = {
     id: 'normal', label: '王牌', en: 'NORMAL',
     lives: 3, bombs: 3, clampMin: 0.85, clampMax: 1.65,
     baseAggression: 1.06, rescueMaxPerStage: 2, rescueCooldownMs: 52000,
-    upgradePityMs: 26000, sustainPityMs: 42000,
+    upgradePityMs: 48000, sustainPityMs: 70000,
     hpClamp: [0.95, 11.0], bossHpClamp: [1.00, 6.8],
   },
   hard: {
     id: 'hard', label: '噩梦', en: 'HARD',
     lives: 2, bombs: 2, clampMin: 1.12, clampMax: 2.10,
-    baseAggression: 1.26, rescueMaxPerStage: 1, rescueCooldownMs: 85000,
-    upgradePityMs: 34000, sustainPityMs: 58000,
+    // v1.9: HARD 关闭无条件救场（rescueMaxPerStage 0）——不再送盾/送空袭保底。
+    baseAggression: 1.26, rescueMaxPerStage: 0, rescueCooldownMs: 85000,
+    upgradePityMs: 75000, sustainPityMs: 110000,
     hpClamp: [1.15, 18.0], bossHpClamp: [1.18, 9.8],
   },
 };
@@ -273,6 +275,14 @@ export interface DirectorDebugState {
   t3Cap: number;
   tactic: CounterTactic;
   tacticLabel: string;
+  /** v1.9: EVO 敌军同步进化 + LOCK_ON 反挂机点名（F9 / HUD 实时显示）。 */
+  evoLevel: number;
+  evoLabel: string;
+  evoHpMult: number;
+  evoEliteShieldChance: number;
+  evoRushMult: number;
+  evoLastCounter: string;
+  lockOn: boolean;
   logs: string[];
 }
 
@@ -304,11 +314,11 @@ export interface DirectorSnapshot {
   clearedStageActs?: number;
 }
 
-/** Fair global active enemy bullet soft caps by difficulty. */
+/** Fair global active enemy bullet soft caps by difficulty (v1.9 recalibrated). */
 export const ENEMY_BULLET_CAP: Record<DifficultyMode, number> = {
-  easy: 48,
-  normal: 96,
-  hard: 140,
+  easy: 50,
+  normal: 82,
+  hard: 128,
 };
 
 /* ================================================================ */
@@ -400,13 +410,13 @@ export interface BossArtilleryParams {
 /** Hard ceilings for high-pressure modifiers so PEAK stays readable. */
 const FIRE_RATE_CAP: Record<DifficultyMode, number> = {
   easy: 1.05,
-  normal: 1.30,
-  hard: 1.45,
+  normal: 1.24,
+  hard: 1.32,
 };
 const BULLET_SPEED_CAP: Record<DifficultyMode, number> = {
   easy: 0.98,
-  normal: 1.18,
-  hard: 1.30,
+  normal: 1.14,
+  hard: 1.24,
 };
 
 /** Single source of truth for medal chain values (chain index 0..4). */
@@ -489,43 +499,50 @@ type CategoryCaps = Record<CategoryKey, CategoryCap>;
 /**
  * Long-run quotas are sized for 3-minute acts (previously written for a 1-minute short stage).
  * actBudget is refilled to full whenever a new act starts; minuteBudget refreshes every 60s.
+ *
+ * v1.9 稀缺化重构：actBudget 整体砍掉 65~70% —— 每一件道具都必须珍贵且让人兴奋。
+ * oneUp / aiTactical 的 actBudget 归零 = 随机掉落通道彻底关闭，只剩全局配额特例。
  */
 const CATEGORY_CAPS: Record<DifficultyMode, CategoryCaps> = {
   easy: {
-    weapon: { cooldownMs: 11000, actBudget: 9, minuteBudget: 4 },
-    sustain: { cooldownMs: 15000, actBudget: 8, minuteBudget: 3 },
-    shard: { cooldownMs: 18000, actBudget: 4, minuteBudget: 2 },
-    oneUp: { cooldownMs: 90000, actBudget: 1, minuteBudget: 1 },
-    bomb: { cooldownMs: 10000, actBudget: 7, minuteBudget: 3 },
-    support: { cooldownMs: 28000, actBudget: 5, minuteBudget: 2 },
-    score: { cooldownMs: 4000, actBudget: 18, minuteBudget: 8 },
-    aiTactical: { cooldownMs: 30000, actBudget: 1, minuteBudget: 1 },
-  },
-  normal: {
-    weapon: { cooldownMs: 15000, actBudget: 7, minuteBudget: 3 },
-    sustain: { cooldownMs: 21000, actBudget: 4, minuteBudget: 2 },
-    shard: { cooldownMs: 24000, actBudget: 3, minuteBudget: 2 },
-    oneUp: { cooldownMs: 120000, actBudget: 1, minuteBudget: 1 },
-    bomb: { cooldownMs: 14000, actBudget: 4, minuteBudget: 2 },
-    support: { cooldownMs: 40000, actBudget: 3, minuteBudget: 2 },
-    score: { cooldownMs: 5000, actBudget: 15, minuteBudget: 7 },
+    weapon: { cooldownMs: 26000, actBudget: 3, minuteBudget: 2 },
+    sustain: { cooldownMs: 34000, actBudget: 2, minuteBudget: 1 },
+    shard: { cooldownMs: 30000, actBudget: 1, minuteBudget: 1 },
+    oneUp: { cooldownMs: 90000, actBudget: 0, minuteBudget: 0 },
+    bomb: { cooldownMs: 22000, actBudget: 2, minuteBudget: 1 },
+    support: { cooldownMs: 52000, actBudget: 2, minuteBudget: 1 },
+    score: { cooldownMs: 8000, actBudget: 6, minuteBudget: 3 },
     aiTactical: { cooldownMs: 45000, actBudget: 1, minuteBudget: 1 },
   },
+  normal: {
+    weapon: { cooldownMs: 34000, actBudget: 2, minuteBudget: 1 },
+    sustain: { cooldownMs: 42000, actBudget: 1, minuteBudget: 1 },
+    shard: { cooldownMs: 36000, actBudget: 1, minuteBudget: 1 },
+    oneUp: { cooldownMs: 120000, actBudget: 0, minuteBudget: 0 },
+    bomb: { cooldownMs: 26000, actBudget: 1, minuteBudget: 1 },
+    support: { cooldownMs: 70000, actBudget: 1, minuteBudget: 1 },
+    score: { cooldownMs: 9000, actBudget: 5, minuteBudget: 2 },
+    aiTactical: { cooldownMs: 60000, actBudget: 1, minuteBudget: 1 },
+  },
   hard: {
-    weapon: { cooldownMs: 19000, actBudget: 6, minuteBudget: 3 },
-    sustain: { cooldownMs: 27000, actBudget: 3, minuteBudget: 2 },
-    shard: { cooldownMs: 28000, actBudget: 2, minuteBudget: 2 },
-    oneUp: { cooldownMs: 150000, actBudget: 1, minuteBudget: 1 },
-    bomb: { cooldownMs: 18000, actBudget: 3, minuteBudget: 2 },
-    support: { cooldownMs: 52000, actBudget: 2, minuteBudget: 1 },
-    score: { cooldownMs: 6000, actBudget: 14, minuteBudget: 6 },
-    aiTactical: { cooldownMs: 90000, actBudget: 1, minuteBudget: 1 },
+    weapon: { cooldownMs: 42000, actBudget: 2, minuteBudget: 1 },
+    sustain: { cooldownMs: 52000, actBudget: 1, minuteBudget: 1 },
+    shard: { cooldownMs: 40000, actBudget: 1, minuteBudget: 1 },
+    oneUp: { cooldownMs: 150000, actBudget: 0, minuteBudget: 0 },
+    bomb: { cooldownMs: 30000, actBudget: 1, minuteBudget: 1 },
+    support: { cooldownMs: 80000, actBudget: 1, minuteBudget: 1 },
+    score: { cooldownMs: 11000, actBudget: 4, minuteBudget: 2 },
+    aiTactical: { cooldownMs: 90000, actBudget: 0, minuteBudget: 0 },
   },
 };
 
-/** Global (whole-stage) caps for rare quota-bound strategic drops in long runs. */
-const ONE_UP_GLOBAL_CAP: Record<DifficultyMode, number> = { easy: 9, normal: 7, hard: 5 };
-const AUTOPILOT_GLOBAL_CAP: Record<DifficultyMode, number> = { easy: 7, normal: 5, hard: 3 };
+/** Global (whole-stage) caps for rare quota-bound strategic drops in long runs.
+ * v1.9: 1UP 收紧为全局最多 2/1/0（HARD 完全关闭随机 1UP，仅靠残机碎片与 Boss 极低概率）；
+ * 随机托管芯片全局最多 2/1/0（HARD 禁用随机托管，仅保留副驾）。 */
+const ONE_UP_GLOBAL_CAP: Record<DifficultyMode, number> = { easy: 2, normal: 1, hard: 0 };
+const AUTOPILOT_GLOBAL_CAP: Record<DifficultyMode, number> = { easy: 2, normal: 1, hard: 0 };
+/** HARD-only consolation: a boss kill may still roll one last-resort 1UP at low odds. */
+const HARD_BOSS_ONE_UP_CHANCE = 0.12;
 
 const ITEM_CATEGORY: Record<LootKind, CategoryKey> = {
   CRYSTAL_WEAPON: 'weapon', MISSILE_POD: 'weapon', OVERDRIVE: 'weapon',
@@ -705,6 +722,8 @@ export class AIDirector {
     playerPower: 1, avgTtlMs: -1, targetTtlMs: TARGET_TTL_LIGHT_MS,
     offscreenBlocked: 0, activeEnemies: 0, emptySec: 0, hpPi: 0,
     t3Cap: 2, tactic: 'NONE', tacticLabel: '',
+    evoLevel: 0, evoLabel: 'EVO 0', evoHpMult: 1, evoEliteShieldChance: 0, evoRushMult: 1,
+    evoLastCounter: '', lockOn: false,
     logs: ['', '', ''],
   };
   private categories: Record<CategoryKey, CategoryState> = {
@@ -729,6 +748,22 @@ export class AIDirector {
     items: new Array<LootKind>(12).fill('MEDAL'),
     count: 0, medals: 0, medalValue: 100, shower: false, reason: '',
   };
+
+  /* ================================================================ */
+  /*  v1.9 EVO 敌军同步进化 + LOCK_ON 反挂机点名                        */
+  /* ================================================================ */
+  private evoPoints = 0;
+  private evoArmor = 0;
+  private evoShield = 0;
+  private evoRush = 0;
+  private lastEvoCounter = '';
+  /** 反挂机点名（LOCK_ON）：玩家 ≥2.5s 几乎静止时触发，轻推走位即解除。 */
+  lockOnActive = false;
+  private lockOnUntil = 0;
+  private lockOnX = 0;
+  private lockOnY = 0;
+  private lockOnRushPending = false;
+  lockOnTriggerCount = 0;
 
   constructor() {
     this.profile = this.loadProfile();
@@ -851,6 +886,128 @@ export class AIDirector {
     return Math.max(0, this.oneUpQuotaTotal - this.oneUpUsed - this.pendingOneUps);
   }
 
+  /* ================================================================ */
+  /*  v1.9 EVO 敌军同步进化（强化三选一 → 敌军反制军备进化）            */
+  /* ================================================================ */
+  /** 累计 EVO 点数达到这些阈值时进化等级提升（HARD 每卡 ×1.25 速度）。 */
+  static readonly EVO_THRESHOLDS = [0, 2, 5, 9, 14, 20] as const;
+  static readonly EVO_LABELS = ['EVO 0', 'EVO I', 'EVO II', 'EVO III', 'EVO IV', 'EVO V'] as const;
+
+  get evoLevel(): number {
+    let lv = 0;
+    for (let i = 1; i < AIDirector.EVO_THRESHOLDS.length; i++) {
+      if (this.evoPoints >= AIDirector.EVO_THRESHOLDS[i]) lv = i;
+    }
+    return lv;
+  }
+
+  get evoLabel(): string {
+    return AIDirector.EVO_LABELS[this.evoLevel];
+  }
+
+  /** 0..1 progress toward the next EVO level (HUD bar). */
+  get evoProgress(): number {
+    const lv = this.evoLevel;
+    const th = AIDirector.EVO_THRESHOLDS;
+    if (lv >= th.length - 1) return 1;
+    return clamp((this.evoPoints - th[lv]) / (th[lv + 1] - th[lv]), 0, 1);
+  }
+
+  /** 装甲桶：敌军血量 +12% / 装甲桶点数（上限 4 次生效 = +48%）。 */
+  get evoHpMult(): number {
+    return 1 + 0.12 * Math.min(4, this.evoArmor);
+  }
+
+  /** 护盾桶：精英/带盾单位获得能量护盾的概率。 */
+  get evoEliteShieldChance(): number {
+    return Math.min(0.14 * this.evoShield, 0.55);
+  }
+
+  /** 突袭桶：突袭部队频率与速度倍率。 */
+  get evoRushMult(): number {
+    return 1 + 0.18 * Math.min(4, this.evoRush);
+  }
+
+  /** 装甲桶对 T2/T3 武器强化晋升概率的加成。 */
+  get evoTierBonus(): number {
+    return Math.min(0.22, 0.05 * this.evoArmor);
+  }
+
+  get lastEvoCounterLabel(): string {
+    return this.lastEvoCounter;
+  }
+
+  /** 新一局开始时清零（同一局内跨关累计，EVO 是整局压力线）。 */
+  resetEvo(): void {
+    this.evoPoints = 0;
+    this.evoArmor = 0;
+    this.evoShield = 0;
+    this.evoRush = 0;
+    this.lastEvoCounter = '';
+    this.lockOnActive = false;
+    this.lockOnUntil = 0;
+    this.lockOnRushPending = false;
+    this.lockOnTriggerCount = 0;
+  }
+
+  /** 玩家在强化三选一中选下 1 张卡 → 敌军立即同步反制进化。 */
+  onPerkPicked(perkId: PerkId, label: string): void {
+    const gain = this.spec.id === 'hard' ? 1.25 : 1;
+    const cat = PERK_EVO[perkId]?.cat ?? 'armor';
+    this.evoPoints += gain;
+    if (cat === 'armor') this.evoArmor += gain;
+    else if (cat === 'shield') this.evoShield += gain;
+    else this.evoRush += gain;
+    this.lastEvoCounter = label;
+    this.pushLog(`[${label} · ${this.evoLabel}]`);
+    this.recomputeModifiers();
+  }
+
+  /* ---- v1.9 反挂机 LOCK_ON 静止目标点名 ---- */
+  /** 玩家连续 ≥2.5s 位移 <28px 且场上存在敌人/Boss 时由 GameScene 调用。 */
+  triggerLockOn(x: number, y: number, now: number): void {
+    if (this.lockOnActive) return;
+    this.lockOnActive = true;
+    this.lockOnUntil = now + 2600;
+    this.lockOnX = x;
+    this.lockOnY = y;
+    this.lockOnRushPending = true;
+    this.lockOnTriggerCount += 1;
+    this.pushLog('[LOCK_ON 静止目标点名 · 敌方狙击精度归零]');
+  }
+
+  /** 每帧调用：超时、或主动操作移动离开锁定点（>26px）立即解除；无输入慢速漂移时锚点跟随。 */
+  updateLockOn(now: number, px: number, py: number, idleInput = false): void {
+    if (!this.lockOnActive) return;
+    if (now >= this.lockOnUntil) {
+      this.lockOnActive = false;
+      return;
+    }
+    const dx = px - this.lockOnX;
+    const dy = py - this.lockOnY;
+    if (dx * dx + dy * dy > 26 * 26) {
+      if (idleInput) {
+        // 沙暴阵风等环境漂移：无操作时锚点跟随，锁定不因缓慢漂移而失效。
+        this.lockOnX = px;
+        this.lockOnY = py;
+      } else {
+        this.lockOnActive = false;
+      }
+    }
+  }
+
+  /** LOCK_ON 期间敌方狙击散偏强制归零（精确瞄准站桩位置）。 */
+  effectiveAimScatterDeg(): number {
+    return this.lockOnActive ? 0 : this.modifiers.aimScatterDeg;
+  }
+
+  /** 一次性消费「请求突袭部队」信号（由 GameScene 派发高速突袭/激光发射器）。 */
+  consumeLockOnRush(): boolean {
+    const p = this.lockOnRushPending;
+    this.lockOnRushPending = false;
+    return p;
+  }
+
   get currentActNumber(): number {
     return this.actNumber;
   }
@@ -910,6 +1067,8 @@ export class AIDirector {
     this.runMode = opts.mode;
     this.stageId = opts.stageId;
     this.setDifficulty(opts.difficulty);
+    // v1.9: 新一局清零 EVO 进化与 LOCK_ON 点名状态（同局跨关累计）。
+    this.resetEvo();
 
     // 清零单例 telemetry 全部单局累计字段，杜绝重试/第2局污染
     const t = this.telemetry;
@@ -1231,7 +1390,8 @@ export class AIDirector {
     this.planBlitz();
     const caps = CATEGORY_CAPS[this.spec.id];
     const now = this.scene?.time.now ?? 0;
-    const otBonus = 1 + 0.15 * Math.min(4, this.overtimeLevel);
+    // v1.9: 延战幕维持基准预算，不再按 1.6× 狂涨（稀缺感是核心体验）。
+    const otBonus = 1;
     for (let i = 0; i < CATEGORY_KEYS.length; i++) {
       const key = CATEGORY_KEYS[i];
       const c = this.categories[key];
@@ -1793,12 +1953,12 @@ export class AIDirector {
     const powerK = Math.pow(clamp(this.playerPowerEstimate, 0.35, 24), 0.72);
     m.enemyHpMult = clamp(
       base.enemyHp * powerK * (1 + 0.04 * ot) * biasStrength
-        * (1 + this.ttkPiTerm) * (0.92 + 0.08 * this.intensity),
+        * (1 + this.ttkPiTerm) * (0.92 + 0.08 * this.intensity) * this.evoHpMult,
       spec.hpClamp[0],
       spec.hpClamp[1],
     );
     m.eliteChance = clamp(
-      base.eliteChance * (0.7 + 0.45 * this.intensity) + (this.elitePressure ? 0.14 : 0) + 0.04 * ot,
+      base.eliteChance * (0.7 + 0.45 * this.intensity) + (this.elitePressure ? 0.14 : 0) + 0.04 * ot + 0.03 * this.evoLevel,
       0,
       0.48,
     );
@@ -1987,13 +2147,15 @@ export class AIDirector {
       + (t.weaponLevel >= 2 ? 0.12 : 0)
       + (act >= 2 ? 0.08 : 0)
       + (ot > 0 ? 0.10 : 0)
-      + (specId === 'hard' ? 0.10 : 0);
+      + (specId === 'hard' ? 0.10 : 0)
+      + this.evoTierBonus;
     let t3 = 0;
     if (t.weaponLevel >= 4 && (act >= 2 || ot > 0) && skill > 0.55 && this.t3Active < this.t3ActiveCap()) {
       t3 = 0.05
         + clamp((skill - 0.55) / 0.45, 0, 1) * 0.22
         + (specId === 'hard' ? 0.07 : 0)
-        + (act >= 3 ? 0.05 : 0);
+        + (act >= 3 ? 0.05 : 0)
+        + this.evoTierBonus * 0.6;
     }
     if (this.actBiasChoice === 'raise') {
       t2 += 0.08;
@@ -2050,13 +2212,13 @@ export class AIDirector {
     return Math.round(baseMs * this.modifiers.buffDurationMult);
   }
 
-  /** Chance for a spawned elite to carry a hex shield. */
+  /** Chance for a spawned elite to carry a hex shield. v1.9: EVO 护盾桶追加概率。 */
   enemyEliteShieldChance(): number {
-    let c = 0.22 + 0.20 * clamp(this.liveSkill - 0.5, 0, 0.5);
+    let c = 0.22 + 0.20 * clamp(this.liveSkill - 0.5, 0, 0.5) + this.evoEliteShieldChance;
     if (this.actBiasChoice === 'raise') c += 0.12;
     if (this.actBiasChoice === 'lower') c *= 0.5;
     if (this.spec.id === 'easy') c *= 0.7;
-    return clamp(c, 0.08, 0.58);
+    return clamp(c, 0.08, 0.75);
   }
 
   /** Mini-boss carries a shield from act 2 / overtime / hard. */
@@ -2194,13 +2356,14 @@ export class AIDirector {
     const antiFarm = this.rescueDropCooldown > 0;
     const pityWeapon = this.sinceUpgradeMs >= spec.upgradePityMs && this.categories.weapon.actBudget > 0;
     const pitySustain = this.sinceSustainMs >= spec.sustainPityMs && this.categories.sustain.actBudget > 0;
-    const shower = this.relaxShowerPending || ctx.isElite || ctx.bossPart || ctx.bossKill
-      || (phase === 'RELAX' && this.rng() < 0.20);
+    // v1.9: RELAX 赏金期收敛——只有真实压力峰值后的 relaxShowerPending 才算赏金期，
+    // 且改为「少量黄金勋章 + 最多 1 件普通补给」，不再漫天狂掉大件。
+    const shower = this.relaxShowerPending || ctx.bossPart || ctx.bossKill;
     this.relaxShowerPending = false;
     d.shower = shower;
 
     if (shower) {
-      d.medals = 6 + Math.floor(this.rng() * 5);
+      d.medals = 4 + Math.floor(this.rng() * 3);
     } else if (phase === 'RELAX' || ctx.killValue >= 260 || this.rng() < 0.22 * this.modifiers.rewardMult) {
       d.medals = phase === 'RELAX' ? 2 + Math.floor(this.rng() * 2) : 1;
     }
@@ -2222,7 +2385,12 @@ export class AIDirector {
     const fullHealthy = state.lives >= state.maxLives && state.shield > 0 && !danger;
     this.pushDropWeight('REPAIR_KIT', fullHealthy ? 0 : (0.42 + (state.lives < state.maxLives || state.shield <= 0 ? 1.3 : 0) + (danger ? 1.4 : 0) + (pitySustain ? 2.0 : 0)) * sustainMult, now, ignoreBudget);
     this.pushDropWeight('LIFE_SHARD', (0.38 + state.lifeShards * 0.55 + (state.lives <= 2 ? 0.5 : 0)) * sustainMult, now, ignoreBudget);
-    this.pushDropWeight('ONE_UP', this.oneUpUsed + this.pendingOneUps < this.oneUpQuotaTotal && state.lives <= 2 && !antiFarm
+    // v1.9: HARD 唯一的随机 1UP 来源——击败大 Boss 的极低概率安慰奖（每局限 1 次）。
+    const hardBossOneUp = this.spec.id === 'hard' && ctx.bossKill
+      && this.oneUpUsed + this.pendingOneUps < 1
+      && this.rng() < HARD_BOSS_ONE_UP_CHANCE;
+    this.pushDropWeight('ONE_UP', (this.oneUpUsed + this.pendingOneUps < Math.max(this.oneUpQuotaTotal, hardBossOneUp ? 1 : 0)
+        && state.lives <= 2 && !antiFarm) || hardBossOneUp
       ? 0.08 + (state.lives === 1 ? 0.22 : 0) + (ctx.bossKill ? 0.6 : 0) : 0, now, ignoreBudget);
     this.pushDropWeight('BOMB_CELL', state.bombs >= 5 ? 0 : (0.45 + (state.bombs <= 1 ? 1.4 : state.bombs >= 4 ? -0.25 : 0) + (pitySustain ? 0.6 : 0)) * sustainMult, now, ignoreBudget);
 
@@ -2263,10 +2431,14 @@ export class AIDirector {
     }
 
     const pityActive = (pityWeapon || pitySustain) && now >= this.pityInFlightUntilMs;
-    const baseChance = ctx.isElite || ctx.bossPart || ctx.bossKill ? 1
-      : shower ? 0.92
-        : pityActive ? 0.85
-          : clamp(0.10 * this.modifiers.rewardMult + ctx.killValue / 2600, 0.06, 0.40);
+    // v1.9 爆率稀缺化：普通杂兵 0.015~0.055（原 0.06~0.40）；
+    // 精英必掉 45%（HARD 38%）；中 Boss/Boss 击破仍必掉高价值奖励。
+    const eliteDropChance = this.spec.id === 'hard' ? 0.38 : 0.45;
+    const baseChance = ctx.bossPart || ctx.bossKill ? 1
+      : ctx.isElite ? eliteDropChance
+        : shower ? 0.35
+          : pityActive ? 0.85
+            : clamp(0.028 * this.modifiers.rewardMult + ctx.killValue / 9000, 0.015, 0.055);
 
     if (n > 0 && this.rng() < baseChance) {
       let total = 0;
@@ -2291,7 +2463,9 @@ export class AIDirector {
         if (pitySustain) this.sinceSustainMs = Math.max(0, spec.sustainPityMs - 8000);
       }
 
-      if ((shower || ctx.isElite) && this.budget >= 20 && this.rng() < 0.45) {
+      // v1.9: 双掉落从 45% 砍到 10%（精英）/ 65%（中 Boss/Boss 击破保住奖励高潮）。
+      const doubleChance = ctx.bossPart || ctx.bossKill ? 0.65 : ctx.isElite ? 0.10 : 0.15;
+      if ((shower || ctx.isElite) && this.budget >= 20 && this.rng() < doubleChance) {
         let total2 = 0;
         for (let i = 0; i < n; i++) {
           if (i !== chosenIdx && this.canDrop(this.weightItems[i], now, ignoreBudget)) {
@@ -2494,6 +2668,14 @@ export class AIDirector {
     s.t3Cap = this.t3ActiveCap();
     s.tactic = this.tactic;
     s.tacticLabel = COUNTER_TACTIC_LABEL[this.tactic];
+    // v1.9 EVO + LOCK_ON debug
+    s.evoLevel = this.evoLevel;
+    s.evoLabel = this.evoLabel;
+    s.evoHpMult = this.evoHpMult;
+    s.evoEliteShieldChance = this.evoEliteShieldChance;
+    s.evoRushMult = this.evoRushMult;
+    s.evoLastCounter = this.lastEvoCounter;
+    s.lockOn = this.lockOnActive;
     s.budget = this.budget;
     s.budgetMax = this.budgetMax;
     s.pityUpgradeSec = Math.max(0, (spec.upgradePityMs - this.sinceUpgradeMs) / 1000);

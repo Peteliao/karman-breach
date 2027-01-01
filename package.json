@@ -1,7 +1,7 @@
 {
   "name": "karman-breach",
   "private": true,
-  "version": "1.8.0",
+  "version": "1.9.0",
   "license": "GPL-3.0-only",
   "description": "卡门线突围 - 纵版弹幕射击游戏 (Phaser 4 + Vite + TypeScript)",
   "type": "module",
@@ -21,7 +21,8 @@
     "qa:flagship": "node scripts/qa_flagship.mjs",
     "hd:pipeline": "node scripts/hd-asset-pipeline.mjs",
     "prep:assets": "node scripts/prep-user-assets.mjs",
-    "slice:enemies": "node scripts/slice-enemy-sheet.mjs"
+    "slice:enemies": "node scripts/slice-enemy-sheet.mjs",
+    "qa:v19": "node scripts/qa_balance_v19.mjs"
   },
   "dependencies": {
     "phaser": "^4.3.0"

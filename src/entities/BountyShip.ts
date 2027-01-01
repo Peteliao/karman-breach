@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { DEPTH, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
-import { disablePooledBody, enablePooledBody } from '../core/PhysicsLifecycle';
+import { disablePooledBody, enablePooledBody, setWorldCircleBody } from '../core/PhysicsLifecycle';
 import type { GameScene } from '../scenes/GameScene';
 
 export type BountyKind = 'gold' | 'obsidian';
@@ -61,7 +61,7 @@ export class BountyShip extends Phaser.Physics.Arcade.Image {
     const body = this.body as Phaser.Physics.Arcade.Body;
     body.setAllowGravity(false);
     const radius = gold ? 24 : 28;
-    body.setCircle(radius, this.width / 2 - radius, this.height / 2 - radius);
+    setWorldCircleBody(this, radius);
     this.vx = (gold ? 142 : 118) * dir;
     this.setVelocity(0, 0);
     this.maxHp = Math.round((gold ? 46 : 88) * hpScale);

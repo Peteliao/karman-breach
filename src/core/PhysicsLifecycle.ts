@@ -39,3 +39,30 @@ export function syncPhysicsDebug(world: Phaser.Physics.Arcade.World, enabled: bo
     body.debugShowVelocity = enabled && body.enable;
   }
 }
+
+/**
+ * v1.9: sets a circular Arcade body whose WORLD-space radius equals
+ * `worldRadius` regardless of the sprite's display scale.
+ *
+ * Phaser 4 scales body metrics by the GameObject scale every preUpdate
+ * (`width = radius*2 * scaleX`, `halfWidth = floor(radius*scaleX)`) and treats
+ * `setCircle` offsets as SOURCE pixels (offset * scale is added to the display
+ * top-left). After an HD skin is normalized to the procedural footprint
+ * (scaleX ≈ 0.15), calling `body.setCircle(7, ...)` naively therefore shrinks
+ * the hit circle to ~1px world radius — the "enemy bullets visibly overlap the
+ * fighter but deal no damage" bug. Dividing radius/offset by the scale keeps
+ * the world-space circle exactly at the tuned radius and centered on the sprite.
+ */
+export function setWorldCircleBody(obj: PhysicsGameObject, worldRadius: number): void {
+  const body = obj.body as Phaser.Physics.Arcade.Body | null;
+  if (!body) return;
+  const sx = Math.abs(obj.scaleX) || 1;
+  const sy = Math.abs(obj.scaleY) || 1;
+  const R = Math.max(1, Math.round(worldRadius));
+  // Source-space radius so floor(rSrc * scaleX) === R (world px).
+  const rSrc = (R + 0.001) / sx;
+  const halfH = Math.floor(rSrc * sy);
+  const ox = (obj.displayWidth / 2 - R) / sx;
+  const oy = (obj.displayHeight / 2 - halfH) / sy;
+  body.setCircle(rSrc, ox, oy);
+}

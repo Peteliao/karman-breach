@@ -31,6 +31,7 @@ type SfxName =
   | 'orbitalBeam'
   | 'medalChain'
   | 'shieldBreak'
+  | 'lockOn'
   | 'chrono';
 
 interface BgmDef {
@@ -519,6 +520,12 @@ class AudioManager {
           const f = i % 2 === 0 ? 520 : 390;
           this.tone(f, f, 0.22, 'sawtooth', 0.055, now + i * 0.24, undefined, 1400);
         }
+        break;
+      case 'lockOn':
+        // Short urgent target-lock beeps for the anti-AFK LOCK_ON reticle.
+        this.tone(1320, 1320, 0.07, 'square', 0.05, now, undefined, 2600);
+        this.tone(1320, 1320, 0.07, 'square', 0.05, now + 0.09, undefined, 2600);
+        this.tone(1760, 1760, 0.12, 'square', 0.05, now + 0.18, undefined, 2600);
         break;
       case 'click':
         this.tone(760, 1080, 0.05, 'triangle', 0.045);

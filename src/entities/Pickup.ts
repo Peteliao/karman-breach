@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { DEPTH, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
 import { CRYSTAL_CYCLE_MS, WEAPON_ORDER, type WeaponType } from '../config/weapons';
-import { disablePooledBody, enablePooledBody } from '../core/PhysicsLifecycle';
+import { disablePooledBody, enablePooledBody, setWorldCircleBody } from '../core/PhysicsLifecycle';
 import type { LootKind } from '../systems/AIDirector';
 import type { GameScene } from '../scenes/GameScene';
 
@@ -85,7 +85,7 @@ export class Pickup extends Phaser.Physics.Arcade.Image {
     const body = this.body as Phaser.Physics.Arcade.Body;
     body.setAllowGravity(false);
     const radius = kind === 'MEDAL' ? 12 : kind === 'ONE_UP' ? 18 : 15;
-    body.setCircle(radius, this.width / 2 - radius, this.height / 2 - radius);
+    setWorldCircleBody(this, radius);
     this.setVelocity(0, 0);
   }
 

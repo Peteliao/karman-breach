@@ -319,6 +319,7 @@ export function showPerkModal(payload: PerkChoicePayload, onPick: (id: string) =
         <span class="kb-perk-main">
           <span class="kb-perk-name">${ch.name}<i class="kb-perk-tier">${ch.tierLabel} · ${ch.en}</i></span>
           <span class="kb-perk-desc">${ch.desc}</span>
+          <span class="kb-perk-evo">${ch.evoLabel || '⚠ 敌军同步：敌军进化'}</span>
           <span class="kb-perk-stacks">已叠加 ${ch.stacks}/${ch.maxStacks} 层 · 再选 +1 层</span>
         </span>
         <span class="kb-perk-key">[${i + 1}]</span>

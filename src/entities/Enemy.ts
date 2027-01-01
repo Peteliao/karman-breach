@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { DEPTH, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
 import { ENEMY_STATS, type EnemyKind, type EnemySpawnOptions, type EnemyStats } from '../config/enemies';
 import { ARENA_ENTRY_X, ARENA_ENTRY_Y, ARENA_ENTRY_Y_GROUND, ENTRY_DIVE_MULT, ENTRY_GRACE_MAX_HP_FRAC, ENTRY_GRACE_MS } from '../systems/AIDirector';
-import { disablePooledBody, enablePooledBody } from '../core/PhysicsLifecycle';
+import { disablePooledBody, enablePooledBody, setWorldCircleBody } from '../core/PhysicsLifecycle';
 import { HdAssetLoader } from '../core/HdAssetLoader';
 import { ShieldHalo } from './ShieldHalo';
 import type { GameScene } from '../scenes/GameScene';
@@ -141,7 +141,8 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     this.setDepth(stats.depth ?? (stats.air ? DEPTH.ENEMY_AIR : DEPTH.ENEMY_GROUND));
     const body = this.body as Phaser.Physics.Arcade.Body;
     body.setAllowGravity(false);
-    body.setCircle(this.radius, this.width / 2 - this.radius, this.height / 2 - this.radius);
+    // v1.9: 世界空间圆 body（HD 皮肤归一化后 scale≠1，必须按缩放反算源半径）。
+    setWorldCircleBody(this, this.radius);
     this.setVelocity(0, 0);
 
     // initial timers & states

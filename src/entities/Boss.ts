@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { DEPTH, EVENTS, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
 import type { BossConfig } from '../config/stages/types';
-import { disablePooledBody, enablePooledBody } from '../core/PhysicsLifecycle';
+import { disablePooledBody, enablePooledBody, setWorldCircleBody } from '../core/PhysicsLifecycle';
 import { HdAssetLoader } from '../core/HdAssetLoader';
 import { quality } from '../core/Quality';
 import { addInternalGlow } from '../systems/PostFx';
@@ -151,7 +151,7 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     enablePooledBody(this, GAME_WIDTH / 2, -150);
     const body = this.body as Phaser.Physics.Arcade.Body;
     body.setAllowGravity(false);
-    body.setCircle(config.radius, this.width / 2 - config.radius, this.height / 2 - config.radius);
+    setWorldCircleBody(this, config.radius);
     this.setVelocity(0, 0);
 
     const speed = config.phases[0].moveSpeed ?? 42;
@@ -173,7 +173,7 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
       this.scene.lightRig?.attach(sprite, true);
       const body = sprite.body as Phaser.Physics.Arcade.Body;
       body.setAllowGravity(false);
-      body.setCircle(23, sprite.width / 2 - 23, sprite.height / 2 - 23);
+      setWorldCircleBody(sprite, 23);
       sprite.setData('partIndex', i);
       const baseTint = (this.getData('baseTint') as number | undefined) ?? 0xffffff;
       if (baseTint !== 0xffffff) {
@@ -442,7 +442,10 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
       this.clearTimers();
       this.stream = null;
       const art = this.scene.aiDirector.artillery;
-      this.attackTimer = 1.35 * art.phasePaceMult
+      // v1.9: phase-transition breather scales with difficulty (HARD stays tight).
+      const phaseDiff = this.scene.aiDirector.spec.id;
+      const phasePace = phaseDiff === 'hard' ? Math.min(art.phasePaceMult, 1.05) : art.phasePaceMult;
+      this.attackTimer = 1.35 * phasePace * (phaseDiff === 'hard' ? 0.85 : phaseDiff === 'easy' ? 1.12 : 1)
         / Math.max(0.5, this.scene.aiDirector.modifiers.fireRateMult);
       // AI-regulated armour regeneration: only dominating players face it.
       if (art.bossRegenFrac > 0.001) {
@@ -483,7 +486,10 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
       // Stream attacks own their own duration; breathing window is armed when the stream ends.
       this.attackTimer = 0;
     } else {
-      this.attackTimer = (ph.attackInterval / 1000) * Phaser.Math.FloatBetween(0.92, 1.08)
+      // v1.9: 收紧 HARD 攻击间隔，NORMAL/EASY 保持原有喘息（绝不站在屏幕上发呆）。
+      const diff = this.scene.aiDirector.spec.id;
+      const paceMul = diff === 'hard' ? 0.88 : diff === 'easy' ? 1.12 : 1;
+      this.attackTimer = (ph.attackInterval / 1000) * Phaser.Math.FloatBetween(0.92, 1.08) * paceMul
         / Math.max(0.5, this.scene.aiDirector.modifiers.fireRateMult);
     }
   }
@@ -558,11 +564,13 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
       case 'ringGap': {
         const c = this.corePos();
         const gap = this.aimAngleDeg();
-        // Wider readable gap (84°), and the follow-up ring waits >= 500ms so no aimed seal stacks on top.
-        s.enemyRing(c.x, c.y, 18, 172, 0, false, gap, 84);
+        // v1.9: 安全缺口按难度收紧 — EASY 82° / NORMAL 68° / HARD 58°（永远留得出走位缺口）。
+        const gd = this.scene.aiDirector.spec.id;
+        const gapDeg = gd === 'hard' ? 58 : gd === 'normal' ? 68 : 82;
+        s.enemyRing(c.x, c.y, 18, 172, 0, false, gap, gapDeg);
         this.addTimer(540, () => {
           const q = this.corePos();
-          s.enemyRing(q.x, q.y, 18, 180, 9, false, this.aimAngleDeg(), 78);
+          s.enemyRing(q.x, q.y, 18, 180, 9, false, this.aimAngleDeg(), gapDeg - 6);
         });
         break;
       }
@@ -959,8 +967,13 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
         // Stream still firing: pause the next-attack timer completely (no overlapping attacks).
         return;
       }
-      // Stream just ended: enforce a 650~950ms breathing window before the next attack.
-      this.attackTimer = Phaser.Math.FloatBetween(0.65, 0.95);
+      // Stream just ended: difficulty-scaled breathing window before the next attack.
+      // v1.9: NORMAL 1.0~1.4s / HARD 0.6~0.95s（HARD 不再发呆，EASY 保持宽容）。
+      const restDiff = this.scene.aiDirector.spec.id;
+      const rest = restDiff === 'hard' ? Phaser.Math.FloatBetween(0.6, 0.95)
+        : restDiff === 'normal' ? Phaser.Math.FloatBetween(1.0, 1.4)
+          : Phaser.Math.FloatBetween(1.1, 1.5);
+      this.attackTimer = rest * (restDiff === 'hard' ? 1 : clamp(this.scene.aiDirector.artillery.phasePaceMult, 0.9, 1.18));
       return;
     }
 

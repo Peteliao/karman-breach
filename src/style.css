@@ -771,6 +771,16 @@ body.kb-game .kb-pwa-toast {
   color: #c7d6e8;
 }
 
+/* v1.9 EVO 敌军同步反制提示：卡片底部醒目红字 */
+.kb-perk-evo {
+  font-size: calc(var(--kb-s) * 10px);
+  font-weight: 700;
+  line-height: 1.4;
+  color: #ff5a6a;
+  text-shadow: 0 0 6px rgba(255, 42, 69, 0.45);
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+}
+
 .kb-perk-stacks {
   font-size: calc(var(--kb-s) * 9.5px);
   font-weight: 700;

@@ -815,7 +815,8 @@ export class HUDScene extends Phaser.Scene {
       + `${actLine}\n`
       + `FLOW: ${d.phase}   历史 ${d.historicalSkill.toFixed(2)}  实时 ${d.liveSkill.toFixed(2)}  紧张 ${d.tension.toFixed(2)}\n`
       + `SPAWN ${m.spawnRateMult.toFixed(2)} | BULLET ${m.bulletSpeedMult.toFixed(2)} | FIRE ${m.fireRateMult.toFixed(2)}\n`
-      + `HP ${m.enemyHpMult.toFixed(2)} | ELITE ${Math.round(m.eliteChance * 100)}% | REWARD ${m.rewardMult.toFixed(2)}`,
+      + `HP ${m.enemyHpMult.toFixed(2)} | ELITE ${Math.round(m.eliteChance * 100)}% | REWARD ${m.rewardMult.toFixed(2)}\n`
+      + `${d.evoLabel}${d.lockOn ? '  [LOCK_ON]' : ''}  HP×${d.evoHpMult.toFixed(2)}  护盾概率 ${Math.round(d.evoEliteShieldChance * 100)}%  突袭×${d.evoRushMult.toFixed(2)}${d.evoLastCounter ? `  ${d.evoLastCounter}` : ''}`,
     );
     const pb = this.gs?.playerBullets?.countActive() ?? 0;
     const eb = this.gs?.enemyBullets?.countActive() ?? 0;
