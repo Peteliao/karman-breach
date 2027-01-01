@@ -59,7 +59,7 @@
 | 适配范围 | 桌面键盘与手机触屏，竖屏 540 × 960 逻辑分辨率自适应 |
 | 离线能力 | PWA Service Worker 预缓存，断网可玩，版本更新需玩家确认 |
 | 技术栈 | Phaser 4、TypeScript、Vite、vite-plugin-pwa |
-| 美术与音频 | 程序化生成纹理、粒子与 Web Audio 合成音效，无外部素材依赖 |
+| 美术与音频 | 程序化生成为底 + 维护者高清素材包（v1.8 起内置，缺失自动回退程序化贴图） |
 | 开源协议 | GNU General Public License v3.0 |
 
 **一句话定位：** 面向喜欢弹幕射击、街机闯关与长局构筑的玩家，卡门线突围把「高密度弹幕」与「可被读取、可被应对的公平节奏」结合起来，让一局 15 分钟以上的战斗既有压力，也有持续成长的空间。
@@ -157,7 +157,7 @@ karman-breach/
     └── qa_longrun.mjs            # 长局战斗与压力自动化验收
 ```
 
-**性能与资源设计：** 所有贴图、粒子与音效均在运行时程序化生成，仓库不含音频或图片素材依赖；子弹与拾取物走对象池复用，纹理与浮字池设有上限，PWA 预缓存约 3.3 MiB，首屏官网仅加载约 15 KB 脚本与 23 KB 样式，Phaser 引擎在点击「进入游戏」后才按需加载。
+**性能与资源设计：** 所有贴图、粒子与音效在无外置素材时由运行时程序化生成；v1.8 起内置维护者高清素材包（33 项 WebP 漫射 + Sobel 法线，按关运行时缓存、不进首屏预缓存，缺失或解码失败自动回退程序化贴图）。子弹与拾取物走对象池复用，纹理与浮字池设有上限，首屏官网仅加载约 15 KB 脚本与 23 KB 样式，Phaser 引擎在点击「进入游戏」后才按需加载。
 
 ### Phaser 4 旗舰渲染管线与高清素材热插拔（v1.6+）
 
@@ -170,6 +170,16 @@ karman-breach/
 - **外置高清素材热插拔**：把高清 WebP + `_n.webp` 法线图放进 `public/assets/hd/` 并在 `manifest.json` 登记即可无缝切换；缺失 / 失败静默回退、零报错。`assets/hd/**` **不会**进入首屏预缓存，而是由 Workbox `runtimeCaching` 按 `CacheFirst`（60 条 / 90 天）按关离线缓存。完整生图铁律、主角机 / 9 大 Boss / 9 关无缝地形提示词库见 [`public/assets/hd/PROMPTS.md`](./public/assets/hd/PROMPTS.md)；`npm run hd:pipeline` 可一键完成纯黑底抠图、炮口居中裁切、Sobel 法线烘焙、WebP 压缩（diffuse q82 / normal q90）与 `manifest.json` 同步。
 - **音频升级**：Web Audio 合成器新增 120→35 Hz Sub-bass 冲击层、0.35 s 程序化卷积混响与动态低通（受击 / 子弹时间压暗高频）；`manifest.json` 登记 CC0 OGG 采样后自动优先播放真实采样。
 - **许可合规**：程序化资产与外置素材的署名规范见 [`ASSETS_LICENSE.md`](./ASSETS_LICENSE.md)，外置素材投放说明见 [`public/assets/hd/README.md`](./public/assets/hd/README.md)。
+
+### 维护者高清素材包（v1.8+）
+
+v1.8 首次内置真实外置素材（登记见 [`ASSETS_LICENSE.md`](./ASSETS_LICENSE.md)），全部通过 §HD 热插拔管线接入，任一文件缺失或解码失败都会静默回退程序化贴图：
+
+- **9 关主战场地面**（`terrain.<stageId>.sX_near`）：1080×1920 镜像回文平铺无缝 WebP，游戏内以 0.5 tileScale 渲染保持原始构图比例；
+- **双战机皮肤**（`player` / `playerDark`）：亮色地图（荒漠 / 冰原 / 军事基地 / 浮空圣殿）用蓝白涂装，暗色地图（雨林 / 海峡 / 熔岩 / 霓虹都市 / 近地轨道）用红灰涂装，映射表见 `src/core/HdPlayerSkin.ts`（按实测地图亮度划分）；标题页英雄机随起点关卡选择实时换肤；
+- **两艘 Boss 舰**（`bosses.boss_ironclad` / `bosses.boss_omega`）与 **20 个敌机皮肤**（`enemies.e_*`，由敌舰全家福参考图自动切分抠图）；
+- 配套工具链：`npm run prep:assets`（素材预处理：无缝平铺 / 亮度测量 / 抠图 / 转正）、`npm run slice:enemies`（参考图切分）、`npm run hd:pipeline`（一键 WebP + 法线 + 清单同步）、`node scripts/qa_hd_verify.mjs`（28 项接入可视化验证）。
+- HD 显示尺寸归一化：外置贴图按程序化基准尺寸渲染（`HdAssetLoader.applyTextureNormalized`），碰撞判定、精英缩放与出生动画完全不受影响。
 
 ### 视觉战斗系统 2.0（v1.7+）
 
@@ -273,7 +283,7 @@ npm run qa:longrun   # 长局多幕、强化、觉醒、检查点、延战与弹
 
 Copyright (C) 2026 Karman Breach contributors.
 
-本项目依据 [GNU General Public License, Version 3](LICENSE) 发布，可自由使用、修改与分发，但须遵守 GPL-3.0 的 copyleft 条款。项目不包含外部美术素材或音频文件，所有视觉与音效均由代码程序化生成。
+本项目依据 [GNU General Public License, Version 3](LICENSE) 发布，可自由使用、修改与分发，但须遵守 GPL-3.0 的 copyleft 条款。无外置素材时，所有视觉与音效均由代码程序化生成；v1.8 起内置的维护者高清素材包逐文件登记于 [ASSETS_LICENSE.md](ASSETS_LICENSE.md)。
 
 ---
 

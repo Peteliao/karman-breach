@@ -136,8 +136,10 @@ function classify(relPath) {
   }
   if (dir !== '.') return null;
 
-  if (base === 'player') {
-    return { kind: 'ship', base, relOut, manifest: ['player'], maxDim: 512, strength: 2.6, wrap: false, quality: 0.82, normalQuality: 0.9 };
+  if (base === 'player' || base === 'player_dark') {
+    // `player` = bright-map skin, `player_dark` = dark-map skin (see src/core/HdPlayerSkin.ts).
+    const key = base === 'player' ? 'player' : 'playerDark';
+    return { kind: 'ship', base, relOut, manifest: [key], maxDim: 512, strength: 2.6, wrap: false, quality: 0.82, normalQuality: 0.9 };
   }
   if (base === 'boss_part') {
     return { kind: 'ship', base, relOut, manifest: ['bosses', 'boss_part'], maxDim: 128, strength: 2.6, wrap: false, quality: 0.82, normalQuality: 0.9 };

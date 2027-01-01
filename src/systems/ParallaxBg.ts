@@ -234,6 +234,7 @@ export class ParallaxBg {
           /* keep procedural texture */
         }
       }
+      this.applyHdTileScale(sprite, baseKey);
       return this.texSize(sprite.texture?.key ?? baseKey);
     };
     for (const l of this.layers) {
@@ -421,6 +422,21 @@ export class ParallaxBg {
     }
   }
 
+  /**
+   * HD terrain textures are authored at 1080x1920 (2x the 540x960 logical
+   * canvas); tile them back down so the map keeps its composition scale while
+   * retaining the extra resolution. Procedural layers stay at scale 1.
+   */
+  private applyHdTileScale(sprite: Phaser.GameObjects.TileSprite, baseKey: string): void {
+    const hd = HdAssetLoader.resolve(baseKey);
+    if (!hd) return;
+    const size = this.texSize(hd.key);
+    if (size.w > GAME_WIDTH && size.w > 0) {
+      const s = GAME_WIDTH / size.w;
+      sprite.setTileScale(s, s);
+    }
+  }
+
   private makeLayer(def: StageThemeConfig['layers'][number], alpha: number): ActiveLayer {
     const baseAlpha = def.alpha ?? 1;
     // HD hot-plug: use the resolved HD terrain texture when loaded.
@@ -430,6 +446,7 @@ export class ParallaxBg {
     if (def.blendMode !== undefined) sprite.setBlendMode(def.blendMode);
     sprite.tilePositionY = 0;
     const size = this.texSize(texKey);
+    this.applyHdTileScale(sprite, def.key);
     return { sprite, def, baseAlpha, tileW: size.w, tileH: size.h };
   }
 
@@ -441,6 +458,7 @@ export class ParallaxBg {
     if (def.blendMode !== undefined) sprite.setBlendMode(def.blendMode);
     sprite.tilePositionY = 0;
     const size = this.texSize(texKey);
+    this.applyHdTileScale(sprite, def.key);
     return { sprite, def, baseAlpha, tileW: size.w, tileH: size.h };
   }
 

@@ -12,7 +12,8 @@ import {
 } from '../constants';
 import { CAMPAIGN_STAGES } from '../config/stages';
 import { ensureTitleTextures } from '../core/BackgroundArt';
-import { HdAssetLoader } from '../core/HdAssetLoader';
+import { HdAssetLoader, HD_READY_EVENT } from '../core/HdAssetLoader';
+import { applyPlayerSkin } from '../core/HdPlayerSkin';
 import { quality, type QualityTier } from '../core/Quality';
 import { audio } from '../systems/AudioManager';
 import { storage, type GameMode } from '../systems/Storage';
@@ -44,6 +45,7 @@ export class TitleScene extends Phaser.Scene {
   private selectedStage = 0;
   private selectedPreset: DurationPresetId = 'min15';
   private starting = false;
+  private heroShip: Phaser.GameObjects.Image | null = null;
   private planetRing!: Phaser.GameObjects.Image;
   private selectorText!: Phaser.GameObjects.Text;
   private selectorHint!: Phaser.GameObjects.Text;
@@ -87,6 +89,7 @@ export class TitleScene extends Phaser.Scene {
     // destroyed Text reference before refreshDifficultySelector touches it.
     this.genText = null;
     this.selectedStage = clamp(storage.data.unlockedStage, 0, CAMPAIGN_STAGES.length - 1);
+    this.heroShip = null;
     this.diffButtons = [];
     this.durationButtons = [];
     this.qualityButtons = [];
@@ -185,10 +188,20 @@ export class TitleScene extends Phaser.Scene {
     // ---- idle player fighter over orbit ring ----
     this.planetRing = this.add.image(W / 2, 238, 'title_planet_ring').setScale(0.4).setAlpha(0.95).setDepth(2);
     this.add.image(W / 2, 240, 'cloud').setScale(1.6, 1.7).setTint(0x2fbfff).setAlpha(0.34).setBlendMode(Phaser.BlendModes.ADD).setDepth(3);
-    const ship = this.add.image(W / 2, 238, 'player').setScale(0.88).setDepth(5);
-    // HD hot-plug: use the high-res hero ship when the manifest provides one.
+    const ship = this.add.image(W / 2, 238, 'player').setDepth(5);
+    // HD hot-plug: hero ship follows the selected stage's map brightness
+    // (bright maps -> blue/white fighter, dark maps -> red/gray fighter).
+    // Display size = procedural 64x88 footprint x 0.88, set AFTER the skin so
+    // it holds whether the procedural or the HD texture (any pixel size) won.
     HdAssetLoader.init(this);
-    HdAssetLoader.applyTexture(ship, 'player');
+    applyPlayerSkin(ship, CAMPAIGN_STAGES[clamp(this.selectedStage, 0, CAMPAIGN_STAGES.length - 1)].theme.id);
+    ship.setDisplaySize(64 * 0.88, 88 * 0.88);
+    this.heroShip = ship;
+    // Re-skin once the HD batch lands (manifest arrives after Title shows).
+    this.game.events.on(HD_READY_EVENT, this.refreshHeroSkin, this);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.game.events.off(HD_READY_EVENT, this.refreshHeroSkin, this);
+    });
     this.tweens.add({
       targets: ship,
       y: 230,
@@ -814,6 +827,17 @@ export class TitleScene extends Phaser.Scene {
     this.selectorHint.setText(`${this.selectedStage + 1}/8`);
     this.leftArrow.setAlpha(this.selectedStage > 0 ? 1 : 0.25);
     this.rightArrow.setAlpha(this.selectedStage < max ? 1 : 0.25);
+    if (this.heroShip && HdAssetLoader.manifestLoaded) {
+      this.refreshHeroSkin();
+    }
+  }
+
+  /** Re-applies the selected stage's fighter skin (HD or procedural). */
+  private refreshHeroSkin(): void {
+    if (!this.heroShip || !this.heroShip.scene) return;
+    const stage = CAMPAIGN_STAGES[clamp(this.selectedStage, 0, CAMPAIGN_STAGES.length - 1)];
+    applyPlayerSkin(this.heroShip, stage.theme.id);
+    this.heroShip.setDisplaySize(64 * 0.88, 88 * 0.88);
   }
 
   private startGame(mode: GameMode, startStageIndex: number, auto = false): void {

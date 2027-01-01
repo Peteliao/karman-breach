@@ -67,7 +67,50 @@
 
 ### 3.2 当前已登记的外置素材
 
-> **无。** 仓库当前不包含任何外置素材文件；`public/assets/hd/` 仅含空的 `manifest.json`、示例 `manifest.example.json` 与本说明 `README.md`。
+> 2027-01-01 首批投放：维护者提供的风格参考图（根目录 `地图及战机、敌舰、武器样式/`）经
+> `npm run prep:assets` + `npm run hd:pipeline` 加工为 WebP 贴图 + Sobel 法线图。
+> 来源声明：维护者自有素材（AI 生成风格图），**工具服务条款与再分发许可由维护者自行确认后在此补填**。
+
+| 文件（`public/assets/hd/…`） | 类型 | 对应 manifest 键 | 来源 / 作者 | 协议 | 是否需署名 | 备注 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `player.webp` + `player_n.webp` | 主角机（亮色地图皮肤） | `player.url` / `.normalMap` | 维护者提供 | 自研 / 待确认 | 否 | 424×512，透明背景，源图 `#478` |
+| `player_dark.webp` + `player_dark_n.webp` | 主角机（暗色地图皮肤） | `playerDark.url` / `.normalMap` | 维护者提供 | 自研 / 待确认 | 否 | 494×512，透明背景，源图 `#479` |
+| `boss_ironclad.webp` + `boss_ironclad_n.webp` | Stage 03 铁幕陆地战列舰 | `bosses.boss_ironclad.*` | 维护者提供 | 自研 / 待确认 | 否 | 408×1024，源图 `#480` 旋转鼻头朝上 |
+| `boss_omega.webp` + `boss_omega_n.webp` | Stage 08 欧米伽星核母舰 | `bosses.boss_omega.*` | 维护者提供 | 自研 / 待确认 | 否 | 713×1024，源图 `#481` |
+| `terrain/stage1_desert_near.webp` + `_n.webp` | Stage 01 主战场地面 | `terrain.stage1_desert.s1_near.*` | 维护者提供 | 自研 / 待确认 | 否 | 1080×1920，镜像回文平铺纵向无缝，源图 `#469` |
+| `terrain/stage2_jungle_near.webp` + `_n.webp` | Stage 02 主战场地面 | `terrain.stage2_jungle.s2_near.*` | 维护者提供 | 自研 / 待确认 | 否 | 1080×1920，源图 `#470` |
+| `terrain/stage3_base_near.webp` + `_n.webp` | Stage 03 主战场地面 | `terrain.stage3_base.s3_near.*` | 维护者提供 | 自研 / 待确认 | 否 | 1080×1920，源图 `#471` |
+| `terrain/stage4_ocean_near.webp` + `_n.webp` | Stage 04 主战场地面 | `terrain.stage4_ocean.s4_near.*` | 维护者提供 | 自研 / 待确认 | 否 | 1080×1920，源图 `#472` |
+| `terrain/stage5_arctic_near.webp` + `_n.webp` | Stage 05 主战场地面 | `terrain.stage5_arctic.s5_near.*` | 维护者提供 | 自研 / 待确认 | 否 | 1080×1920，源图 `#473` |
+| `terrain/stage6_volcano_near.webp` + `_n.webp` | Stage 06 主战场地面 | `terrain.stage6_volcano.s6_near.*` | 维护者提供 | 自研 / 待确认 | 否 | 1080×1920，源图 `#474` |
+| `terrain/stage7_city_near.webp` + `_n.webp` | Stage 07 主战场地面 | `terrain.stage7_city.s7_near.*` | 维护者提供 | 自研 / 待确认 | 否 | 1080×1920，源图 `#475` |
+| `terrain/stage8_space_near.webp` + `_n.webp` | Stage 08 主战场地面 | `terrain.stage8_space.s8_near.*` | 维护者提供 | 自研 / 待确认 | 否 | 1080×1920，源图 `#476` |
+| `terrain/stageEX_sky_near.webp` + `_n.webp` | EX 主战场地面 | `terrain.stageEX_sky.sEX_near.*` | 维护者提供 | 自研 / 待确认 | 否 | 1080×1920，源图 `#477` |
+| `e_scout.webp` + `_n.webp` | 侦察机 | `enemies.e_scout.*` | 维护者提供（敌舰全家福切分） | 自研 / 待确认 | 否 | 源图 `#483` r0c0，经 `npm run slice:enemies` |
+| `e_interceptor.webp` + `_n.webp` | 截击机 | `enemies.e_interceptor.*` | 同上 | 自研 / 待确认 | 否 | `#483` r0c1 |
+| `e_drone.webp` + `_n.webp` | 无人机 | `enemies.e_drone.*` | 同上 | 自研 / 待确认 | 否 | `#483` r0c2 |
+| `e_bomber.webp` + `_n.webp` | 轰炸机 | `enemies.e_bomber.*` | 同上 | 自研 / 待确认 | 否 | `#483` r0c3 |
+| `e_gunship.webp` + `_n.webp` | 武装炮艇 | `enemies.e_gunship.*` | 同上 | 自研 / 待确认 | 否 | `#483` r0c4 |
+| `e_transport.webp` + `_n.webp` | 丛林运输机 | `enemies.e_transport.*` | 同上 | 自研 / 待确认 | 否 | `#483` r0c5 |
+| `e_stealth.webp` + `_n.webp` | 隐身机 | `enemies.e_stealth.*` | 同上 | 自研 / 待确认 | 否 | `#483` r1c0 |
+| `e_blitz.webp` + `_n.webp` | 掠翼突袭机 | `enemies.e_blitz.*` | 同上 | 自研 / 待确认 | 否 | `#483` r1c1 |
+| `e_runwayPlane.webp` + `_n.webp` | 跑道战机 | `enemies.e_runwayPlane.*` | 同上 | 自研 / 待确认 | 否 | `#483` r1c3 |
+| `e_tank.webp` + `_n.webp` | 主战坦克 | `enemies.e_tank.*` | 同上 | 自研 / 待确认 | 否 | `#483` r1c4 |
+| `e_turret.webp` + `_n.webp` | 防空炮塔 | `enemies.e_turret.*` | 同上 | 自研 / 待确认 | 否 | `#483` r2c1 |
+| `e_hiddenTurret.webp` + `_n.webp` | 石像炮台（潜伏态） | `enemies.e_hiddenTurret.*` | 同上 | 自研 / 待确认 | 否 | `#483` r2c2 |
+| `e_hiddenTurret_awake.webp` + `_n.webp` | 石像炮台（苏醒态） | `enemies.e_hiddenTurret_awake.*` | 同上 | 自研 / 待确认 | 否 | 与潜伏态同源图 `#483` r2c2 |
+| `e_energyTower.webp` + `_n.webp` | 能量炮塔 | `enemies.e_energyTower.*` | 同上 | 自研 / 待确认 | 否 | `#483` r2c5 |
+| `e_fortress.webp` + `_n.webp` | 地面堡垒 | `enemies.e_fortress.*` | 同上 | 自研 / 待确认 | 否 | `#483` r3c0 |
+| `e_missileTruck.webp` + `_n.webp` | 导弹车 | `enemies.e_missileTruck.*` | 同上 | 自研 / 待确认 | 否 | `#483` r3c1 |
+| `e_laserEmitter.webp` + `_n.webp` | 激光发射器 | `enemies.e_laserEmitter.*` | 同上 | 自研 / 待确认 | 否 | `#483` r3c2 |
+| `e_oilTank.webp` + `_n.webp` | 燃油罐车 | `enemies.e_oilTank.*` | 同上 | 自研 / 待确认 | 否 | `#483` r3c3 |
+| `e_valve.webp` + `_n.webp` | 液氮冷却阀 | `enemies.e_valve.*` | 同上 | 自研 / 待确认 | 否 | `#483` r3c4 |
+| `e_commTower.webp` + `_n.webp` | 加密通信塔 | `enemies.e_commTower.*` | 同上 | 自研 / 待确认 | 否 | `#483` r3c5 |
+| `_reference/weapon-styles.jpg` | 武器弹幕样式参考图（不参与运行时加载） | —（仅参考） | 维护者提供 | 自研 / 待确认 | 否 | 源图 `#482`，弹幕仍为程序化生成以保证可读性 |
+| `_reference/enemy-styles.jpg` | 敌舰样式参考图（切分母本） | —（仅参考） | 维护者提供 | 自研 / 待确认 | 否 | 源图 `#483` 原图 |
+
+> 注：所有 `_n.webp` 法线贴图均由流水线 Sobel 自动导出（自研，CC0），随对应 diffuse 同键登记。
+> 源图编号指根目录 `地图及战机、敌舰、武器样式/微信图片_20270101101433_<编号>_5.jpg/png`。
 
 ---
 

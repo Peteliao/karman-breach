@@ -126,12 +126,14 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     this.setTintMode(Phaser.TintModes.MULTIPLY);
     if (baseTint !== 0xffffff) this.setTint(baseTint);
     this.setTexture(stats.texture);
-    // HD hot-plug skin (no-op when the manifest has no entry for this enemy).
-    HdAssetLoader.applyTexture(this, stats.texture);
     // Dynamic lighting: every enemy is lit; ground units also self-shadow.
     this.scene.lightRig?.attach(this, !stats.air);
     this.setOrigin(0.5, 0.5);
     this.setScale(1);
+    // HD hot-plug skin (no-op when the manifest has no entry for this enemy);
+    // applied AFTER setScale(1) so the normalized display size (procedural
+    // footprint -> hitbox parity) is the final state.
+    HdAssetLoader.applyTextureNormalized(this, stats.texture);
     this.setRotation(0);
     this.setAlpha(1);
     this.resetV2State();
@@ -204,7 +206,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
         this.moveState = 'appear';
         this.stateTimer = 0.5;
         if (opts.fromIce) {
-          this.setScale(0.6);
+          this.setScale(0.6 * this.skinScale);
           this.setAlpha(0);
           this.submerged = false;
           this.cycleTimer = 3.0;
@@ -222,8 +224,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
         break;
       case 'hiddenTurret':
         this.awake = false;
-        this.setTexture('e_hiddenTurret');
-        HdAssetLoader.applyTexture(this, 'e_hiddenTurret');
+        HdAssetLoader.applyTextureNormalized(this, 'e_hiddenTurret');
         this.setAlpha(0.96);
         this.fireTimer = 0.6;
         break;
@@ -311,6 +312,11 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     if (this.emblem) this.emblem.setVisible(false);
   }
 
+  /** Normalization factor applied by the HD skin (1 = procedural size). */
+  private get skinScale(): number {
+    return (this.getData('hdBaseScale') as number | undefined) ?? 1;
+  }
+
   /**
    * V2 #6: promotes this fighter to a reinforced tier with an at-a-glance
    * glowing energy emblem (T2 amber twin-link, T3 magenta heavy).
@@ -318,7 +324,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
   applyWeaponTier(tier: 1 | 2 | 3): void {
     if (tier <= 1) return;
     this.tier = tier;
-    this.setScale(1 + 0.06 * (tier - 1));
+    this.setScale(this.skinScale * (1 + 0.06 * (tier - 1)));
     if (!this.emblem) {
       this.emblem = this.scene.add.image(this.x, this.y, 'fx_ring')
         .setDepth(this.isAir ? DEPTH.ENEMY_AIR + 1 : DEPTH.ENEMY_GROUND + 1)
@@ -423,8 +429,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
   private wakeUp(): void {
     if (this.awake || this.dying) return;
     this.awake = true;
-    this.setTexture('e_hiddenTurret_awake');
-    HdAssetLoader.applyTexture(this, 'e_hiddenTurret_awake');
+    HdAssetLoader.applyTextureNormalized(this, 'e_hiddenTurret_awake');
     this.fireTimer = 0.5;
     this.scene.fx.hitSpark(this.x, this.y, 0xff5a3c, 6);
     this.scene.fx.pulseRing(this.x, this.y, 0xff5a3c, 0.2, 0.75, 340);
@@ -466,7 +471,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     this.setData('baseTint', undefined);
     this.lastFlashTime = 0;
     this.setAlpha(1);
-    this.setScale(1);
+    this.setScale(this.skinScale);
     this.setRotation(0);
   }
 
@@ -698,10 +703,10 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
         if (this.moveState === 'appear') {
           this.stateTimer -= dt;
           this.setAlpha(clamp(1 - this.stateTimer / 0.5, 0, 1));
-          this.setScale(clamp(0.6 + (this.age / 0.5) * 0.4, 0.6, 1));
+          this.setScale(clamp(0.6 + (this.age / 0.5) * 0.4, 0.6, 1) * this.skinScale);
           if (this.stateTimer <= 0) {
             this.setAlpha(1);
-            this.setScale(1);
+            this.setScale(this.skinScale);
             this.moveState = 'active';
           }
           this.y += scroll * 0.55 * dt;

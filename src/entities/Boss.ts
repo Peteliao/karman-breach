@@ -132,12 +132,14 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     this.setTintMode(Phaser.TintModes.MULTIPLY);
     if (baseTint !== 0xffffff) this.setTint(baseTint);
     this.setTexture(config.texture);
-    // HD hot-plug + dynamic lighting (core hull is lit and self-shadowed).
-    HdAssetLoader.applyTexture(this, config.texture);
-    this.scene.lightRig?.attach(this, true);
-    this.refreshQualityFx();
     this.setOrigin(0.5, 0.5);
     this.setScale(1);
+    // HD hot-plug + dynamic lighting (core hull is lit and self-shadowed);
+    // applied AFTER setScale(1) so the normalized display size (procedural
+    // footprint) feeds the enterY clamp and the physics body below.
+    HdAssetLoader.applyTextureNormalized(this, config.texture);
+    this.scene.lightRig?.attach(this, true);
+    this.refreshQualityFx();
     this.setRotation(0);
     this.setAlpha(1);
     this.setDepth(DEPTH.BOSS);
@@ -167,7 +169,7 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
       sprite.setDepth(DEPTH.BOSS + 1);
       // Composite entities never share lighting state with their Container/Boss:
       // every turret part is lit individually.
-      HdAssetLoader.applyTexture(sprite, 'boss_part');
+      HdAssetLoader.applyTextureNormalized(sprite, 'boss_part');
       this.scene.lightRig?.attach(sprite, true);
       const body = sprite.body as Phaser.Physics.Arcade.Body;
       body.setAllowGravity(false);
@@ -359,7 +361,10 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
   private updatePartsVisual(): void {
     const pulse = 1 + Math.sin(this.hoverTime * 5) * 0.04;
     for (const part of this.parts) {
-      if (part.alive) part.sprite.setScale(pulse);
+      if (part.alive) {
+        const base = (part.sprite.getData('hdBaseScale') as number | undefined) ?? 1;
+        part.sprite.setScale(base * pulse);
+      }
     }
   }
 

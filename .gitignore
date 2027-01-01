@@ -27,3 +27,7 @@ qa/
 .workbuddy/
 .workbuddy-ai/
 *.miora
+
+# HD asset staging (raw maintainer sources stay in the asset folder)
+public/assets/hd/_raw/
+public/assets/hd/_probe/

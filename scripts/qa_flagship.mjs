@@ -139,10 +139,12 @@ async function runStageCase(browser, base, tierDef, stage, doPauseSwitch) {
     }
     check(`${tag}: shockwave controller=${tierDef.shock}`, !!postFx.shockSupported === tierDef.shock, `supported=${postFx.shockSupported}`);
 
-    // HD fallback: only the empty manifest may be requested, never any image.
-    const hdNonManifest = hdRequests.filter((u) => !u.endsWith('/manifest.json'));
-    check(`${tag}: HD fallback zero asset requests`, hdNonManifest.length === 0, `hdReq=${hdRequests.join(',') || '(none)'}`);
-    check(`${tag}: HD manifest loaded & empty`, st.hd && st.hd.manifestLoaded === true && st.hd.images.length === 0 && st.hd.frames.length === 0, JSON.stringify(st.hd));
+    // HD hot-plug: the shipped manifest carries the maintainer asset pack
+    // (player skins / 9 terrain layers / bosses / enemy pack). Verify the
+    // batch actually registered instead of assuming the old empty manifest.
+    const hdAllowed = hdRequests.filter((u) => !u.endsWith('/manifest.json'));
+    check(`${tag}: HD requests confined to /assets/hd/`, hdAllowed.every((u) => u.includes('/assets/hd/')), `hdReq=${(hdAllowed.slice(0, 3).join(',') || '(none)')}`);
+    check(`${tag}: HD manifest loaded & populated`, !!st.hd && st.hd.manifestLoaded === true && st.hd.images.length >= 20, `images=${st.hd ? st.hd.images.length : 0}`);
 
     await page.screenshot({ path: path.join(SHOT_DIR, `${tierDef.tier}_stage${stage.label}.png`) });
 

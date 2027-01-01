@@ -3,7 +3,7 @@ import { DEPTH, GAME_HEIGHT, GAME_WIDTH, PLAYER_SPEED, SAFE_BOTTOM, SAFE_TOP, cl
 import { MAX_WEAPON_LEVEL, WEAPONS, type WeaponType } from '../config/weapons';
 import { AWAKEN_LABEL, AWAKEN_MAX_TIER, AWAKEN_NEED } from '../config/perks';
 import { disablePooledBody } from '../core/PhysicsLifecycle';
-import { HdAssetLoader } from '../core/HdAssetLoader';
+import { applyPlayerSkin } from '../core/HdPlayerSkin';
 import { quality } from '../core/Quality';
 import { addInternalGlow } from '../systems/PostFx';
 import type { WeaponVisualId } from '../systems/weapons/WeaponVisualProfile';
@@ -69,8 +69,9 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.setDepth(DEPTH.PLAYER);
     this.setOrigin(0.5, 0.5);
     this.setScale(1);
-    // HD hot-plug: swap to the high-res skin when present, procedural otherwise.
-    HdAssetLoader.applyTexture(this, 'player');
+    // HD hot-plug: swap to the stage-appropriate high-res skin when present
+    // (bright/dark map variants, see HdPlayerSkin), procedural otherwise.
+    applyPlayerSkin(this);
     // Dynamic lighting (terrain + ships are lit; bullets and UI never are).
     scene.lightRig?.attach(this, true);
 
@@ -108,6 +109,14 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.lastX = x;
     this.dragTargetX = x;
     this.dragTargetY = y;
+  }
+
+  /**
+   * Re-applies the stage-appropriate HD fighter skin (bright/dark map variant
+   * per HdPlayerSkin). Called by GameScene on stage load and on `kb:hd-ready`.
+   */
+  applySkin(stageId?: string | null): void {
+    applyPlayerSkin(this, stageId);
   }
 
   /**
