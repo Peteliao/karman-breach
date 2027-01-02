@@ -46,6 +46,8 @@ const HUD_DEPTH = { panel: 10, content: 12, button: 14, banner: 30, warning: 35,
 /* ---- compact HUD metrics (game-space px; 540 game px ≈ 393 css px) ---- */
 /** Slim two-line top HUD + double progress rails: safeTop + 76. */
 const TOP_HUD_H = 76;
+/** Safe left inset for the top-left score cluster (≈14.4 css px at 390px wide, ≈15.9 at 428px). */
+const TOP_HUD_LEFT = 20;
 /** Floating translucent bottom panel height (≈64 css px on a 390px-wide phone). */
 const BOTTOM_HUD_H = 88;
 /** Gap between the panel and the home-indicator safe area (≈6 css px). */
@@ -356,13 +358,13 @@ export class HUDScene extends Phaser.Scene {
     parts.push(this.add.rectangle(0, 0, GAME_WIDTH, TOP_HUD_H, 0x050814, 0.56).setOrigin(0, 0).setDepth(HUD_DEPTH.panel));
     const g = this.add.graphics().setDepth(HUD_DEPTH.panel + 1);
     g.fillStyle(0x5fe8ff, 0.32);
-    g.fillRect(10, 8, 3, 22);
+    g.fillRect(TOP_HUD_LEFT - 3, 8, 2, 22);
     g.fillStyle(0x5fe8ff, 0.16);
     g.fillRect(0, TOP_HUD_H - 1, GAME_WIDTH, 1);
     parts.push(g);
 
     /* ---- row 1 · left: score + rank badge + multiplier ---- */
-    this.scoreText = this.text(16, 7, '0', 24, '#f2fbff', {
+    this.scoreText = this.text(TOP_HUD_LEFT, 7, '0', 24, '#f2fbff', {
       bold: true, mono: true, stroke: '#050814', strokeThickness: 4,
     }).setDepth(HUD_DEPTH.content);
     parts.push(this.scoreText);
@@ -449,7 +451,7 @@ export class HUDScene extends Phaser.Scene {
 
   /** Positions the left cluster (rank badge + multiplier) right after the score. */
   private layoutTopRow(): void {
-    const bx = 16 + this.scoreText.width + 7;
+    const bx = TOP_HUD_LEFT + this.scoreText.width + 7;
     this.rankBadgeGfx.clear();
     this.rankBadgeGfx.fillStyle(0x18202f, 0.92);
     this.rankBadgeGfx.fillRoundedRect(bx, 14, 26, 20, 5);
@@ -1043,7 +1045,7 @@ export class HUDScene extends Phaser.Scene {
       this.rankBadgeText.setShadow(0, 0, '#000000', 0, false, false);
     }
     // Re-anchor the left cluster after the score width changed, then draw the badge.
-    const bx = 16 + this.scoreText.width + 7;
+    const bx = TOP_HUD_LEFT + this.scoreText.width + 7;
     const rg = this.rankBadgeGfx;
     rg.clear();
     rg.fillStyle(rankBg, 0.92);

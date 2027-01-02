@@ -13,10 +13,18 @@
 
 **在线试玩地址：** <https://peteliao.github.io/karman-breach/> · **开源协议：** [GNU GPL-3.0](LICENSE) · **运行平台：** 桌面浏览器、iOS、Android
 
+> **v3.7.1 · 修复 iOS Standalone 底部 47px 黑条：html/body 不再被 879px 截断**
+>
+> - **真机根因**：iOS 18.7 Standalone PWA（428×926）中 `screen.height=100lvh=--kb-vh=926` 且 `#stage-frame/#game-container/canvas` 的 `rect.bottom=926`，但 `innerHeight=100dvh=879`（926−safeTop 47）；旧 CSS `html, body { height: 100%; overflow: hidden }` 把根盒解析为 879px 并裁掉 `y=879~926` 整段画布，形成纯黑底条；`--kb-game-h = calc(100dvh + safe-area-bottom) = 913` 也仍差 13px。
+> - **根盒与全屏层修复**：`html.kb-game.ios-standalone` / `@media (display-mode: standalone)` 下 `html, body` 改为 `height: var(--kb-vh, 100lvh); min-height: 100vh; overflow: visible;`，`--kb-game-h` 改为 `var(--kb-vh, 100lvh)`；移动端 `#stage-frame` / `#game-container` 改为 `position: fixed; top:0; left:0; width:100%; height: var(--kb-vh, 100lvh); overflow:hidden; touch-action:none;` 接管全屏覆盖与禁止滚动；`translateZ(0)` 仅在 `min-width: 621px` 桌面居中卡片保留；`html, body` 背景 `#02030c` 兜底不变，官网 `body.kb-site` 与桌面 `540:960` 卡片零影响。
+> - **高度计算加固**：`game.ts` `syncAppHeightVar()` 在 iOS standalone 下始终取 `max(visible, 100dvh, 100lvh, 100vh, screenH)`，竖屏 `screenH = max(screen.width, screen.height)`、横屏取较小边。
+> - **取证字段补充**：诊断 JSON 顶层新增 `stageFrame: { styleHeight, inlineHeight }` 与 `isClippedByBody: body.rect.bottom < canvas.rect.bottom`，面板副标题 / 快捷标签同步展示 `body底−canvas底` 与 `clippedByBody`。
+> - **战斗 HUD 左上安全边距**：`HUDScene` 左上分数簇左边距提升到 `TOP_HUD_LEFT = 20` 游戏 px（390 宽 ≈14.4 CSS px、428 宽 ≈15.9 CSS px），`SCORE` 不再贴边。
+> - 校验：`npx tsc --noEmit` 与 `npm run build` 通过（PWA 预缓存 ~3852 KiB < 5 MiB）；`npm run qa:viewport` 扩展至 52/52：模拟 428×926（`innerHeight=879` / safeTop 47 / safeBottom 34 / `.ios-standalone`）断言 `html/body/canvas rect.bottom = 926`、`--kb-vh = --kb-game-h = 926`、`overflow: visible`、`isClippedByBody=false`，并回归桌面 1280×800 卡片与官网 `body.kb-site` 滚动；`qa:mobileui` 104/104、`qa:site` 15/15、`qa:ui` 39/39。
+
 > **v3.7.0 · iOS 视口与黑条取证工具：手机端零门槛触发 + 完整尺寸取证 + 三色底边参考线**
 >
 > - **新增 `src/ui/ViewportDiagnostics.ts`**（零外部依赖、纯只读探测、不影响正常游玩）：打开面板时实时采样运行环境 / displayMode / Meta / CSS 单位实测 px（`100vh/svh/lvh/dvh`、safe-area 四边、`--kb-vh`、`--kb-game-h`）/ screen、window、visualViewport / DOM 全链路（`html`、`body`、`#stage-frame`、`#game-container`、`<canvas>` 含 attr 尺寸、`bottomHud`、`topHud`）的 rect、client、scroll 与 computed 样式 / Phaser `game.scale`、活跃场景与 `cameras.main`、TitleScene 背景图与 GameScene `ParallaxBg` 实际覆盖高度及常量 / 9 项关键 `deltas` 与画布底边 `y = attrHeight - 2` 取色（Phaser 帧内 `snapshotPixel`，判断画布画黑还是根本没覆盖到底）。
-> - **三种手机端触发**：标题页「设置 · 说明」弹窗新增显眼按钮「视口取证 (iOS)」；连续点击标题页底部版本号 5 次（1.4s 内，可点击区域 ≥40 CSS px）；URL 带 `?vpdebug=1` 自动浮现半透明 `VP` 胶囊（标题页 / 战斗页均可见，全输入事件 `stopPropagation`，不误拖拽战机）。
 > - **面板 UI 与两大 killer 功能**：纯 HTML/CSS 覆盖层（`overflow-y: auto` + `touch-action: manipulation` + 输入屏蔽），「复制诊断 JSON」优先 `navigator.clipboard.writeText`，失败自动全选只读 `<textarea>` 并提示长按全选复制；「三色底边参考线」叠加 `pointer-events: none` 的绿 `#stage-frame` / 红 `#game-container` / 洋红 `<canvas>` 细线与 px 标签，同时在 Phaser 画布最底部 `y = scale.height - 2` 绘制 3px 青色像素线（刷新采样时临时隐藏，避免污染取色）；提供「刷新采样」「关闭」，关闭后参考线、青线、监听全部清除，不残留轮询定时器。
 > - 校验：`npx tsc --noEmit` 与 `npm run build` 通过（PWA 预缓存 ~3851 KiB < 5 MiB）；新增 `npm run qa:viewport`（`scripts/qa_viewport_diag.mjs`）37/37 通过：390×844 DPR3 + 模拟 safe-area top 47 / bottom 34，覆盖 JSON 全字段非空无 NaN、`deltas` 逐项核对、复制成功与回退、三色线与画布青线渲染（含截图像素验证）、刷新不污染取色、关闭完全清理、三种触发方式及战斗页胶囊 `stopPropagation`；回归 `qa:mobileui` 104/104、`qa:i18n` 116/116。
 

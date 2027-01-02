@@ -112,7 +112,8 @@ function walkJson(value, trail, issues) {
   }
 }
 
-function validateCommonJson(json) {
+function validateCommonJson(json, opts = {}) {
+  const mobile = opts.mobile !== false;
   const issues = [];
   walkJson(json, '', issues);
   const env = json.environment || {};
@@ -129,7 +130,7 @@ function validateCommonJson(json) {
   expect(typeof env.platform === 'string' && env.platform.length > 0, 'environment.platform');
   expect(Number.isFinite(env.maxTouchPoints), 'environment.maxTouchPoints');
   expect(typeof env.isIOS === 'boolean', 'environment.isIOS');
-  expect(env.isIOS === true, 'environment.isIOS should be true for iPhone UA');
+  if (mobile) expect(env.isIOS === true, 'environment.isIOS should be true for iPhone UA');
   expect(typeof disp.standaloneMedia === 'boolean', 'displayMode.standaloneMedia');
   expect(typeof disp.fullscreenMedia === 'boolean', 'displayMode.fullscreenMedia');
   expect(typeof disp.navigatorStandalone === 'boolean', 'displayMode.navigatorStandalone');
@@ -150,14 +151,16 @@ function validateCommonJson(json) {
   expect(units['100dvh'] > 400 && units['100dvh'] <= 900, `cssUnitsPx.100dvh=${units['100dvh']}`);
   expect(units['100lvh'] > 400 && units['100lvh'] <= 900, `cssUnitsPx.100lvh=${units['100lvh']}`);
   expect(units['100svh'] > 400 && units['100svh'] <= 900, `cssUnitsPx.100svh=${units['100svh']}`);
-  expect(units.safeBottom > 0, `cssUnitsPx.safeBottom=${units.safeBottom}`);
+  expect(units.safeBottom >= 0, `cssUnitsPx.safeBottom=${units.safeBottom}`);
+  if (mobile) expect(units.safeBottom > 0, `cssUnitsPx.safeBottom=${units.safeBottom}`);
   expect(units['--kb-vh'] > 400, `cssUnitsPx.--kb-vh=${units['--kb-vh']}`);
   expect(units['--kb-game-h'] > 400, `cssUnitsPx.--kb-game-h=${units['--kb-game-h']}`);
 
   for (const k of ['width', 'height', 'availWidth', 'availHeight', 'colorDepth']) {
     expect(Number.isFinite(json.screen?.[k]) && json.screen[k] > 0, `screen.${k}`);
   }
-  expect(json.devicePixelRatio === 3, `devicePixelRatio=${json.devicePixelRatio}`);
+  if (mobile) expect(json.devicePixelRatio === 3, `devicePixelRatio=${json.devicePixelRatio}`);
+  else expect(json.devicePixelRatio > 0, `devicePixelRatio=${json.devicePixelRatio}`);
   expect(typeof json.orientation === 'string' && json.orientation.length > 0, 'orientation');
   for (const k of ['innerWidth', 'innerHeight', 'outerWidth', 'outerHeight', 'scrollX', 'scrollY']) {
     expect(Number.isFinite(json.window?.[k]), `window.${k}`);
@@ -229,8 +232,12 @@ function validateCommonJson(json) {
   expect(/^#[0-9a-f]{6}$/.test(d.colorAtSampledBottom || ''), `deltas.colorAtSampledBottom=${d.colorAtSampledBottom}`);
   const detail = d.colorAtSampledBottomDetail || {};
   expect(detail.readable === true && detail.method === 'phaser-snapshot', `color detail=${JSON.stringify(detail)}`);
-  expect(detail.y === dom.canvas.attrHeight - 2, `color detail.y=${detail.y} attrHeight=${dom.canvas.attrHeight}`);
+  expect(Number.isFinite(detail.y) && detail.y === dom.canvas.attrHeight - 2, `color detail.y=${detail.y} attrHeight=${dom.canvas.attrHeight}`);
   expect(detail.rgba && detail.rgba.startsWith('rgba('), `color detail.rgba=${detail.rgba}`);
+  expect(typeof json.stageFrame?.styleHeight === 'string' && json.stageFrame.styleHeight.length > 0, 'stageFrame.styleHeight');
+  expect(typeof json.stageFrame?.inlineHeight === 'string' && json.stageFrame.inlineHeight.length > 0, 'stageFrame.inlineHeight');
+  expect(typeof json.isClippedByBody === 'boolean', 'isClippedByBody type');
+  expect(json.isClippedByBody === false, `isClippedByBody=${json.isClippedByBody}`);
   return { issues, expectDeltas };
 }
 
@@ -301,6 +308,221 @@ async function analyzeCyanAtBottom(page, buffer) {
     }
     return { cyan, total, ratio: cyan / Math.max(1, total), maxRowRatio, dpr, rectBottom: rect.bottom, imgH: im.height };
   }, buffer.toString('base64'));
+}
+
+async function runStandalone(browser, base, errors) {
+  /* ============ F. iOS standalone simulation: 428×926 physical screen, layout innerHeight=879 ============ */
+  {
+    const ctx = await browser.newContext({
+      viewport: { width: 428, height: 879 }, // layout viewport / 100dvh == 879, like iOS standalone
+      deviceScaleFactor: 3,
+      isMobile: true,
+      hasTouch: true,
+      userAgent: IPHONE_UA,
+    });
+    const page = await ctx.newPage();
+    page.on('pageerror', (e) => errors.push(`F-standalone pageerror: ${e.message}`));
+    page.on('console', (m) => {
+      if (m.type() === 'error' && !/glBlitFramebufferANGLE|Blit feedback loop|GPU stall|GL Driver|WebGL: INVALID|WebGL warning/i.test(m.text())) {
+        errors.push(`F-standalone console: ${m.text()}`);
+      }
+    });
+    // Emulate iOS Home-Screen PWA: navigator.standalone + physical screen 428×926
+    await page.addInitScript(() => {
+      const def = (target, prop, value) => {
+        try { Object.defineProperty(target, prop, { configurable: true, get: () => value }); } catch { /* ignore */ }
+      };
+      def(Navigator.prototype, 'standalone', true);
+      def(Screen.prototype, 'width', 428);
+      def(Screen.prototype, 'height', 926);
+      def(Screen.prototype, 'availWidth', 428);
+      def(Screen.prototype, 'availHeight', 926);
+    });
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47, bottom: 34, left: 0, right: 0 } });
+    await page.goto(`${base}/?play=1&debug=1&splash=0&vpdebug=1`, { waitUntil: 'domcontentloaded' });
+    await waitTitle(page);
+    await sleep(800);
+
+    const layout = await page.evaluate(() => {
+      const html = document.documentElement;
+      const body = document.body;
+      const hr = html.getBoundingClientRect();
+      const br = body.getBoundingClientRect();
+      const csH = getComputedStyle(html);
+      const csB = getComputedStyle(body);
+      const sf = document.getElementById('stage-frame');
+      const gc = document.getElementById('game-container');
+      const cv = document.querySelector('#game-container canvas');
+      const probe = document.createElement('div');
+      probe.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:var(--kb-game-h,0px);visibility:hidden;pointer-events:none;';
+      document.body.appendChild(probe);
+      const gameH = probe.getBoundingClientRect().height;
+      const vhVar = csH.getPropertyValue('--kb-vh').trim();
+      const gameHVar = csH.getPropertyValue('--kb-game-h').trim();
+      probe.remove();
+      const sfR = sf.getBoundingClientRect();
+      const gcR = gc.getBoundingClientRect();
+      const cvR = cv.getBoundingClientRect();
+      return {
+        htmlClass: html.className,
+        bodyClass: body.className,
+        inner: { w: innerWidth, h: innerHeight },
+        screen: { w: screen.width, h: screen.height },
+        html: { bottom: hr.bottom, height: hr.height, cssHeight: csH.height, minHeight: csH.minHeight, overflow: csH.overflow, bg: csH.backgroundColor },
+        body: { bottom: br.bottom, height: br.height, cssHeight: csB.height, minHeight: csB.minHeight, overflow: csB.overflow, bg: csB.backgroundColor },
+        gameH, vhVar, gameHVar,
+        stage: { top: sfR.top, left: sfR.left, width: sfR.width, height: sfR.height, bottom: sfR.bottom, position: getComputedStyle(sf).position, transform: getComputedStyle(sf).transform, touchAction: getComputedStyle(sf).touchAction, overflow: getComputedStyle(sf).overflow },
+        gc: { bottom: gcR.bottom, height: gcR.height, position: getComputedStyle(gc).position, touchAction: getComputedStyle(gc).touchAction, overflow: getComputedStyle(gc).overflow },
+        canvas: { bottom: cvR.bottom, height: cvR.height },
+      };
+    });
+    check('F1 环境模拟成立：innerHeight=879 / screen=428×926 / html.ios-standalone.kb-game',
+      layout.inner.h === 879 && layout.screen.h === 926 && layout.htmlClass.includes('ios-standalone') && layout.htmlClass.includes('kb-game') && layout.bodyClass.includes('kb-game'),
+      JSON.stringify({ inner: layout.inner, screen: layout.screen, htmlClass: layout.htmlClass, bodyClass: layout.bodyClass }));
+    check('F2 html/body 不再用 height:100%(879px) 截断：rect.bottom=926 / overflow:visible',
+      near(layout.html.bottom, 926, 0.05) && near(layout.body.bottom, 926, 0.05)
+      && layout.html.cssHeight === '926px' && layout.body.cssHeight === '926px'
+      && layout.html.overflow === 'visible' && layout.body.overflow === 'visible'
+      && layout.html.minHeight === '879px' && layout.body.minHeight === '879px',
+      JSON.stringify({ html: layout.html, body: layout.body }));
+    check('F3 --kb-vh 与 --kb-game-h 实测均为 926px（不再 879 / 913）',
+      layout.vhVar === '926px' && near(layout.gameH, 926, 0.05) && layout.gameHVar === '926px',
+      JSON.stringify({ vhVar: layout.vhVar, gameHVar: layout.gameHVar, gameH: layout.gameH }));
+    check('F4 #stage-frame / #game-container / canvas 全部覆盖到 926px，移动端无 translateZ 合成框',
+      near(layout.stage.bottom, 926, 0.05) && near(layout.stage.height, 926, 0.05)
+      && near(layout.gc.bottom, 926, 0.05) && near(layout.canvas.bottom, 926, 0.05)
+      && layout.stage.position === 'fixed' && layout.stage.top === 0 && layout.stage.left === 0 && near(layout.stage.width, 428, 0.05)
+      && layout.stage.transform === 'none' && layout.stage.touchAction === 'none' && layout.stage.overflow === 'hidden'
+      && layout.gc.position === 'fixed' && layout.gc.touchAction === 'none' && layout.gc.overflow === 'hidden',
+      JSON.stringify({ stage: layout.stage, gc: layout.gc, canvas: layout.canvas }));
+    check('F5 html/body 背景兜底仍为 #02030c', layout.html.bg === 'rgb(2, 3, 12)' && layout.body.bg === 'rgb(2, 3, 12)', `${layout.html.bg} / ${layout.body.bg}`);
+
+    // open diagnostics and verify the JSON reflects the fix
+    await page.locator('#kb-vp-capsule').click();
+    await sleep(250);
+    check('F6 standalone 下胶囊可打开取证面板', await page.evaluate(() => !!document.getElementById('kb-vp-panel') && window.__kbVpDiag?.isOpen() === true));
+    await waitColorResolved(page);
+    await sleep(80);
+    const json = await readSnapshot(page);
+    const { issues } = validateCommonJson(json);
+    check('F7 standalone 取证 JSON 全字段有效、无 NaN、deltas 吻合', issues.length === 0, issues.slice(0, 5).join(' || '));
+    check('F8 诊断 JSON 新增字段：stageFrame.styleHeight=926px / isClippedByBody=false',
+      json.stageFrame.styleHeight === '926px' && json.isClippedByBody === false
+      && json.dom.html.rect.bottom === 926 && json.dom.body.rect.bottom === 926 && json.dom.canvas.rect.bottom === 926,
+      JSON.stringify({ stageFrame: json.stageFrame, isClippedByBody: json.isClippedByBody, html: json.dom.html.rect, body: json.dom.body.rect, canvas: json.dom.canvas.rect }));
+    check('F9 standalone 实测值符合真机铁证：100dvh=879 / --kb-vh=926 / --kb-game-h=926 / screenH-innerH=47 / innerH-canvasBottom=-47',
+      json.screen.height === 926 && json.window.innerHeight === 879
+      && json.meta.cssUnitsPx['100dvh'] === 879 && json.meta.cssUnitsPx['--kb-vh'] === 926 && json.meta.cssUnitsPx['--kb-game-h'] === 926
+      && json.deltas.screenH_minus_innerH === 47 && json.deltas.screenH_minus_canvasBottom === 0 && json.deltas.innerH_minus_canvasBottom === -47,
+      JSON.stringify({ screen: json.screen.height, innerH: json.window.innerHeight, units: json.meta.cssUnitsPx, deltas: json.deltas }));
+    await page.screenshot({ path: path.join(SHOT_DIR, 'F-standalone-panel.png') });
+    await page.locator('#kb-vp-panel .kb-vp-x').click();
+    await sleep(120);
+    await ctx.close();
+  }
+
+  /* ============ G. desktop 1280×800 centered 540:960 card regression ============ */
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, isMobile: false, hasTouch: false });
+    const page = await ctx.newPage();
+    page.on('pageerror', (e) => errors.push(`G-desktop pageerror: ${e.message}`));
+    page.on('console', (m) => {
+      if (m.type() === 'error' && !/glBlitFramebufferANGLE|Blit feedback loop|GPU stall|GL Driver|WebGL: INVALID|WebGL warning/i.test(m.text())) {
+        errors.push(`G-desktop console: ${m.text()}`);
+      }
+    });
+    await page.goto(`${base}/?play=1&debug=1&splash=0&vpdebug=1`, { waitUntil: 'domcontentloaded' });
+    await waitTitle(page);
+    await sleep(700);
+    const d = await page.evaluate(() => {
+      const sf = document.getElementById('stage-frame');
+      const gc = document.getElementById('game-container');
+      const cv = document.querySelector('#game-container canvas');
+      const sfR = sf.getBoundingClientRect();
+      const gcR = gc.getBoundingClientRect();
+      const cvR = cv.getBoundingClientRect();
+      const csS = getComputedStyle(sf);
+      const html = document.documentElement;
+      const body = document.body;
+      return {
+        htmlClass: html.className, bodyClass: body.className,
+        htmlOverflow: getComputedStyle(html).overflow, bodyOverflow: getComputedStyle(body).overflow,
+        stage: { top: sfR.top, left: sfR.left, width: sfR.width, height: sfR.height, bottom: sfR.bottom, position: csS.position, transform: csS.transform, radius: csS.borderRadius },
+        gc: { top: gcR.top, left: gcR.left, width: gcR.width, height: gcR.height, bottom: gcR.bottom },
+        canvas: { top: cvR.top, left: cvR.left, width: cvR.width, height: cvR.height, bottom: cvR.bottom },
+        scroll: { x: window.scrollX, y: window.scrollY, sw: document.documentElement.scrollWidth, sh: document.documentElement.scrollHeight, iw: innerWidth, ih: innerHeight },
+      };
+    });
+    check('G1 桌面 1280×800 保持 540:960 居中卡片（450×800，圆角 20px，translateZ 含块）',
+      !d.htmlClass.includes('ios-standalone') && d.stage.position === 'relative' && d.stage.transform !== 'none'
+      && near(d.stage.width, 450, 0.1) && near(d.stage.height, 800, 0.1) && near(d.stage.left, 415, 0.1) && near(d.stage.top, 0, 0.1) && d.stage.radius === '20px',
+      JSON.stringify(d.stage));
+    check('G2 桌面 #game-container 与画布仍填满卡片内框（1px 边框内 448×798）、无滚动条异常',
+      near(d.gc.left, d.stage.left + 1, 0.1) && near(d.gc.top, d.stage.top + 1, 0.1) && near(d.gc.width, d.stage.width - 2, 0.1) && near(d.gc.height, d.stage.height - 2, 0.1)
+      && near(d.canvas.height, d.stage.height - 2, 0.1) && near(d.canvas.bottom, 799, 0.1)
+      && d.htmlOverflow === 'hidden' && d.bodyOverflow === 'hidden'
+      && d.scroll.x === 0 && d.scroll.y === 0 && d.scroll.sw <= d.scroll.iw && d.scroll.sh <= d.scroll.ih + 1,
+      JSON.stringify({ gc: d.gc, canvas: d.canvas, scroll: d.scroll, htmlOverflow: d.htmlOverflow, bodyOverflow: d.bodyOverflow }));
+    // diagnostics JSON on desktop
+    await page.locator('#kb-vp-capsule').click();
+    await sleep(250);
+    await waitColorResolved(page);
+    await sleep(80);
+    const json = await readSnapshot(page);
+    const { issues } = validateCommonJson(json, { mobile: false });
+    check('G3 桌面取证 JSON 有效：stageFrame.styleHeight=800px / isClippedByBody=false / transform 保留',
+      issues.length === 0 && json.stageFrame.styleHeight === '800px' && json.isClippedByBody === false && json.dom.stageFrame.computed.transform !== 'none',
+      JSON.stringify({ issues: issues.slice(0, 3), stageFrame: json.stageFrame, transform: json.dom.stageFrame.computed.transform }));
+    await page.locator('#kb-vp-panel .kb-vp-x').click();
+    await sleep(100);
+    await ctx.close();
+  }
+
+  /* ============ H. landing site body.kb-site scrolling regression ============ */
+  {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, userAgent: IPHONE_UA });
+    const page = await ctx.newPage();
+    page.on('pageerror', (e) => errors.push(`H-site pageerror: ${e.message}`));
+    page.on('console', (m) => {
+      if (m.type() === 'error' && !/glBlitFramebufferANGLE|Blit feedback loop|GPU stall|GL Driver|WebGL: INVALID|WebGL warning/i.test(m.text())) {
+        errors.push(`H-site console: ${m.text()}`);
+      }
+    });
+    await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => {
+      const r = document.getElementById('site-root');
+      return !!r && !r.hidden && document.body.classList.contains('kb-site');
+    }, null, { timeout: 20000 });
+    await sleep(600);
+    const s = await page.evaluate(() => {
+      const html = document.documentElement;
+      const body = document.body;
+      const csB = getComputedStyle(body);
+      const csH = getComputedStyle(html);
+      const before = body.scrollTop;
+      body.scrollTop = 420;
+      const after = body.scrollTop;
+      body.scrollTop = 0;
+      return {
+        htmlClass: html.className, bodyClass: body.className,
+        bodyOverflowY: csB.overflowY, bodyOverflowX: csB.overflowX, bodyHeight: csB.height, bodyBg: csB.backgroundColor,
+        htmlHeight: csH.height, htmlOverflow: csH.overflow,
+        clientH: body.clientHeight, scrollH: body.scrollHeight,
+        before, after,
+        sw: body.scrollWidth, cw: body.clientWidth, iw: innerWidth,
+        siteHidden: document.getElementById('site-root').hidden,
+      };
+    });
+    check('H1 官网 body.kb-site 保持内部滚动（overflow-y:auto，可滚动，高度/背景未被 standalone 规则影响）',
+      s.bodyClass.includes('kb-site') && !s.bodyClass.includes('kb-game') && !s.htmlClass.includes('kb-game')
+      && s.bodyOverflowY === 'auto' && s.bodyOverflowX === 'hidden'
+      && s.bodyHeight === '844px' && s.htmlHeight === '844px'
+      && s.bodyBg === 'rgb(2, 3, 12)' && s.scrollH > s.clientH && s.after > 100 && s.siteHidden === false,
+      JSON.stringify(s));
+    check('H2 官网无横向滚动条异常', s.sw <= s.cw && s.sw <= s.iw + 1, JSON.stringify({ sw: s.sw, cw: s.cw, iw: s.iw }));
+    await ctx.close();
+  }
 }
 
 async function runTitle() {
@@ -526,6 +748,15 @@ async function runTitle() {
         const cs = getComputedStyle(b);
         return { display: cs.display, opacity: parseFloat(cs.opacity), w: r.width, h: r.height };
       });
+      const hudLeft = await page.evaluate(() => {
+        const g = window.__karmanGame;
+        const hud = g.scene.getScene('HUDScene');
+        const canvas = document.querySelector('#game-container canvas').getBoundingClientRect();
+        const scale = canvas.width / g.scale.width;
+        const bounds = hud.scoreText.getBounds();
+        return { leftCss: canvas.left + bounds.x * scale, scoreX: hud.scoreText.x, scale };
+      });
+      check('D0 战斗 HUD 左上角安全左边距 ≥12px（SCORE 不贴边）', hudLeft.leftCss >= 12, JSON.stringify(hudLeft));
       check('D1 战斗页 ?vpdebug=1 胶囊依然可见', !!cap && cap.display === 'flex' && cap.opacity > 0 && cap.opacity <= 0.6 && cap.w <= 34, JSON.stringify(cap));
 
       // count window-level pointer/touch/mouse events while clicking capsule
@@ -607,6 +838,8 @@ async function runTitle() {
       check('D12 关闭取证面板后战斗场景继续正常运行', combatAlive.game && combatAlive.hud, JSON.stringify(combatAlive));
       await ctx.close();
     }
+
+    await runStandalone(browser, base, errors);
   } finally {
     await browser.close();
     await server.close();

@@ -99,11 +99,12 @@ function isIOSDevice(): boolean {
  * Publishes `--kb-vh` (the CSS height the game frame should fill).
  *
  * On iOS Home-Screen (standalone) webviews `100dvh` / `innerHeight` /
- * `visualViewport.height` can all report the layout viewport WITHOUT the bottom
- * home-indicator safe area (~34px), which left a dead black band under the
- * canvas. There the physical screen height (CSS px) is used when it is only
- * ~one safe area taller than the reported viewport; desktop PWAs, Safari tabs
- * and other browsers keep the plain live viewport height.
+ * `visualViewport.height` can all report the layout viewport WITHOUT the
+ * physical screen height (e.g. 428x926 reports 879 = 926 - safeTop 47), which
+ * left a dead black band under the canvas. There the physical screen height
+ * (CSS px, portrait: max(screen.width, screen.height)) and the large viewport
+ * units are always maxed: max(screenH, 100lvh, 100vh). Desktop PWAs, Safari
+ * tabs and other browsers keep the plain live viewport height.
  */
 function syncAppHeightVar(): void {
   try {
@@ -114,13 +115,18 @@ function syncAppHeightVar(): void {
     if (standalone) {
       const dvh = measureCssViewportHeight('100dvh');
       const lvh = measureCssViewportHeight('100lvh');
-      const base = Math.max(visible, dvh, lvh);
-      h = base;
+      const vh = measureCssViewportHeight('100vh');
+      let base = Math.max(visible, dvh, lvh, vh);
       if (isIOSDevice()) {
-        const screenH = Math.max(window.screen?.width || 0, window.screen?.height || 0);
-        const shortfall = screenH - base;
-        if (shortfall > 0 && shortfall <= 140) h = screenH;
+        const sw = window.screen?.width || 0;
+        const sh = window.screen?.height || 0;
+        // Portrait: physical screen height is the larger dimension (926 on a
+        // 428x926 iPhone). Landscape: the smaller dimension is the real height.
+        const portrait = window.innerWidth <= window.innerHeight;
+        const screenH = portrait ? Math.max(sw, sh) : Math.min(sw, sh);
+        base = Math.max(base, screenH);
       }
+      h = base;
     }
     if (h > 0) {
       root.style.setProperty('--kb-vh', `${Math.round(h)}px`);

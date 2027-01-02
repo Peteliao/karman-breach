@@ -52,17 +52,44 @@ body.kb-game {
   background: #02030c;
 }
 
-/* iOS installed-PWA / standalone: 100dvh & innerHeight miss the bottom safe
-   area (~34px), leaving a dead band under the map. Add the home-indicator inset
-   back so the canvas reaches the physical bottom edge; ordinary desktop and
-   Safari-tab layouts never get this class. */
+/* iOS installed-PWA / standalone: 100dvh & innerHeight under-report the
+   physical screen (e.g. 926 - safeTop 47 = 879), so derive the game height
+   from the JS-published `--kb-vh` (physical screen height). Fall back to
+   100lvh (the large viewport == physical screen) instead of
+   calc(100dvh + safe-area-inset-bottom), which still fell short (879+34=913).
+   Ordinary desktop and Safari-tab layouts never get this class. */
 html.ios-standalone {
-  --kb-game-h: calc(100dvh + env(safe-area-inset-bottom, 0px));
+  --kb-game-h: var(--kb-vh, 100lvh);
 }
 
 @media (display-mode: standalone) {
   html:not(.ios-standalone) {
-    --kb-game-h: calc(100dvh + env(safe-area-inset-bottom, 0px));
+    --kb-game-h: var(--kb-vh, 100lvh);
+  }
+}
+
+/*
+ * iOS standalone game mode: `height: 100%` on html/body resolves to the
+ * layout viewport (innerHeight, e.g. 879px) — NOT the physical screen — and
+ * `overflow: hidden` then clips the bottom 47px of #stage-frame / canvas into
+ * a pure-black band. Pin html/body to the full `--kb-vh` height and stop
+ * clipping at the root; the fixed full-viewport stage / #game-container below
+ * owns overflow + touch locking instead. Plain Safari tabs and the landing
+ * page (`body.kb-site`, no `.kb-game`) keep their original behaviour.
+ */
+html.kb-game.ios-standalone,
+html.kb-game.ios-standalone body {
+  height: var(--kb-vh, 100lvh);
+  min-height: 100vh;
+  overflow: visible;
+}
+
+@media (display-mode: standalone) {
+  html.kb-game:not(.ios-standalone),
+  html.kb-game:not(.ios-standalone) body {
+    height: var(--kb-vh, 100lvh);
+    min-height: 100vh;
+    overflow: visible;
   }
 }
 
@@ -147,9 +174,6 @@ body.kb-layer-open #site-back {
 
 #stage-frame {
   position: relative;
-  /* Containing block for the fixed #game-container below, so the container
-     still fills the framed desktop stage while reaching the full mobile view. */
-  transform: translateZ(0);
   width: min(100vw, calc(var(--kb-vh, var(--kb-game-h)) * 540 / 960));
   height: min(var(--kb-vh, var(--kb-game-h)), calc(100vw * 960 / 540));
   aspect-ratio: 540 / 960;
@@ -162,6 +186,16 @@ body.kb-layer-open #site-back {
     0 30px 80px rgba(0, 0, 0, 0.7),
     0 0 90px rgba(63, 142, 255, 0.2),
     0 0 180px rgba(138, 92, 255, 0.12);
+}
+
+/* Desktop centered card only: transform makes #stage-frame the containing
+   block for the fixed #game-container so the canvas fills the 540:960 card.
+   Mobile full-bleed mode deliberately omits it to avoid an extra iOS WebKit
+   compositing / fixed-layer clipping box. */
+@media (min-width: 621px) {
+  #stage-frame {
+    transform: translateZ(0);
+  }
 }
 
 /* Fills the stage frame edge-to-edge (the canvas backdrop runs straight behind
@@ -177,12 +211,6 @@ body.kb-layer-open #site-back {
   background: #02030c;
 }
 
-@media (max-width: 620px) {
-  html.ios-standalone #game-container {
-    height: var(--kb-vh, calc(100dvh + env(safe-area-inset-bottom, 0px)));
-  }
-}
-
 #game-container canvas {
   display: block;
   width: 100% !important;
@@ -194,19 +222,37 @@ body.kb-layer-open #site-back {
 /*
  * Mobile full-bleed stage (#2): drop the 540/960 aspect lock so the game area
  * follows the real viewport (e.g. 390x844 -> logical 540x1170) with no
- * letterbox bands above or below.
+ * letterbox bands above or below. Both layers are fixed to the full physical
+ * `--kb-vh` height (NOT 100%, which resolves to the short layout viewport on
+ * iOS standalone) and own overflow locking + touch-action instead of html/body.
  */
 @media (max-width: 620px) {
   #app {
     align-items: stretch;
   }
   #stage-frame {
+    position: fixed;
+    top: 0;
+    left: 0;
     width: 100%;
-    height: 100%;
+    height: var(--kb-vh, 100lvh);
     aspect-ratio: auto;
+    overflow: hidden;
+    touch-action: none;
+    transform: none;
     border-radius: 0;
     border: none;
     box-shadow: none;
+  }
+  #game-container {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: var(--kb-vh, 100lvh);
+    min-height: 0;
+    overflow: hidden;
+    touch-action: none;
   }
 }
 

@@ -81,6 +81,10 @@ interface DomNodeInfo {
   clientHeight: number;
   scrollHeight: number;
   computed: Record<string, string>;
+  /** Computed style height (e.g. "926px") — quick check against rect.height. */
+  styleHeight: string;
+  /** Inline style height attribute, or "auto" when unset. */
+  inlineHeight: string;
   attrWidth?: number;
   attrHeight?: number;
 }
@@ -211,6 +215,13 @@ interface ViewportSnapshot {
     pageLeft: number;
     scale: number;
   };
+  /** Quick top-level mirror of #stage-frame's style height (for fast re-checks). */
+  stageFrame: {
+    styleHeight: string;
+    inlineHeight: string;
+  };
+  /** True when body's box ends above the canvas bottom (root clipping risk). */
+  isClippedByBody: boolean;
   dom: {
     html: DomNodeInfo;
     body: DomNodeInfo;
@@ -324,6 +335,8 @@ function emptyDomNode(selector: string, label: string, kind: 'dom' | 'phaser' = 
     clientHeight: 0,
     scrollHeight: 0,
     computed: emptyComputed(),
+    styleHeight: 'n/a',
+    inlineHeight: 'auto',
   };
 }
 
@@ -351,6 +364,7 @@ function collectDomNode(selector: string, label: string): DomNodeInfo {
     }
     computed[key] = value || 'n/a';
   }
+  const inputStyle = el instanceof HTMLElement ? el.style : null;
   const info: DomNodeInfo = {
     selector,
     label,
@@ -361,6 +375,8 @@ function collectDomNode(selector: string, label: string): DomNodeInfo {
     clientHeight: n(el.clientHeight),
     scrollHeight: n(el.scrollHeight),
     computed,
+    styleHeight: cs.height || 'n/a',
+    inlineHeight: inputStyle?.height || 'auto',
   };
   if (el instanceof HTMLCanvasElement) {
     info.attrWidth = n(el.width);
@@ -609,6 +625,8 @@ function collectHudNode(game: Game | null, name: 'bottomHud' | 'topHud', canvasR
       clientWidth: Math.round(bw),
       clientHeight: Math.round(bh),
       scrollHeight: Math.round(bh),
+      styleHeight: `${r2(bh)}px`,
+      inlineHeight: 'auto',
       computed: {
         position: 'canvas',
         top: `${r2(by)}px`,
@@ -959,6 +977,7 @@ function collectSnapshot(game: Game | null): ViewportSnapshot {
       ? makePendingDetail(colorPos.x, colorPos.y)
       : { x: syncColor.x, y: syncColor.y, method: syncColor.method, rgba: syncColor.rgba, alpha: syncColor.alpha, readable: syncColor.readable },
   };
+  const isClippedByBody = n(dom.body.rect.bottom) < n(dom.canvas.rect.bottom);
 
   return {
     environment: {
@@ -996,6 +1015,11 @@ function collectSnapshot(game: Game | null): ViewportSnapshot {
       scrollY: r2(n(window.scrollY)),
     },
     visualViewport,
+    stageFrame: {
+      styleHeight: dom.stageFrame.styleHeight,
+      inlineHeight: dom.stageFrame.inlineHeight,
+    },
+    isClippedByBody,
     dom,
     phaser,
     deltas,
@@ -1271,7 +1295,8 @@ function buildQuickChips(data: ViewportSnapshot): string {
     chip('innerH−canvas底', fmt(d.innerH_minus_canvasBottom), bad(d.innerH_minus_canvasBottom)),
     chip('canvas底−safeB', fmt(d.canvasBottom_minus_safeBottom), ''),
     chip('bg底−canvas底', fmt(d.bgBottom_minus_canvasBottom), bad(d.bgBottom_minus_canvasBottom)),
-    chip('底边取色', color, colorCls),
+    chip('body底−canvas底', fmt(r2(data.dom.body.rect.bottom - data.dom.canvas.rect.bottom)), data.isClippedByBody ? ' bad' : ' ok'),
+    chip('bottom取色', color, colorCls),
   ].join('');
 }
 
@@ -1288,7 +1313,8 @@ function renderPanelData(): void {
     sub.textContent =
       `v${APP_VERSION} · ${currentData.window.innerWidth}×${currentData.window.innerHeight}`
       + ` · DPR ${currentData.devicePixelRatio} · canvas ${r2(c.width)}×${r2(c.height)}`
-      + ` · safeB ${currentData.meta.cssUnitsPx.safeBottom}px`;
+      + ` · safeB ${currentData.meta.cssUnitsPx.safeBottom}px`
+      + ` · clippedByBody ${currentData.isClippedByBody ? 'YES' : 'no'}`;
   }
 }
 
