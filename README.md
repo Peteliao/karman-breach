@@ -13,7 +13,13 @@
 
 **在线试玩地址：** <https://peteliao.github.io/karman-breach/> · **开源协议：** [GNU GPL-3.0](LICENSE) · **运行平台：** 桌面浏览器、iOS、Android
 
-> **v3.8.1 · 修复 PC 端「← 官网」返回按钮压到游戏舞台边缘**
+> **v3.8.2 · PC 端「← 官网」按钮停靠舞台左上角内侧 + 修复「覆盖检查点？」确认框顶栏按钮残影**
+>
+> - **PC 端「← 官网」按钮归位（取代 v3.8.1 的舞台外侧方案）**：桌面居中卡片模式下，`#site-back` 改为停在舞台卡片左上角**内侧**（左 +16px / 上 +10px），与手机全屏布局及标题页顶栏设计（KARMAN 标语从 game x=126 起）一致，不再漂到窗口最左或骑在卡片边框上。定位公式与 `#stage-frame` 几何完全一致：`width = min(100vw, --kb-vh * 540 / 960)`（无 540px 上限）、`height = min(--kb-vh, 100vw * 960 / 540)`，并补偿窄高窗口下舞台垂直居中的偏移；断点由 760px 统一到与舞台卡片一致的 621px。
+> - **「覆盖检查点？」确认框残影根治**：根因是标题页顶栏（⚙ 设置·说明 胶囊 + ♪ 音乐圆钮）挂在场景根容器 `top`（depth 8），而确认框追加在 `contentWrap`（根 depth 0），全屏暗幕（0.82）实际画在顶栏之下，`hdTextMirror.setExclusiveRoot(c)` 只隐藏了 DOM 文字，两个按钮的底板与青色描边仍浮在暗幕上方；同时 `← 官网` 是 z-index 8500 的固定 DOM 按钮。修复：`TitleScene.showOverwriteConfirm()` 打开时把 `contentWrap` 提升到 `depth 40`（高于顶栏），并显式 `topBarC.setVisible(false)` 让右上角两枚按钮彻底不显示（0.82 暗幕在 OLED 上仍可能透出空壳描边），`closeConfirm()` 还原 `depth 0` 与顶栏可见；新增 `body.kb-confirm-open` 隐藏并禁用 `#site-back`；`create()` 与 `SHUTDOWN` 清理该标记。
+> - 校验：`npx tsc --noEmit` 与 `npm run build` 通过（PWA 预缓存 3870.47 KiB < 5 MiB）；`npm run qa:overlay`（`scripts/qa_title_overlay.mjs`）12/12：手机 390×844（safe 47/34）与桌面 1280×800 下，确认框打开前顶栏按钮区亮度 max≈240，打开后 max≈28.6/47.5、brightRatio=0，`topBarC.visible=false`、`contentWrap.depth=40 > topBar.depth=8`、确认框为内容列末子节点、`#site-back` opacity 0 / pointer-events none；Esc 关闭后深度归零、顶栏恢复显示、亮度还原；`npm run qa:site` 25/25：新增 1280×800 / 1440×1200 / 1920×1250 / 2560×1271@75% / 640×1300 五组尺寸断言「← 官网」按钮停在舞台左上角内侧（左 +16 / 上 +10）、不出卡片且不压 KARMAN 标语；`qa:exit` 16/16、`qa:ios` 45/45。
+
+> **v3.8.1 · 修复 PC 端「← 官网」返回按钮压到游戏舞台边缘**（v3.8.2 已按需求改为停靠舞台左上角内侧）
 >
 > - **根因**：桌面端 `#site-back` 的定位公式按 `min(100dvh * 540 / 960, 540px)` 推算舞台左边缘（假定舞台最宽 540px），而 `#stage-frame` 实际宽度是 `min(100vw, --kb-vh * 540 / 960)`，**没有 540px 上限**。当 CSS 视口高度超过 960px（高窗口、2K/4K 显示器、浏览器缩放 < 100%）时舞台会宽于 540px（如 1920 物理像素 @75% 缩放 → 舞台 715 CSS px），按钮仍按 540px 计算，结果向右滑进舞台左上角、骑在舞台边框上。
 > - **修复**：`src/style.css` 中 `@media (min-width: 760px) #site-back` 的 `left` 改为与 `#stage-frame` 完全一致的舞台宽度公式 `max(16px, calc((100vw - min(100vw, calc(var(--kb-vh, var(--kb-game-h)) * 540 / 960))) / 2 - 104px))`，按钮恒定停在真实舞台左边缘外侧约 38px；窄窗口无外侧空间时仍回退到 16px。移动端 / iOS 布局不受影响。

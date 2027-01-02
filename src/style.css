@@ -139,6 +139,14 @@ body.kb-layer-open #site-back {
   pointer-events: none !important;
 }
 
+/* Same for the canvas-drawn overwrite-checkpoint confirm (not a DOM layer):
+   TitleScene flags <body> while that dialog is open so the pill cannot float
+   above its dim backdrop. */
+body.kb-confirm-open #site-back {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
 #site-back:hover,
 #site-back:focus-visible,
 #site-back.is-visible:active {
@@ -146,15 +154,19 @@ body.kb-layer-open #site-back {
   background: rgba(12, 32, 62, 0.94);
 }
 
-@media (min-width: 760px) {
+/* Desktop centered card (same breakpoint as #stage-frame's card mode): park the
+   ← 官网 pill INSIDE the stage's top-left corner, exactly like the mobile
+   full-bleed layout, instead of floating at the window edge or straddling the
+   card border. The stage geometry must mirror #stage-frame exactly:
+     width  = min(100vw, --kb-vh * 540 / 960)   (no 540px cap)
+     height = min(--kb-vh, 100vw * 960 / 540)   (vertically centered in #app)
+   #app's height is --kb-vh and its flex centering puts the stage at
+   (100vw - width) / 2 and (--kb-vh - height) / 2. The title screen's left
+   sigil line starts at game x=126, well clear of the 16px inset pill. */
+@media (min-width: 621px) {
   #site-back {
-    /* Park the pill 38px outside the stage's left edge. The stage width must
-       mirror #stage-frame exactly: min(100vw, --kb-vh * 540 / 960) with NO
-       540px cap. The old formula capped the stage at 540px, so whenever the
-       CSS viewport was taller than 960px (tall desktop windows, 2K/4K
-       monitors, browser zoom < 100%) the stage grew wider than 540px while
-       the pill kept the 540px assumption and slid over the stage border. */
-    left: max(16px, calc((100vw - min(100vw, calc(var(--kb-vh, var(--kb-game-h)) * 540 / 960))) / 2 - 104px));
+    left: calc((100vw - min(100vw, calc(var(--kb-vh, var(--kb-game-h)) * 540 / 960))) / 2 + 16px);
+    top: calc((var(--kb-vh, var(--kb-game-h)) - min(var(--kb-vh, var(--kb-game-h)), calc(100vw * 960 / 540))) / 2 + 10px);
   }
 }
 

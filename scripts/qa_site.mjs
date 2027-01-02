@@ -106,14 +106,18 @@ async function main() {
     }));
     check('返回官网按钮正常且游戏冻结', back.siteVisible && back.gameHidden && back.bodyClass.includes('kb-site'));
 
-    // ---------- 2b. 桌面端「← 官网」按钮不得压到舞台边缘 ----------
+    // ---------- 2b. 桌面端「← 官网」按钮位于舞台左上角内侧 ----------
     // 舞台宽度为 min(100vw, --kb-vh * 540 / 960) 且没有 540px 上限：窗口高于 960px
-    // （高窗口 / 2K·4K 屏 / 浏览器缩放 < 100%）时舞台会宽于 540px，返回按钮必须跟随真实舞台宽度。
-    console.log('\n--- desktop back pill vs stage width ---');
+    // （高窗口 / 2K·4K 屏 / 浏览器缩放 < 100%）时舞台会宽于 540px，极窄高窗口时舞台
+    // 还会垂直居中。返回按钮必须跟随真实舞台几何，停在卡片左上角内侧（左 16px / 上 10px），
+    // 既不漂到窗口最左，也不骑在卡片边框上，更不能压到顶栏的 KARMAN 标语文案。
+    console.log('\n--- desktop back pill inside stage corner ---');
     const backCases = [
+      { w: 1280, h: 800, dpr: 1, label: '1280×800 常规桌面' },
       { w: 1440, h: 1200, dpr: 1, label: '1440×1200 高窗口' },
       { w: 1920, h: 1250, dpr: 1, label: '1920×1250 2K 窗口' },
       { w: 2560, h: 1271, dpr: 0.75, label: '2560×1271 @75% 缩放' },
+      { w: 640, h: 1300, dpr: 1, label: '640×1300 窄高窗口（舞台垂直居中）' },
     ];
     for (const c of backCases) {
       const bctx = await browser.newContext({ viewport: { width: c.w, height: c.h }, deviceScaleFactor: c.dpr });
@@ -128,15 +132,25 @@ async function main() {
         const stage = document.getElementById('stage-frame').getBoundingClientRect();
         return {
           visible: btnEl.classList.contains('is-visible'),
-          btnL: btn.left, btnR: btn.right, btnT: btn.top,
-          stageL: stage.left, stageR: stage.right, stageW: stage.width,
-          innerW: window.innerWidth,
+          btnL: btn.left, btnR: btn.right, btnT: btn.top, btnB: btn.bottom,
+          stageL: stage.left, stageR: stage.right, stageT: stage.top, stageB: stage.bottom,
+          stageW: stage.width, stageH: stage.height,
+          innerW: window.innerWidth, innerH: window.innerHeight,
         };
       });
-      check(`桌面 ${c.label}: 舞台宽于 540px 时「官网」按钮仍在舞台左侧且不溢出`,
-        b.visible && b.stageW > 540 && b.btnL >= 0 && b.btnR <= b.stageL - 8 && b.btnT >= 0,
-        `stage=${b.stageL.toFixed(1)}..${b.stageR.toFixed(1)} (w=${b.stageW.toFixed(1)}) btn=${b.btnL.toFixed(1)}..${b.btnR.toFixed(1)}`);
+      const metaX = b.stageL + 126 * (b.stageW / 540);
+      check(`桌面 ${c.label}: 「官网」按钮停在舞台左上角内侧（左 +16 / 上 +10）`,
+        b.visible
+          && b.btnL >= b.stageL + 8 && b.btnL <= b.stageL + 32
+          && b.btnT >= b.stageT + 4 && b.btnT <= b.stageT + 24
+          && b.btnR <= b.stageR - 8 && b.btnB <= b.stageB - 8
+          && b.btnL >= 0 && b.btnT >= 0,
+        `stage=${b.stageL.toFixed(1)},${b.stageT.toFixed(1)} ${b.stageW.toFixed(1)}×${b.stageH.toFixed(1)} btn=${b.btnL.toFixed(1)},${b.btnT.toFixed(1)}..${b.btnR.toFixed(1)},${b.btnB.toFixed(1)}`);
+      check(`桌面 ${c.label}: 「官网」按钮不压顶栏 KARMAN 标语（game x=126）`,
+        b.btnR <= metaX - 8,
+        `btnR=${b.btnR.toFixed(1)} metaX=${metaX.toFixed(1)}`);
       if (c.w === 2560) await bp.screenshot({ path: 'qa/desktop-back-75zoom.png' });
+      if (c.w === 640) await bp.screenshot({ path: 'qa/desktop-back-640x1300.png' });
       await bctx.close();
     }
 

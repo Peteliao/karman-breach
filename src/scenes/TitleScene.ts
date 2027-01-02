@@ -144,6 +144,9 @@ export class TitleScene extends Phaser.Scene {
     this.topBarC = null;
     this.stageModalOpen = false;
     this.settingsOpen = false;
+    // A previous boot may have been torn down while the overwrite-confirm
+    // dialog was open; never leave the page-level flag behind.
+    document.body.classList.remove('kb-confirm-open');
     // genText is re-assigned later in create(); drop the previous boot's
     // destroyed Text reference before refreshDifficultySelector touches it.
     this.genText = null;
@@ -472,6 +475,7 @@ export class TitleScene extends Phaser.Scene {
       domUi.hideTitleSettings();
       dismissHealthyPlaySplash();
       hdTextMirror.setExclusiveRoot(null);
+      document.body.classList.remove('kb-confirm-open');
     });
 
     // optional automated start for local testing: ?auto=1&mode=campaign&stage=2&preset=min15 / ?resume=1
@@ -681,8 +685,24 @@ export class TitleScene extends Phaser.Scene {
       this.closeConfirm();
     });
     this.confirmContainer = c;
-    // Keep the confirm dialog aligned with the shifted content canvas (#2).
-    this.contentWrap?.add(c);
+    // The confirm dialog is appended to contentWrap, which normally sits at
+    // root depth 0 — BELOW the top bar (⚙ settings pill + ♪ mute, root depth
+    // 8). Their canvas shells would stay bright above the 0.82 dim backdrop
+    // (the DOM text is hidden by hdTextMirror, leaving two empty glowing
+    // outlines). Lift the whole content column above the top bar while the
+    // dialog is open so the full-height dim covers everything behind it.
+    if (this.contentWrap) {
+      this.contentWrap.setDepth(40);
+      // Keep the confirm dialog aligned with the shifted content canvas (#2).
+      this.contentWrap.add(c);
+    }
+    // The dim already covers the top bar once contentWrap is lifted, but its
+    // 0.82 alpha still lets the pill / mute shells ghost through on OLED
+    // phones; hide the top bar outright while the confirm is open.
+    this.topBarC?.setVisible(false);
+    // The fixed DOM ← 官网 pill lives above the canvas (z-index 8500) and is
+    // not part of the Phaser scene: flag it hidden like DOM modal layers do.
+    document.body.classList.add('kb-confirm-open');
     // DOM-mirrored title text floats above the canvas, so hide every text
     // outside the dialog while it is open — otherwise the backdrop/panel looks
     // transparent with the title text showing through.
@@ -692,6 +712,9 @@ export class TitleScene extends Phaser.Scene {
   private closeConfirm(): void {
     this.confirmOpen = false;
     hdTextMirror.setExclusiveRoot(null);
+    this.contentWrap?.setDepth(0);
+    this.topBarC?.setVisible(true);
+    document.body.classList.remove('kb-confirm-open');
     if (this.confirmContainer) {
       this.confirmContainer.destroy(true);
       this.confirmContainer = null;
