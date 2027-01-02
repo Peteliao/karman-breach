@@ -54,11 +54,25 @@ export class HdTextMirror {
   private installed = false;
   private preHandler: (() => void) | null = null;
   private postHandler: (() => void) | null = null;
+  /**
+   * Canvas dialogs (opaque panel + dim backdrop drawn on the canvas) cannot
+   * cover DOM-mirrored text, because the mirror layer always floats above the
+   * canvas. While a dialog container is set here, ONLY texts inside it are
+   * painted — everything behind the dialog is hidden, as the canvas dim/panel
+   * intends.
+   */
+  private exclusiveRoot: Phaser.GameObjects.Container | null = null;
+
+  /** Restricts mirrored text to `root` (or clears the restriction with null). */
+  setExclusiveRoot(root: Phaser.GameObjects.Container | null): void {
+    this.exclusiveRoot = root;
+  }
 
   mount(scene: Phaser.Scene): void {
     const host = document.getElementById('game-container');
     if (!host) return;
     this.destroy();
+    this.exclusiveRoot = null;
     this.scene = scene;
     const root = document.createElement('div');
     root.id = ROOT_ID;
@@ -113,9 +127,20 @@ export class HdTextMirror {
       return false;
     };
 
+    const exclusive = this.exclusiveRoot && this.exclusiveRoot.scene ? this.exclusiveRoot : null;
+    const insideExclusive = (t: Phaser.GameObjects.Text): boolean => {
+      if (!exclusive) return true;
+      let p: Phaser.GameObjects.Container | null | undefined = t.parentContainer;
+      while (p) {
+        if (p === exclusive) return true;
+        p = p.parentContainer;
+      }
+      return false;
+    };
+
     for (const t of texts) {
       seen.add(t);
-      const wantVisible = (this.restored.get(t) ?? t.visible) && t.alpha > 0.008 && !parentHidden(t);
+      const wantVisible = (this.restored.get(t) ?? t.visible) && t.alpha > 0.008 && !parentHidden(t) && insideExclusive(t);
       const style = t.style;
       const m = t.getWorldTransformMatrix();
       const size = parseFontSize(style.fontSize);
@@ -181,6 +206,7 @@ export class HdTextMirror {
     }
     this.installed = false;
     this.scene = null;
+    this.exclusiveRoot = null;
     this.preHandler = null;
     this.postHandler = null;
     this.restored.clear();

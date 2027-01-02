@@ -559,7 +559,12 @@ export class TitleScene extends Phaser.Scene {
     this.confirmOpen = true;
     const label = formatCheckpointLabel(cp, (ms) => formatMMSS(ms));
     const c = this.add.container(0, 0).setDepth(30);
-    const dim = this.add.rectangle(270, 480, GAME_WIDTH, GAME_HEIGHT, 0x02040c, 0.8).setInteractive();
+    // The dim backdrop lives inside contentWrap (which is vertically centered
+    // on tall phones), so compensate its local Y and cover the full view height.
+    const wrapY = this.contentWrap?.y ?? 0;
+    const dim = this.add
+      .rectangle(270, GAME_HEIGHT / 2 - wrapY, GAME_WIDTH, GAME_HEIGHT, 0x02040c, 0.82)
+      .setInteractive();
     dim.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => event.stopPropagation());
     c.add(dim);
     const g = this.add.graphics();
@@ -603,10 +608,15 @@ export class TitleScene extends Phaser.Scene {
     this.confirmContainer = c;
     // Keep the confirm dialog aligned with the shifted content canvas (#2).
     this.contentWrap?.add(c);
+    // DOM-mirrored title text floats above the canvas, so hide every text
+    // outside the dialog while it is open — otherwise the backdrop/panel looks
+    // transparent with the title text showing through.
+    hdTextMirror.setExclusiveRoot(c);
   }
 
   private closeConfirm(): void {
     this.confirmOpen = false;
+    hdTextMirror.setExclusiveRoot(null);
     if (this.confirmContainer) {
       this.confirmContainer.destroy(true);
       this.confirmContainer = null;
