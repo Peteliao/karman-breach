@@ -1,5 +1,5 @@
 /** Shown on the title screen and pause menu so players can confirm the live build. Keep in sync with package.json. */
-export const APP_VERSION = '3.5.3';
+export const APP_VERSION = '3.6.0';
 
 export const GAME_WIDTH = 540;
 /**
@@ -164,8 +164,53 @@ export function resolveDifficulty(value?: string | null): Difficulty {
   return value === 'easy' || value === 'hard' ? value : 'normal';
 }
 
-export const FONT = '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif';
-export const MONO = '"JetBrains Mono", "Cascadia Code", "Consolas", "Courier New", monospace';
+import type { Locale } from './i18n/types';
+
+/** Locale-specific local-only font stacks (zero external webfonts → offline PWA safe). */
+const LOCALE_FONT_STACKS: Record<Locale, { sans: string; cjk: string }> = {
+  'zh-CN': {
+    sans: '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Hiragino Sans GB", "Segoe UI", sans-serif',
+    cjk: '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif',
+  },
+  'zh-TW': {
+    sans: '"PingFang TC", "Microsoft JhengHei", "Noto Sans TC", "Heiti TC", "Segoe UI", sans-serif',
+    cjk: '"PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif',
+  },
+  ja: {
+    sans: '"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", "Noto Sans JP", "Segoe UI", sans-serif',
+    cjk: '"Hiragino Sans", "Yu Gothic", "Meiryo", "Noto Sans JP", sans-serif',
+  },
+  ko: {
+    sans: '"Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Nanum Gothic", "Segoe UI", sans-serif',
+    cjk: '"Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif',
+  },
+  en: {
+    sans: '"Segoe UI", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif',
+    cjk: '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif',
+  },
+  es: {
+    sans: '"Segoe UI", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif',
+    cjk: '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif',
+  },
+};
+
+export let FONT = LOCALE_FONT_STACKS['zh-CN'].sans;
+export let MONO = `"JetBrains Mono", "Cascadia Code", "Consolas", "Courier New", ${LOCALE_FONT_STACKS['zh-CN'].cjk}, monospace`;
+
+/** Switches the canvas text font stacks + CSS font variable for a locale. */
+export function applyLocaleFontStack(locale: Locale): void {
+  const stack = LOCALE_FONT_STACKS[locale] ?? LOCALE_FONT_STACKS.en;
+  FONT = stack.sans;
+  MONO = `"JetBrains Mono", "Cascadia Code", "Consolas", "Courier New", ${stack.cjk}, monospace`;
+  if (typeof document !== 'undefined') {
+    try {
+      document.documentElement.style.setProperty('--kb-font-locale', stack.sans);
+      document.documentElement.style.setProperty('--kb-font-cjk', stack.cjk);
+    } catch {
+      /* ignore */
+    }
+  }
+}
 
 /** Apply TEXT_RESOLUTION to every Text already added to a scene (call once after building UI). */
 export function applyTextResolution(scene: { children: { list: unknown[] } }): void {

@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { t } from '../i18n';
 import { DEPTH, EVENTS, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
 import { audio } from './AudioManager';
 import type { StageThemeConfig } from '../config/stages/types';
@@ -475,7 +476,7 @@ export class WeatherSystem {
     this.gustUntil = this.scene.time.now + 2800;
     this.windStrength = 95 * this.windDir;
     this.scene.events.emit(EVENTS.TOAST, {
-      text: this.windDir < 0 ? '沙暴阵风来袭 · 侧风向左' : '沙暴阵风来袭 · 侧风向右',
+      text: this.windDir < 0 ? t('game.windSandL') : t('game.windSandR'),
       color: '#ffc478',
     });
     this.sandGustTimer?.remove(false);
@@ -496,7 +497,7 @@ export class WeatherSystem {
       this.windStrength = 78 * this.windDir;
       this.gustUntil = this.scene.time.now + 3000;
       this.scene.events.emit(EVENTS.TOAST, {
-        text: this.windDir < 0 ? '暴风雪侧风 · 向左吹袭' : '暴风雪侧风 · 向右吹袭',
+        text: this.windDir < 0 ? t('game.windSnowL') : t('game.windSnowR'),
         color: '#c4f0ff',
       });
       this.windDirTimer(this.intervalMs);

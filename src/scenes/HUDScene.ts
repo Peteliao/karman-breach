@@ -19,6 +19,7 @@ import { hdTextMirror } from '../ui/hdText';
 import { quality } from '../core/Quality';
 import { releaseWakeLock, requestWakeLock } from '../utils/wakeLock';
 import { isStandaloneDisplay } from '../utils/displayMode';
+import { getLocale, onLocaleChange, t } from '../i18n';
 import { WEAPONS, MAX_WEAPON_LEVEL } from '../config/weapons';
 import type { GameScene } from './GameScene';
 import type {
@@ -162,6 +163,9 @@ export class HUDScene extends Phaser.Scene {
   private aiDebugPausedText: Phaser.GameObjects.Text | null = null;
   private aiDebugVisible = false;
   private aiDebugTimer: Phaser.Time.TimerEvent | null = null;
+  private pauseAuto = false;
+  private offLocale: (() => void) | null = null;
+  private lastResultData: ResultData | null = null;
 
   private lootStatusText!: Phaser.GameObjects.Text;
   private lootStatusBars!: Phaser.GameObjects.Graphics;
@@ -211,6 +215,7 @@ export class HUDScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
     // Task #2: keep HUD blocks glued to the safe areas when the viewport changes.
     this.game.events.on(VIEW_RESIZE_EVENT, this.onViewResize, this);
+    this.offLocale = onLocaleChange(() => this.onLocaleChanged());
 
     // Crisp vector DOM mirror for HUD text, banners, toasts and popups.
     hdTextMirror.mount(this);
@@ -561,7 +566,7 @@ export class HUDScene extends Phaser.Scene {
       parts.push(icon);
     }
     this.weaponBadge = this.add.rectangle(126, 25, 9, 9, 0xff6a3d, 1).setAngle(45).setDepth(HUD_DEPTH.content);
-    this.weaponText = this.text(136, 25, '烈焰散弹 Lv.1', 13.5, '#ff8a5c', {
+    this.weaponText = this.text(136, 25, `${WEAPONS.red.name} Lv.1`, 13.5, '#ff8a5c', {
       bold: true, origin: [0, 0.5], stroke: '#050814', strokeThickness: 3,
     }).setDepth(HUD_DEPTH.content);
     this.awakenText = this.text(240, 25, '', 10.5, '#ffd76a', {
@@ -576,7 +581,7 @@ export class HUDScene extends Phaser.Scene {
     parts.push(this.add.rectangle(24, 49, 132, 4, 0x12223c, 0.95).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content));
     this.bombChargeFill = this.add.rectangle(24, 49, 132, 4, 0x5fe8ff, 1).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content);
     this.bombChargeFill.setScale(0, 1);
-    this.bombChargeText = this.text(164, 49, '充能 0%', 10.5, '#8aa2bd', {
+    this.bombChargeText = this.text(164, 49, t('hud.charge', { pct: 0 }), 10.5, '#8aa2bd', {
       origin: [0, 0.5],
     }).setDepth(HUD_DEPTH.content);
     parts.push(this.bombChargeFill, this.bombChargeText);
@@ -798,15 +803,15 @@ export class HUDScene extends Phaser.Scene {
   private renderLootStatus(s: HudState): void {
     const l = s.loot;
     const parts: string[] = [];
-    if (l.shield > 0) parts.push(`盾×${l.shield}`);
-    if (l.lifeShards > 0) parts.push(`残机 ${l.lifeShards}/3`);
-    if (l.missilePodLevel > 0) parts.push(`导弹 Lv.${l.missilePodLevel}`);
-    if (l.medalChain > 0) parts.push(`勋章 ×${l.medalChain + 1}`);
-    if (l.overdriveSec > 0) parts.push(`超载 ${l.overdriveSec.toFixed(1)}s`);
-    if (l.wingmanSec > 0) parts.push(`僚机 ${l.wingmanSec.toFixed(1)}s`);
-    if (l.copilotSec > 0) parts.push(`副驾 ${l.copilotSec.toFixed(1)}s`);
-    if (l.magnetSec > 0) parts.push(`强磁 ${l.magnetSec.toFixed(1)}s`);
-    if (l.chronoSec > 0) parts.push(`子弹时间 ${l.chronoSec.toFixed(1)}s`);
+    if (l.shield > 0) parts.push(t('hud.shield', { n: l.shield }));
+    if (l.lifeShards > 0) parts.push(t('hud.lifeShard', { n: l.lifeShards }));
+    if (l.missilePodLevel > 0) parts.push(t('hud.missilePod', { n: l.missilePodLevel }));
+    if (l.medalChain > 0) parts.push(t('hud.medalChain', { n: l.medalChain + 1 }));
+    if (l.overdriveSec > 0) parts.push(t('hud.overdrive', { s: l.overdriveSec.toFixed(1) }));
+    if (l.wingmanSec > 0) parts.push(t('hud.wingman', { s: l.wingmanSec.toFixed(1) }));
+    if (l.copilotSec > 0) parts.push(t('hud.copilot', { s: l.copilotSec.toFixed(1) }));
+    if (l.magnetSec > 0) parts.push(t('hud.magnet', { s: l.magnetSec.toFixed(1) }));
+    if (l.chronoSec > 0) parts.push(t('hud.chrono', { s: l.chronoSec.toFixed(1) }));
     this.setText(this.lootStatusText, parts.join('  ·  '));
     this.lootStatusText.setColor(parts.length > 0 ? '#9fd8ff' : '#5f7fa8');
     this.lootStatusBars.clear();
@@ -829,7 +834,7 @@ export class HUDScene extends Phaser.Scene {
       mono: true, bold: true, origin: [1, 0],
     }).setVisible(false);
     c.add([head, txt, paused]);
-    c.add(this.text(22, 916, 'F9 切换 AI 大脑 / 物理调试', 9, '#5f7597'));
+    c.add(this.text(22, 916, t('hud.debugHint'), 9, '#5f7597'));
 
     this.aiDebugContainer = c;
     this.aiDebugHead = head;
@@ -888,15 +893,15 @@ export class HUDScene extends Phaser.Scene {
     const m = d.mods;
     const s = this.state;
     const actLine = s
-      ? `ACT ${d.actNumber}${d.overtimeLevel > 0 ? ` OT-${d.overtimeLevel} ×${s.act.overtimeMult.toFixed(1)}` : ''} · 幕段 ${s.act.phaseLabel} · 延战倍率 ×${s.act.overtimeMult.toFixed(1)}`
+      ? `ACT ${d.actNumber}${d.overtimeLevel > 0 ? ` OT-${d.overtimeLevel} ×${s.act.overtimeMult.toFixed(1)}` : ''} · ${t('debug.actPhase')} ${s.act.phaseLabel} · ${t('debug.otMult')} ×${s.act.overtimeMult.toFixed(1)}`
       : `ACT ${d.actNumber}${d.overtimeLevel > 0 ? ` OT-${d.overtimeLevel}` : ''}`;
     head.setText(
-      `AI DIRECTOR // ${d.difficultyLabel} ${d.difficulty.toUpperCase()}  GEN #${d.generation}${d.lockedCurve ? ' [LOCK]' : ''}\n`
+      `${t('debug.title')} // ${d.difficultyLabel} ${d.difficulty.toUpperCase()}  GEN #${d.generation}${d.lockedCurve ? ' [LOCK]' : ''}\n`
       + `${actLine}\n`
-      + `FLOW: ${d.phase}   历史 ${d.historicalSkill.toFixed(2)}  实时 ${d.liveSkill.toFixed(2)}  紧张 ${d.tension.toFixed(2)}\n`
+      + `FLOW: ${d.phase}   ${t('debug.history')} ${d.historicalSkill.toFixed(2)}  ${t('debug.live')} ${d.liveSkill.toFixed(2)}  ${t('debug.tension')} ${d.tension.toFixed(2)}\n`
       + `SPAWN ${m.spawnRateMult.toFixed(2)} | BULLET ${m.bulletSpeedMult.toFixed(2)} | FIRE ${m.fireRateMult.toFixed(2)}\n`
       + `HP ${m.enemyHpMult.toFixed(2)} | ELITE ${Math.round(m.eliteChance * 100)}% | REWARD ${m.rewardMult.toFixed(2)}\n`
-      + `${d.evoLabel}${d.lockOn ? '  [LOCK_ON]' : ''}  HP×${d.evoHpMult.toFixed(2)}  护盾概率 ${Math.round(d.evoEliteShieldChance * 100)}%  突袭×${d.evoRushMult.toFixed(2)}${d.evoLastCounter ? `  ${d.evoLastCounter}` : ''}`,
+      + `${d.evoLabel}${d.lockOn ? '  [LOCK_ON]' : ''}  HP×${d.evoHpMult.toFixed(2)}  SHIELD% ${Math.round(d.evoEliteShieldChance * 100)}%  RUSH×${d.evoRushMult.toFixed(2)}${d.evoLastCounter ? `  ${d.evoLastCounter}` : ''}`,
     );
     const pb = this.gs?.playerBullets?.countActive() ?? 0;
     const eb = this.gs?.enemyBullets?.countActive() ?? 0;
@@ -904,19 +909,19 @@ export class HUDScene extends Phaser.Scene {
     const copilotSec = loot?.copilotSec ?? 0;
     const autoState = !loot
       ? '—'
-      : loot.batteryState === 'active' ? '托管中'
-        : loot.batteryState === 'manual' ? '手动接管'
-          : loot.batteryState === 'ready' ? '就绪[E]' : '电量不足';
+      : loot.batteryState === 'active' ? t('hud.autoActive')
+        : loot.batteryState === 'manual' ? t('hud.autoManual')
+          : loot.batteryState === 'ready' ? `${t('hud.autoReady')}[E]` : t('hud.autoLow');
     const autoQuota = `${loot?.autopilotQuotaLeft ?? d.autopilotQuotaLeft}/${loot?.autopilotQuotaTotal ?? d.autopilotQuotaTotal}`;
-    const awaken = s ? `${s.awaken.label || '—'} ${s.awaken.tier > 0 ? `MK-${s.awaken.tier}` : '未觉醒'} ${s.awaken.tier < 3 ? `${s.awaken.charge}/${Math.max(1, s.awaken.need)}` : 'MAX'}` : '—';
-    const perkLine = s ? `强化 ${s.perks.count} 卡 / ${s.perks.stacks} 层 · 觉醒 ${awaken}` : '';
+    const awaken = s ? `${s.awaken.label || '—'} ${s.awaken.tier > 0 ? `MK-${s.awaken.tier}` : t('hud.autoLow')} ${s.awaken.tier < 3 ? `${s.awaken.charge}/${Math.max(1, s.awaken.need)}` : 'MAX'}` : '—';
+    const perkLine = s ? t('debug.perks', { count: s.perks.count, stacks: s.perks.stacks, awaken }) : '';
     const owned = this.gs?.perks ? this.gs.perks.ownedSummary() : '';
     const ownedShort = owned.length > 44 ? `${owned.slice(0, 44)}…` : owned;
     const biasVal = d.biasValue;
     // V3 closed-loop lines: power index / PI meatiness / TTK / entry-armor blocks / tactic
     const v3Power = `V3 PWR ×${d.playerPower.toFixed(1)} | HP MULT ×${m.enemyHpMult.toFixed(2)} (PI ${d.hpPi >= 0 ? '+' : ''}${d.hpPi.toFixed(2)}) | T3: ${d.t3Active}/${d.t3Cap}`;
-    const v3Ttk = `V3 AVG TTK: ${d.avgTtlMs >= 0 ? `${(d.avgTtlMs / 1000).toFixed(2)}s` : '—'} / 目标 ${(d.targetTtlMs / 1000).toFixed(2)}s | OFFSCR 挡弹: ${d.offscreenBlocked}`;
-    const v3Tactic = `V3 TACTIC: ${d.tactic}${d.tacticLabel ? ` (${d.tacticLabel})` : ''} | EMPTY: ${d.emptySec.toFixed(1)}s | 敌 ${d.activeEnemies}`;
+    const v3Ttk = `V3 AVG TTK: ${d.avgTtlMs >= 0 ? `${(d.avgTtlMs / 1000).toFixed(2)}s` : '—'} / ${t('debug.target')} ${(d.targetTtlMs / 1000).toFixed(2)}s | OFFSCR BLOCK: ${d.offscreenBlocked}`;
+    const v3Tactic = `V3 TACTIC: ${d.tactic}${d.tacticLabel ? ` (${d.tacticLabel})` : ''} | EMPTY: ${d.emptySec.toFixed(1)}s | ${t('debug.enemy')} ${d.activeEnemies}`;
     // v3.4 Boss artillery debug line: BOSS: P2/3 | LEAD: 0.78 | COMBO: 65% | ENRAGE: ON | BOSS CAP: 150
     const bossRef = this.gs?.boss;
     const bossPhases = Math.max(1, bossRef?.phases?.length ?? 1);
@@ -924,21 +929,21 @@ export class HUDScene extends Phaser.Scene {
     const bossArt = aiDirector.artillery;
     const bossLine = `BOSS: ${bossRef ? `P${bossPhase}/${bossPhases}` : '—'} | LEAD: ${bossArt.leadAimFactor.toFixed(2)} | COMBO: ${Math.round(bossArt.comboChance * 100)}% | ENRAGE: ${bossRef?.enraged ? 'ON' : 'OFF'} | BOSS CAP: ${bossArt.bossBulletCap}`;
     txt.setText(
-      `LOOT BUDGET ${Math.round(d.budget)}/${Math.round(d.budgetMax)}  ACT预算 ${d.actBudgetLeft}/${d.actBudgetMax}  PITY U:${d.pityUpgradeSec.toFixed(0)}s S:${d.pitySustainSec.toFixed(0)}s\n`
+      `LOOT BUDGET ${Math.round(d.budget)}/${Math.round(d.budgetMax)}  ACT BUDGET ${d.actBudgetLeft}/${d.actBudgetMax}  PITY U:${d.pityUpgradeSec.toFixed(0)}s S:${d.pitySustainSec.toFixed(0)}s\n`
       + `BULLETS P:${pb} / E:${eb}   1UP ${d.oneUpLeft}/${d.oneUpTotal}   ACT ${d.actNumber}${d.overtimeLevel > 0 ? ` OT-${d.overtimeLevel}` : ''}\n`
-      + `COPILOT ${copilotSec.toFixed(1)}s   AUTO ${autoState}   配额 ${autoQuota}\n`
+      + `COPILOT ${copilotSec.toFixed(1)}s   AUTO ${autoState}   ${t('debug.quota')} ${autoQuota}\n`
       + `RANK: ${d.scoreRank} (${Math.round(d.normPerMin / 1000)}k/m) | REQ: ${d.reqPoints} (+${d.hoardPct}%) | BATT: ${(d.batteryMs / 1000).toFixed(1)}/${(d.batteryMaxMs / 1000).toFixed(1)}s | MS#${d.milestoneIndex + 1}: ${(d.milestoneProgress / 1000).toFixed(1)}k/${(d.nextMilestone / 1000).toFixed(1)}k\n`
       + `${v3Power}\n`
       + `${v3Ttk}\n`
       + `${v3Tactic}\n`
       + `${bossLine}\n`
       // V2 live params: missile turn / scatter / buff duration / tier / blitz / stance / shields
-      + `V2 导弹转向 ×${d.missileTurn.toFixed(2)} (上限1.60) | 散偏 ±${d.scatterDeg.toFixed(0)}° | 增益持续 ×${d.buffDur.toFixed(2)}\n`
-      + `V2 敌方梯队 ≤T${d.enemyTier} (T3存活 ${d.t3Active}) | 突袭 ${d.blitzTriggered}/${d.blitzPlanned} | 表态 ${d.biasLabel} ${biasVal >= 0 ? '+' : ''}${biasVal.toFixed(2)}\n`
-      + `V2 护盾 敌 ${d.enemyShieldHpSample}pt/${d.enemyShieldTtlSec.toFixed(0)}s · 我 ${d.playerShieldTtlSec.toFixed(0)}s\n`
+      + `V2 TURN ×${d.missileTurn.toFixed(2)} (max 1.60) | SCATTER ±${d.scatterDeg.toFixed(0)}° | BUFF ×${d.buffDur.toFixed(2)}\n`
+      + `V2 TIER ≤T${d.enemyTier} (T3 ${d.t3Active}) | BLITZ ${d.blitzTriggered}/${d.blitzPlanned} | STANCE ${d.biasLabel} ${biasVal >= 0 ? '+' : ''}${biasVal.toFixed(2)}\n`
+      + `${t('debug.shieldLine', { eHp: d.enemyShieldHpSample, eTtl: d.enemyShieldTtlSec.toFixed(0), pTtl: d.playerShieldTtlSec.toFixed(0) })}\n`
       + `${perkLine}\n`
-      + `已选：${ownedShort || '无'}\n`
-      + `--- 最近决策 ---\n`
+      + `${t('debug.auto')}: ${ownedShort || t('debug.none')}\n`
+      + `${t('debug.recent')}\n`
       + `${d.logs[0] || '—'}\n${d.logs[1] || '—'}\n${d.logs[2] || '—'}\n`
       + this.viewportDebugLine(),
     );
@@ -1063,17 +1068,19 @@ export class HUDScene extends Phaser.Scene {
       stageTitle = `${no} ${short || s.stageName.split(' · ')[0].slice(0, 6)}`;
     } else if (s.mode === 'bossRush') {
       const m = /(\d+)\s*\/\s*(\d+)/.exec(s.stageLabel);
-      stageTitle = m ? `连战 ${m[1]}/${m[2]}` : '首领连战';
+      stageTitle = m ? t('hud.bossRushShort', { a: m[1], b: m[2] }) : t('hud.bossRushMode');
     } else {
-      stageTitle = s.stageLabel.split(' · ')[1] ?? '无尽远征';
+      stageTitle = s.stageLabel.split(' · ')[1] ?? t('hud.endlessMode');
     }
     this.setText(this.stageNameText, stageTitle);
 
     /* ---- row 2: single-line info strip (never collides — one string) ---- */
     const reqPart = `REQ ${sr.reqPoints} (+${sr.hoardPct}%)`;
-    const perkPart = s.perks.stacks > 0 ? `强化 ${s.perks.count}(${s.perks.stacks}层)` : `强化 ${s.perks.count}`;
-    const stagePart = s.mode === 'bossRush' ? `本关 ${this.fmtMMSS(act.stageElapsedMs)}` : `本关 ${act.durationLabel}`;
-    const infoLine = [s.combo > 0 ? `COMBO ${s.combo}` : 'COMBO 0', `擦弹 ${s.graze}`, reqPart, perkPart, stagePart].join('  ·  ');
+    const perkPart = s.perks.stacks > 0
+      ? t('hud.perksStacks', { count: s.perks.count, stacks: s.perks.stacks })
+      : t('hud.perks', { count: s.perks.count });
+    const stagePart = t('hud.stageTime', { time: s.mode === 'bossRush' ? this.fmtMMSS(act.stageElapsedMs) : act.durationLabel });
+    const infoLine = [s.combo > 0 ? `${t('hud.comboLabel')} ${s.combo}` : `${t('hud.comboLabel')} 0`, `${t('hud.graze')} ${s.graze}`, reqPart, perkPart, stagePart].join('  ·  ');
     this.setText(this.infoText, infoLine);
     this.infoText.setColor(s.combo >= 10 ? '#ffd9a8' : '#a9c4e2');
 
@@ -1113,7 +1120,7 @@ export class HUDScene extends Phaser.Scene {
       awLabel = aw.label || `MK-${aw.tier}`;
       this.awakenText.setColor('#ffd76a');
     } else if (s.weaponLevel >= MAX_WEAPON_LEVEL && aw.need > 0) {
-      awLabel = `觉醒 ${aw.charge}/${aw.need}`;
+      awLabel = t('hud.awaken', { cur: aw.charge, need: aw.need });
       this.awakenText.setColor('#ffe9b0');
     }
     if (awLabel) {
@@ -1128,7 +1135,7 @@ export class HUDScene extends Phaser.Scene {
 
     this.bombChargeFill.setScale(clamp(s.bombCharge / 100, 0, 1), 1);
     this.bombChargeFill.setFillStyle(s.powerBoost ? 0x9dffcf : 0x5fe8ff, 1);
-    this.setText(this.bombChargeText, `充能 ${Math.round(s.bombCharge)}%`);
+    this.setText(this.bombChargeText, t('hud.charge', { pct: Math.round(s.bombCharge) }));
 
     /* ---- bottom HUD · BOMB + AI AUTO buttons ---- */
     this.setText(this.bombCountText, `×${s.bombs}`);
@@ -1146,28 +1153,28 @@ export class HUDScene extends Phaser.Scene {
     let autoStroke = 0x3a4a60;
     let autoAlpha = 0.65;
     let autoFill = 0x0a1120;
-    let autoHint = '电量不足';
+    let autoHint = t('hud.autoLow');
     let hintColor = '#7a8aa0';
     if (auto.batteryState === 'active') {
       autoColor = '#7ef5ff';
       autoStroke = 0x56f7ff;
       autoAlpha = 0.95;
       autoFill = 0x081a34;
-      autoHint = '托管中';
+      autoHint = t('hud.autoActive');
       hintColor = '#7ef5ff';
     } else if (auto.batteryState === 'manual') {
       autoColor = '#ffd76a';
       autoStroke = 0xffc857;
       autoAlpha = 0.95;
       autoFill = 0x2a220e;
-      autoHint = '接管中';
+      autoHint = t('hud.autoManual');
       hintColor = '#ffd76a';
     } else if (auto.batteryState === 'ready') {
       autoColor = '#8dffc4';
       autoStroke = 0x5cff9d;
       autoAlpha = 0.95;
       autoFill = 0x082018;
-      autoHint = '就绪';
+      autoHint = t('hud.autoReady');
       hintColor = '#8dffc4';
     }
     this.setText(this.aiAutoStatus, autoStatus);
@@ -1184,7 +1191,7 @@ export class HUDScene extends Phaser.Scene {
       this.miniBossContainer.setVisible(true);
       this.setText(this.miniBossNameText, b.name);
       this.setText(this.miniBossTitleText, b.title);
-      const parts = b.partsTotal !== undefined ? ` · 炮塔 ${b.partsAlive ?? 0}/${b.partsTotal}` : '';
+      const parts = b.partsTotal !== undefined ? t('hud.bossParts', { alive: b.partsAlive ?? 0, total: b.partsTotal }) : '';
       this.setText(this.miniBossPhaseText, `MINI-BOSS · ACT ${s.act.number}${parts}`);
       const ratio = clamp(b.hp / Math.max(1, b.maxHp), 0, 1);
       this.miniBossBarFill.setScale(Math.max(0.0001, ratio), 1);
@@ -1621,19 +1628,31 @@ export class HUDScene extends Phaser.Scene {
   private showPauseOverlay(auto: boolean): void {
     if (this.pauseShown || this.resultShown) return;
     this.pauseShown = true;
+    this.pauseAuto = auto;
     this.hideTransientOverlays();
     if (!auto) {
       this.scene.pause('GameScene');
     }
     audio.pauseBgm();
+    this.renderPauseDom(auto);
+  }
+
+  /** (Re)renders the pause DOM layer; safe to call again after a locale switch. */
+  private renderPauseDom(auto: boolean): void {
     // DOM overlay (#1/#2): vector-crisp text + 100% reliable taps on every device.
     const st = this.state;
     const stageLine = st
-      ? `${this.modeDisplay(st.mode)} · ${st.stageLabel} · ${st.act.label} · 本关 ${this.fmtMMSS(st.act.stageElapsedMs)} / ${st.act.durationLabel}`
+      ? t('hud.stageMeta', {
+        mode: this.modeDisplay(st.mode),
+        stage: st.stageLabel,
+        act: st.act.label,
+        time: this.fmtMMSS(st.act.stageElapsedMs),
+        total: st.act.durationLabel,
+      })
       : '';
     // Long debug / coaching strings moved off the live combat HUD live here.
     const debugLine = st
-      ? `AI:${st.aiPhase} · GEN #${st.aiGen} · 强化卡 ×${st.perks.count}（叠加 ${st.perks.stacks} 层）· 击破中 Boss 三选一`
+      ? t('hud.pauseDebug', { phase: st.aiPhase, gen: st.aiGen, count: st.perks.count, stacks: st.perks.stacks })
       : '';
     domUi.showPause(
       { score: st?.score ?? 0, stageLine, debugLine, auto, muted: audio.muted, quality: quality.tier },
@@ -1677,7 +1696,29 @@ export class HUDScene extends Phaser.Scene {
   }
 
   private modeDisplay(mode: HudState['mode']): string {
-    return mode === 'campaign' ? '战役模式' : mode === 'bossRush' ? 'Boss Rush' : '无尽远征';
+    return mode === 'campaign' ? t('mode.campaign') : mode === 'bossRush' ? t('title.bossRush') : t('mode.endless');
+  }
+
+  /** Locale switched at runtime: re-render open dialogs and refresh HUD texts. */
+  private onLocaleChanged(): void {
+    if (!this.scene || !this.scene.isActive()) return;
+    if (this.pauseShown) {
+      domUi.hidePause();
+      this.renderPauseDom(this.pauseAuto);
+    } else if (this.resultShown && this.lastResultData) {
+      this.showResultDom(this.lastResultData);
+    } else if (this.modalKind === 'perk' && this.perkPayload) {
+      domUi.showPerkModal(this.perkPayload, (id) => this.selectPerk(id));
+    } else if (this.modalKind === 'act' && this.actPayload) {
+      domUi.showActModal(this.actPayload, (c) => this.chooseAct(c));
+    } else if (this.modalKind === 'revive' && this.revivePayload) {
+      domUi.showReviveModal(this.revivePayload, (a) => this.chooseRevive(a));
+    } else if (this.modalKind === 'pref' && this.prefPayload) {
+      domUi.showPreferenceModal(this.prefPayload, (c) => this.choosePreference(c));
+    } else if (this.modalKind === 'shop' && this.shopPayload) {
+      this.renderShop(this.shopPayload);
+    }
+    this.gs?.forceHudRefresh();
   }
 
   /* ================================================================ */
@@ -1687,12 +1728,17 @@ export class HUDScene extends Phaser.Scene {
   private onResult = (data: ResultData): void => {
     if (this.resultShown) return;
     this.resultShown = true;
+    this.lastResultData = data;
     this.closeModal();
     this.hidePauseOverlay(false);
     this.hideTransientOverlays();
     this.pauseShown = false;
     // Run is over: safe to give the screen lock back to the OS (#11).
     releaseWakeLock();
+    this.showResultDom(data);
+  };
+
+  private showResultDom(data: ResultData): void {
     domUi.showResult(data, {
       onRetry: () => {
         if (!this.resultShown) return;
@@ -1708,13 +1754,15 @@ export class HUDScene extends Phaser.Scene {
         this.gs?.exitToTitle();
       },
     });
-  };
+  }
 
   /* ================================================================ */
   /*  Shutdown                                                        */
   /* ================================================================ */
 
   private handleShutdown(): void {
+    this.offLocale?.();
+    this.offLocale = null;
     this.closeModal();
     this.hidePauseOverlay(false);
     domUi.hideAll();

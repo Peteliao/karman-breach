@@ -21,6 +21,7 @@
  */
 import { audio } from '../systems/AudioManager';
 import { allowWakeLockRetry, requestWakeLock } from '../utils/wakeLock';
+import { t } from '../i18n';
 
 /** Total reading countdown (ms) — matches a calm ~100-character read. */
 export const HEALTHY_SPLASH_TOTAL_MS = 12_000;
@@ -37,16 +38,15 @@ export const HEALTHY_SPLASH_GO_MS = 500;
 /** localStorage key holding the「今日跳过」date (YYYY-MM-DD, local time). */
 export const HEALTHY_SPLASH_SKIP_DATE_KEY = 'kb_healthy_play_skip_date';
 
-/** Plain copy of the four advisory lines (exact wording). */
-export const HEALTHY_SPLASH_LINES = [
-  '虚拟世界很大，但屏幕之外的天空更高。',
-  '这里的角色可以无限复活，但你的腰椎、视力和今天只有一次。',
-  '真正的满级大佬，既能在副本里杀伐果断，也能在现实里全身而退。',
-  '适时按个暂停吧，外面的风，是不用付费的DLC。',
-] as const;
+/** Localized advisory lines (current locale). */
+export function getHealthySplashLines(): string[] {
+  return [t('splash.line1'), t('splash.line2'), t('splash.line3'), t('splash.line4')];
+}
+export function getHealthySplashHighlights(): string[] {
+  return [t('splash.hl1'), t('splash.hl2'), t('splash.hl3'), t('splash.hl4')];
+}
 
 /** Exact highlighted substrings inside the four lines. */
-export const HEALTHY_SPLASH_HIGHLIGHTS = ['天空更高', '只有一次', '全身而退', '不用付费的DLC'] as const;
 
 export type HealthySplashExit = 'skip' | 'key' | 'today' | 'timeout' | 'dismissed';
 
@@ -90,23 +90,53 @@ export function markHealthySplashSkippedToday(now: Date = new Date()): string {
  * breaks only fall on phrase boundaries (no single-character orphan lines on
  * 390px phones), with `text-wrap: balance` doing the final balancing.
  */
-const LINE_HTML: readonly string[] = [
-  '<span class="kb-hp-chunk">虚拟世界很大，</span>'
-    + '<span class="kb-hp-chunk">但屏幕之外的</span>'
-    + '<span class="kb-hp-chunk"><span class="kb-hp-hl">天空更高</span>。</span>',
-  '<span class="kb-hp-chunk">这里的角色可以无限复活，</span>'
-    + '<span class="kb-hp-chunk">但你的腰椎、</span>'
-    + '<span class="kb-hp-chunk">视力和今天</span>'
-    + '<span class="kb-hp-chunk"><span class="kb-hp-hl">只有一次</span>。</span>',
-  '<span class="kb-hp-chunk">真正的满级大佬，</span>'
-    + '<span class="kb-hp-chunk">既能在副本里</span>'
-    + '<span class="kb-hp-chunk">杀伐果断，</span>'
-    + '<span class="kb-hp-chunk">也能在现实里</span>'
-    + '<span class="kb-hp-chunk"><span class="kb-hp-hl">全身而退</span>。</span>',
-  '<span class="kb-hp-chunk">适时按个暂停吧，</span>'
-    + '<span class="kb-hp-chunk">外面的风，</span>'
-    + '<span class="kb-hp-chunk">是<span class="kb-hp-hl">不用付费的<span class="kb-hp-lat">DLC</span></span>。</span>',
-];
+function escapeHtml(raw: string): string {
+  return raw.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] || ch));
+}
+
+/**
+ * Splits a localized line into phrase-sized chunks and wraps the highlight
+ * phrase in `.kb-hp-hl` so line breaks land on natural boundaries in every
+ * language (CJK punctuation or word groups for Latin scripts).
+ */
+function buildLineHtml(line: string, highlight: string): string {
+  const parts: string[] = [];
+  const isCJK = /[\u3000-\u9fff\uac00-\ud7af]/.test(line);
+  if (isCJK) {
+    // Break after CJK commas/full stops, keep punctuation attached.
+    let buf = '';
+    for (const ch of line) {
+      buf += ch;
+      if ('，。；：、！？,.;:!?'.includes(ch)) {
+        parts.push(buf);
+        buf = '';
+      }
+    }
+    if (buf) parts.push(buf);
+  } else {
+    // Latin: split into word groups of 2–4 words for balanced wrapping.
+    const words = line.split(/\s+/).filter(Boolean);
+    for (let i = 0; i < words.length; i += 3) {
+      parts.push(words.slice(i, i + 3).join(' '));
+    }
+  }
+  const safeHl = highlight && line.includes(highlight) ? highlight : '';
+  return parts
+    .map((raw) => {
+      let inner = escapeHtml(raw);
+      if (safeHl) {
+        const escHl = escapeHtml(safeHl);
+        if (inner.includes(escHl)) {
+          inner = inner.replace(
+            escHl,
+            `<span class="kb-hp-hl">${escHl.includes('DLC') ? escHl.replace('DLC', '<span class="kb-hp-lat">DLC</span>') : escHl}</span>`,
+          );
+        }
+      }
+      return `<span class="kb-hp-chunk">${inner}</span>`;
+    })
+    .join(' ');
+}
 
 /** Tiny deterministic PRNG so every boot draws the exact same sky. */
 function seeded(seed: number): () => number {
@@ -177,8 +207,10 @@ function buildMotes(): string {
 }
 
 function buildMarkup(): string {
-  const lines = LINE_HTML
-    .map((html, i) => `<p class="kb-hp-line" style="--line-in-delay:${HEALTHY_SPLASH_LINE_DELAYS_MS[i]}ms">${html}</p>`)
+  const copy = getHealthySplashLines();
+  const hls = getHealthySplashHighlights();
+  const lines = copy
+    .map((line, i) => `<p class="kb-hp-line" style="--line-in-delay:${HEALTHY_SPLASH_LINE_DELAYS_MS[i]}ms">${buildLineHtml(line, hls[i] ?? '')}</p>`)
     .join('');
   return `
     <div class="kb-hp-sky" aria-hidden="true">
@@ -189,21 +221,21 @@ function buildMarkup(): string {
       <div class="kb-hp-motes">${buildMotes()}</div>
     </div>
     <div class="kb-hp-top">
-      <div class="kb-hp-kicker">FLIGHT ADVISORY · 飞行间歇</div>
-      <button type="button" class="kb-hp-today" data-hp="today">今日跳过</button>
+      <div class="kb-hp-kicker">${escapeHtml(t('splash.kicker'))}</div>
+      <button type="button" class="kb-hp-today" data-hp="today">${escapeHtml(t('splash.today'))}</button>
     </div>
     <div class="kb-hp-body">
-      <div class="kb-hp-poem" role="document" aria-label="健康游戏提示">${lines}</div>
+      <div class="kb-hp-poem" role="document" aria-label="${escapeHtml(t('splash.aria'))}">${lines}</div>
     </div>
     <div class="kb-hp-foot">
-      <button type="button" class="kb-hp-skip" data-hp="skip" aria-label="跳过健康提示并进入战斗">
+      <button type="button" class="kb-hp-skip" data-hp="skip" aria-label="${escapeHtml(t('splash.skipAria'))}">
         <svg class="kb-hp-ring" viewBox="0 0 24 24" aria-hidden="true">
           <circle class="kb-hp-ring-track" cx="12" cy="12" r="9.5"></circle>
           <circle class="kb-hp-ring-bar" cx="12" cy="12" r="9.5"></circle>
         </svg>
-        <span class="kb-hp-skip-label" data-hp="label">跳过 · 12s</span>
+        <span class="kb-hp-skip-label" data-hp="label">${escapeHtml(t('splash.skip', { s: 12 }))}</span>
       </button>
-      <p class="kb-hp-hint"><span>点击跳过</span><span class="kb-hp-hint-key"> · 键盘 Space / Enter / Esc</span></p>
+      <p class="kb-hp-hint"><span>${escapeHtml(t('splash.clickSkip'))}</span><span class="kb-hp-hint-key">${escapeHtml(t('splash.keys'))}</span></p>
     </div>`;
 }
 
@@ -251,7 +283,7 @@ export function showHealthyPlaySplash(): Promise<HealthySplashExit> {
     root.className = 'kb-hp';
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-modal', 'true');
-    root.setAttribute('aria-label', '健康游戏提示 · FLIGHT ADVISORY');
+    root.setAttribute('aria-label', t('splash.aria'));
     root.innerHTML = buildMarkup();
     document.body.appendChild(root);
     document.body.classList.add('kb-hp-open');
@@ -424,13 +456,13 @@ export function showHealthyPlaySplash(): Promise<HealthySplashExit> {
       }
       if (label) {
         if (remaining <= HEALTHY_SPLASH_GO_MS) {
-          if (label.textContent !== '出发') {
-            label.textContent = '出发';
+          if (label.textContent !== t('splash.go')) {
+            label.textContent = t('splash.go');
             label.classList.add('is-go');
           }
         } else {
           const secs = Math.ceil(remaining / 1000);
-          const text = `跳过 · ${secs}s`;
+          const text = t('splash.skip', { s: secs });
           if (label.textContent !== text) label.textContent = text;
         }
       }

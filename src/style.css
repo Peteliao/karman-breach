@@ -574,7 +574,7 @@ body.kb-game .kb-pwa-toast {
   margin: 0;
   font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
   font-size: calc(var(--kb-s) * 44px);
-  line-height: 1.05;
+  line-height: 1.18;
   letter-spacing: 1px;
   color: #ff7a8a;
 }
@@ -1307,23 +1307,28 @@ body.kb-game .kb-pwa-toast {
   width: 100%;
   font-size: 13px;
   font-weight: 800;
-  line-height: 1.25;
+  line-height: 1.18;
   color: #f4fbff;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .kb-stage-en {
   width: 100%;
   font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
-  font-size: 8.5px;
+  font-size: 8px;
   font-weight: 700;
-  letter-spacing: 0.4px;
+  line-height: 1.15;
+  letter-spacing: 0.2px;
   color: #7d9bbd;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .kb-stage-line {
@@ -2123,5 +2128,141 @@ body.kb-hp-open #site-back {
   }
   to {
     opacity: 1;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  i18n: locale font stacks, language selector, long-text safety      */
+/* ------------------------------------------------------------------ */
+
+body,
+button,
+input,
+select,
+textarea,
+#kb-overlay,
+.kb-layer,
+.kb-modal-card,
+.kb-stage-card,
+.kb-set-card {
+  font-family: var(--kb-font-locale, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Segoe UI", sans-serif);
+}
+
+.kb-hp {
+  --kb-hp-sans: var(--kb-font-locale, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Segoe UI", sans-serif);
+}
+
+html[lang="zh-TW"] .kb-hp {
+  --kb-hp-serif: "Songti TC", "PMingLiU", "Noto Serif TC", "PingFang TC", serif;
+}
+html[lang="ja"] .kb-hp {
+  --kb-hp-serif: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif;
+  --kb-hp-sans: "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif;
+}
+html[lang="ko"] .kb-hp {
+  --kb-hp-serif: "Nanum Myeongjo", "Noto Serif KR", serif;
+  --kb-hp-sans: "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+}
+
+/* Language picker pills (title settings + pause menu) */
+.kb-lang-section {
+  flex-wrap: wrap;
+}
+.kb-lang-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1 1 auto;
+}
+.kb-lang-pill {
+  flex: 1 1 calc(33.333% - 6px);
+  min-height: 30px;
+  padding: 4px 6px;
+  border-radius: 9px;
+  border: 1px solid rgba(79, 136, 196, 0.45);
+  background: rgba(13, 28, 51, 0.9);
+  color: #9fb6d2;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kb-lang-pill.is-active {
+  color: #041120;
+  background: #5fe8ff;
+  border-color: #5fe8ff;
+  box-shadow: 0 0 12px rgba(95, 232, 255, 0.45);
+}
+
+/* Long EN / ES copy: wrap inside buttons, pills and stat cards instead of clipping */
+.kb-btn,
+.kb-stage-btn,
+.kb-quality-btn,
+.kb-option-card,
+.kb-perk-card,
+.kb-shop-slot,
+.kb-pill,
+.kb-pause-hints span,
+.kb-stat-label,
+.kb-perk-desc,
+.kb-perk-name,
+.kb-shop-desc,
+.kb-shop-name,
+.kb-opt-main b,
+.kb-opt-main span,
+.kb-modal-title,
+.kb-modal-sub,
+.kb-modal-note,
+.kb-set-help p,
+.kb-set-toggle-row small,
+.kb-stage-head p,
+.kb-stage-name {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  hyphens: auto;
+}
+.kb-btn,
+.kb-stage-btn,
+.kb-quality-btn {
+  white-space: normal;
+  line-height: 1.2;
+  height: auto;
+  min-height: calc(var(--kb-s, 1) * 44px);
+}
+.kb-modal-title {
+  line-height: 1.15;
+}
+.kb-modal-sub,
+.kb-modal-note {
+  line-height: 1.45;
+}
+.kb-set-card {
+  max-height: 100%;
+}
+@media (max-width: 620px) {
+  .kb-stage-name {
+    font-size: clamp(11px, 3.4vw, 15px);
+  }
+  .kb-stage-en {
+    white-space: normal;
+    line-height: 1.15;
+  }
+}
+
+@media (max-width: 430px) {
+  .kb-hp-top {
+    padding-right: 84px;
+    padding-left: 6px;
+    justify-content: flex-start;
+  }
+  .kb-hp-kicker {
+    max-width: calc(100vw - 110px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    letter-spacing: 0.1em;
   }
 }

@@ -19,6 +19,7 @@ import { ensureBulletTexture } from '../core/Art';
 import { ensureStageTextures, STAGE_SCROLL_KEYS } from '../core/BackgroundArt';
 import { quality } from '../core/Quality';
 import { HdAssetLoader, HD_READY_EVENT, type HdReadyPayload } from '../core/HdAssetLoader';
+import { t } from '../i18n';
 import { ensureStageNormalMaps } from '../core/NormalMapGen';
 import { EnvironmentDirector } from '../core/map/EnvironmentDirector';
 import { WeaponVisualController } from '../systems/weapons/WeaponVisualController';
@@ -893,7 +894,7 @@ export class GameScene extends Phaser.Scene {
     const theme = this.stageCfg.theme;
     if (this.run.mode === 'bossRush') {
       this.events.emit(EVENTS.TOAST, {
-        text: `BOSS RUSH · 第 ${this.run.orderPos + 1} / ${this.run.order.length} 战 · ${theme.name}`,
+        text: t('title.toastBossRushFmt', { n: this.run.orderPos + 1, total: this.run.order.length, stage: theme.name }),
         color: '#ffc857',
       });
       return;
@@ -906,10 +907,10 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     const preset = getDurationPreset(this.run.durationPreset);
-    const goal = `目标 ${preset.label} · ${this.run.guaranteedActs} 幕 × 3 分钟 · 幕末中 Boss 掉落强化三选一并自动存档`;
+    const goal = t('game.goal', { label: preset.label, acts: this.run.guaranteedActs });
     if (this.run.mode === 'endless') {
-      title = `无尽远征 · 第 ${this.run.loop} 轮`;
-      if (this.run.modifier) tip = `词缀「${this.run.modifier.name}」${this.run.modifier.desc} · ${this.stageCfg.tip}`;
+      title = t('game.endlessTitle', { loop: this.run.loop });
+      if (this.run.modifier) tip = t('game.endlessModifierFmt', { name: this.run.modifier.name, desc: this.run.modifier.desc, tip: this.stageCfg.tip });
     }
     const color = theme.id === 'stageEX_sky' ? '#ffd76a' : theme.id === 'stage_matrix' ? '#ff3bd4' : (theme.id === 'stage8_space' || theme.id === 'stage_horizon') ? '#c4b5fd' : '#5fe8ff';
     this.events.emit(EVENTS.BANNER, {
@@ -1000,9 +1001,9 @@ export class GameScene extends Phaser.Scene {
     if (this.run.actNumber > this.run.guaranteedActs) {
       this.events.emit(EVENTS.BANNER, {
         title: `OVERTIME ACT · OT-${ot}`,
-        subtitle: `延战 +3 MIN · 全局积分倍率 ×${mult.toFixed(1)}`,
-        sub2: '精英掉率与稀有强化出现率大幅上升 · 黑曜赏金舰出没',
-        tip: '击破幕末中 Boss 后可再次选择「继续深潜延战」或「迎战终极首领」',
+        subtitle: t('game.otSub', { mult: mult.toFixed(1) }),
+        sub2: t('game.otSub2'),
+        tip: t('game.otTip'),
         color: '#ff8a6a',
         duration: 2800,
         size: 'normal',
@@ -1010,8 +1011,8 @@ export class GameScene extends Phaser.Scene {
     } else {
       this.events.emit(EVENTS.BANNER, {
         title: `ACT ${this.run.actNumber} / ${this.run.guaranteedActs}`,
-        subtitle: `${this.stageCfg.theme.name} · 3 分钟幕`,
-        sub2: `已战 ${this.formatElapsed(this.run.stageElapsedMs)} / ${this.run.guaranteedActs * 3}:00+ · 积分倍率 ×${mult.toFixed(1)}`,
+        subtitle: t('game.actSubtitle', { stage: this.stageCfg.theme.name }),
+        sub2: t('game.actSub2', { elapsed: this.formatElapsed(this.run.stageElapsedMs), total: this.run.guaranteedActs * 3, mult: mult.toFixed(1) }),
         color: '#5fe8ff',
         duration: 2100,
       } satisfies BannerPayload);
@@ -1125,7 +1126,7 @@ export class GameScene extends Phaser.Scene {
 
   onMiniBossReady(_mb: MiniBoss): void {
     this.events.emit(EVENTS.TOAST, {
-      text: '幕末中 Boss 现身 · 击破后全屏弹幕化作黄金勋章，并掉落强化三选一！',
+      text: t('game.miniBossIncoming'),
       color: '#ffd76a',
     });
     this.lastHudSig = '';
@@ -1326,41 +1327,49 @@ export class GameScene extends Phaser.Scene {
       let name = def.name;
       let desc = '';
       let canBuy = !limitBlocked && req >= cost;
-      let reason = limitBlocked ? '本幕已兑换' : req < cost ? `还需 ${cost - req} REQ` : '点击兑换';
+      let reason = limitBlocked ? t('shop.reasonBought') : req < cost ? t('shop.reasonNeed', { n: cost - req }) : t('shop.buy');
+      const limitMap: Record<string, string> = {
+        '不限购': t('shop.limitUnlimited'),
+        '每幕限 1': t('shop.limitOnePerAct'),
+        '每 2 幕限 1': t('shop.limitOnePer2Acts'),
+      };
+      const shownLimit = limitMap[limitLabel] ?? limitLabel;
       if (id === 'battery') {
-        desc = '+3.0s 战术电量（钳制当前上限）';
+        desc = t('shop.item.battery.desc');
         if (aiDirector.aiBatteryMs >= aiDirector.maxBatteryMs) {
           canBuy = false;
-          reason = '电量已满';
+          reason = t('shop.reasonBatteryFull');
         }
       } else if (id === 'shield') {
-        desc = '能量护盾 +1（上限 2 层）';
+        desc = t('shop.item.shield.desc');
         if (this.player.shield >= 2) {
           canBuy = false;
-          reason = '护盾已满';
+          reason = t('shop.reasonShieldFull');
         }
       } else if (id === 'bomb') {
-        desc = '炸弹 +1（上限 5 颗）';
+        desc = t('shop.item.bomb.desc');
         if (this.player.bombs >= 5) {
           canBuy = false;
-          reason = '炸弹已满';
+          reason = t('shop.reasonBombFull');
         }
       } else if (id === 'shard') {
         if (this.run.lives >= 5) {
-          name = '觉醒充能 +1';
-          desc = '残机已满 · 转化为武器觉醒充能 +1';
+          name = t('loot.SHIELD');
+          desc = t('shop.reasonShardFull');
           if (this.player.awakenTier >= 3) {
             canBuy = false;
-            reason = '已完全觉醒';
+            reason = t('shop.reasonShardFull');
           }
         } else {
-          desc = '残机碎片 +1（集齐 3 枚 1UP）';
+          desc = t('shop.item.shard.desc');
         }
       } else if (id === 'support') {
         const nextKind = aiDirector.peekNextSupportKind();
-        const nextName = nextKind === 'SUPPORT_WINGMAN' ? '翼机编队' : nextKind === 'SUPPORT_AIRSTRIKE' ? '空袭中队' : '轨道离子炮';
-        name = `支援信标 · ${nextName}`;
-        desc = '下一幕开场 3 秒后自动进场支援';
+        const nextName = nextKind === 'SUPPORT_WINGMAN'
+          ? t('loot.SUPPORT_WINGMAN')
+          : nextKind === 'SUPPORT_AIRSTRIKE' ? t('loot.SUPPORT_AIRSTRIKE') : t('loot.SUPPORT_ORBITAL');
+        name = `${t('shop.item.support.name')} · ${nextName}`;
+        desc = t('shop.item.support.desc');
       }
       items.push({
         id,
@@ -1372,7 +1381,7 @@ export class GameScene extends Phaser.Scene {
         canBuy,
         reason,
         count,
-        limitLabel,
+        limitLabel: shownLimit,
       });
     }
     return {
@@ -1467,16 +1476,16 @@ export class GameScene extends Phaser.Scene {
     this.audio.playSfx('lootRadio');
     this.events.emit(EVENTS.RADIO_BANNER, {
       callsign: 'HQ COMMAND',
-      detail: '指挥部嘉奖 · 补给舱空投',
+      detail: t('game.milestoneRadio'),
       color: '#ffd76a',
     });
     if (reward === 'BATTERY_2S') {
       aiDirector.injectBattery(2000);
       this.fx.pulseRing(this.player.x, this.player.y, 0xffd76a, 0.22, 2.6, 560, 0.9);
-      this.fx.popupText(this.player.x, this.player.y - 66, '指挥部嘉奖 · 战术电量 +2.0s', '#ffd76a', 18);
+      this.fx.popupText(this.player.x, this.player.y - 66, t('game.hqBattery'), '#ffd76a', 18);
     } else {
       this.lootSystem.spawnCommandPod(reward);
-      this.fx.popupText(this.player.x, this.player.y - 66, `指挥部嘉奖 · ${label}`, '#ffd76a', 18);
+      this.fx.popupText(this.player.x, this.player.y - 66, t('game.hqReward', { label }), '#ffd76a', 18);
     }
     if (aiDirector.scoreRank === 'SS') {
       // SS rank: golden medal burst feedback (pure visual, no extra budget).
@@ -2833,8 +2842,8 @@ export class GameScene extends Phaser.Scene {
       const isRush = this.run.mode === 'bossRush';
       this.events.emit(EVENTS.BANNER, {
         title: isRush ? 'BOSS RUSH CLEAR' : 'MISSION COMPLETE',
-        subtitle: isRush ? '十五大首领 · 全数击破' : '你已击穿 AI 导演矩阵 · 揭开卡门线终极真相',
-        sub2: `通关奖励 +${bonus}`,
+        subtitle: isRush ? t('game.bossRushClearSub') : t('game.missionCompleteSub'),
+        sub2: `+${bonus}`,
         color: '#ffd76a',
         duration: 3100,
         size: 'large',
@@ -2850,9 +2859,9 @@ export class GameScene extends Phaser.Scene {
     const nextCfg = this.nextInfo.stageId ? getStageById(this.nextInfo.stageId) : null;
     const isRush = this.run.mode === 'bossRush';
     this.events.emit(EVENTS.BANNER, {
-      title: isRush ? 'BOSS DOWN' : 'STAGE CLEAR',
-      subtitle: nextCfg ? `NEXT → ${nextCfg.theme.stageNumber} ${nextCfg.theme.name}` : '',
-      sub2: `+${bonus} 通关奖励${otTag}`,
+      title: isRush ? 'BOSS DOWN' : t('game.clearTitle'),
+      subtitle: nextCfg ? t('game.nextStage', { no: nextCfg.theme.stageNumber, stage: nextCfg.theme.name }) : '',
+      sub2: `+${bonus}${otTag}`,
       color: '#5cff9d',
       duration: 2600,
     } satisfies BannerPayload);
@@ -4151,19 +4160,17 @@ export class GameScene extends Phaser.Scene {
     if (victory) {
       if (this.run.mode === 'bossRush') {
         title = 'BOSS RUSH CLEAR';
-        subtitle = '十五大首领连战 · 终极试炼';
+        subtitle = t('result.subRushClear');
       } else {
         title = 'MISSION COMPLETE';
-        subtitle = storage.data.exCleared
-          ? '卡门线已被撕开 · 隐藏圣殿亦已征服'
-          : '卡门线已被撕开 · 你抵达了深空尽头';
+        subtitle = storage.data.exCleared ? t('result.subExClear') : t('result.subClear');
       }
     } else if (this.run.mode === 'endless') {
       title = 'ENDLESS OVER';
-      subtitle = `无尽远征止步于第 ${this.run.loop} 轮 · ${this.stageCfg.theme.name}`;
+      subtitle = t('result.subEndless', { loop: this.run.loop, stage: this.stageCfg.theme.name });
     } else {
       title = 'MISSION FAILED';
-      subtitle = `折戟于 ${this.stageCfg.theme.stageNumber} · ${this.stageCfg.theme.name}`;
+      subtitle = t('result.subFailed', { no: this.stageCfg.theme.stageNumber, stage: this.stageCfg.theme.name });
     }
 
     const data: ResultData = {
@@ -4188,7 +4195,7 @@ export class GameScene extends Phaser.Scene {
       bossRushCleared: storage.data.bossRushCleared,
       finalStageLabel:
         this.run.mode === 'endless'
-          ? `第 ${this.run.loop} 轮`
+          ? t('result.finalEndless', { loop: this.run.loop })
           : `${this.run.orderPos + 1} / ${this.run.order.length}`,
     };
     this.lastResult = data;
@@ -5046,7 +5053,7 @@ export class GameScene extends Phaser.Scene {
     const evoTag = aiDirector.evoLevel > 0 ? ` · ${aiDirector.evoLabel}` : '';
     const actLabel = this.run.mode === 'bossRush'
       ? `BOSS RUSH${evoTag}`
-      : isOvertimeAct ? `OT-${Math.max(1, ot)} / 延战${evoTag}` : `ACT ${this.run.actNumber} / ${this.run.guaranteedActs}${evoTag}`;
+      : isOvertimeAct ? `OT-${Math.max(1, ot)}${evoTag}` : `ACT ${this.run.actNumber} / ${this.run.guaranteedActs}${evoTag}`;
     // v2.0 tactical battery snapshot
     const batteryMs = Math.max(0, aiDirector.aiBatteryMs);
     const batteryMaxMs = Math.max(1000, aiDirector.maxBatteryMs);

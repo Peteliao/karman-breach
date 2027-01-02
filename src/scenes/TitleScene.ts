@@ -14,6 +14,7 @@ import {
 } from '../constants';
 import { ALL_STAGES, CAMPAIGN_STAGES } from '../config/stages';
 import { getStageVisual } from '../config/stageVisuals';
+import { onLocaleChange, t } from '../i18n';
 import { ensureTitleTextures } from '../core/BackgroundArt';
 import { HdAssetLoader } from '../core/HdAssetLoader';
 import { quality, type QualityTier } from '../core/Quality';
@@ -83,6 +84,8 @@ export class TitleScene extends Phaser.Scene {
    * never force-start a stale run from leftover URL params.
    */
   private static autoParamsConsumed = false;
+  private static rememberedStage: number | null = null;
+  private static rememberedPreset: DurationPresetId | null = null;
   private selectedStage = 0;
   private selectedPreset: DurationPresetId = 'min15';
   private starting = false;
@@ -129,7 +132,7 @@ export class TitleScene extends Phaser.Scene {
     // genText is re-assigned later in create(); drop the previous boot's
     // destroyed Text reference before refreshDifficultySelector touches it.
     this.genText = null;
-    this.selectedStage = clamp(storage.data.unlockedStage, 0, CAMPAIGN_STAGES.length - 1);
+    this.selectedStage = clamp(TitleScene.rememberedStage ?? storage.data.unlockedStage, 0, CAMPAIGN_STAGES.length - 1);
     this.prefetchSelectedStageHd();
     this.diffButtons = [];
     this.diffPillMeta = [];
@@ -144,7 +147,7 @@ export class TitleScene extends Phaser.Scene {
     const allowAutoParams = !TitleScene.autoParamsConsumed;
     TitleScene.autoParamsConsumed = true;
     const urlPreset = params.get('preset');
-    this.selectedPreset = urlPreset ? resolveDurationPresetId(urlPreset) : loadDurationPreset();
+    this.selectedPreset = urlPreset ? resolveDurationPresetId(urlPreset) : (TitleScene.rememberedPreset ?? loadDurationPreset());
     if (urlPreset) saveDurationPreset(this.selectedPreset);
     const checkpoint = loadCheckpointData();
 
@@ -197,7 +200,7 @@ export class TitleScene extends Phaser.Scene {
     pillG.fillRoundedRect(pillX, pillY - pillH / 2, pillW, pillH, 14);
     pillG.lineStyle(1.4, 0x5fe8ff, 0.42);
     pillG.strokeRoundedRect(pillX, pillY - pillH / 2, pillW, pillH, 14);
-    const pillT = this.add.text(pillX + pillW / 2, pillY, '⚙ 设置 · 说明', {
+    const pillT = this.add.text(pillX + pillW / 2, pillY, t('title.settingsPill'), {
       fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: '#cfeaff',
     }).setOrigin(0.5).setDepth(5);
     const pillZone = this.add.rectangle(pillX + pillW / 2, pillY, pillW, 56, 0xffffff, 0.001).setDepth(7).setInteractive({ useHandCursor: true });
@@ -233,16 +236,29 @@ export class TitleScene extends Phaser.Scene {
     /*  Logo block                                                       */
     /* ================================================================ */
     const titleY = L.logoY;
-    const t1 = this.add.text(0, titleY, '卡门线', {
-      fontFamily: FONT, fontSize: '58px', fontStyle: 'bold', color: '#f4fbff', stroke: '#040d24', strokeThickness: 10,
+    const logoA = t('title.logoA');
+    const logoB = t('title.logoB');
+    const latinLogo = !/[\u3000-\u9fff\uac00-\ud7af]/.test(logoA + logoB);
+    const logoSize = latinLogo ? 46 : (logoA.length + logoB.length > 7 ? 48 : 58);
+    const t1 = this.add.text(0, titleY, logoA, {
+      fontFamily: FONT, fontSize: `${logoSize}px`, fontStyle: 'bold', color: '#f4fbff', stroke: '#040d24', strokeThickness: 10,
     }).setOrigin(0, 0.5).setDepth(5);
-    const t2 = this.add.text(0, titleY, '突围', {
-      fontFamily: FONT, fontSize: '58px', fontStyle: 'bold', color: '#5fe8ff', stroke: '#040d24', strokeThickness: 10,
+    const t2 = this.add.text(0, titleY, logoB, {
+      fontFamily: FONT, fontSize: `${logoSize}px`, fontStyle: 'bold', color: '#5fe8ff', stroke: '#040d24', strokeThickness: 10,
     }).setOrigin(0, 0.5).setDepth(5);
     t1.setShadow(0, 5, '#020612', 10, true, true);
     t2.setShadow(0, 5, '#020612', 10, true, true);
-    const totalW = t1.width + t2.width + 4;
-    const startX = (W - totalW) / 2;
+    // Shrink the two-piece logo until it fits comfortably inside the stage
+    // (Korean / Japanese long transliterations and wide Latin titles).
+    let fitSize = logoSize;
+    let totalW = t1.width + t2.width + 4;
+    while (totalW > 486 && fitSize > 24) {
+      fitSize -= 2;
+      t1.setFontSize(`${fitSize}px`);
+      t2.setFontSize(`${fitSize}px`);
+      totalW = t1.width + t2.width + 4;
+    }
+    const startX = Math.max(10, (W - totalW) / 2);
     t1.setX(startX);
     t2.setX(startX + t1.width + 4);
 
@@ -258,8 +274,10 @@ export class TitleScene extends Phaser.Scene {
       fontFamily: MONO, fontSize: '19px', fontStyle: 'bold', color: '#5fe8ff', stroke: '#04102a', strokeThickness: 5,
     }).setOrigin(0.5).setDepth(5);
     en.setLetterSpacing(5);
-    const sub = this.add.text(W / 2, L.subY, '从烈日荒漠，一路打穿到深空 · 每关 15 分钟起步的长局战役', {
-      fontFamily: FONT, fontSize: '11.5px', color: '#aac0db',
+    const subText = t('title.tagline');
+    const sub = this.add.text(W / 2, L.subY, subText, {
+      fontFamily: FONT, fontSize: /[\u4e00-\u9fff]/.test(subText) ? '11.5px' : '10.5px', color: '#aac0db',
+      align: 'center', wordWrap: { width: 500, useAdvancedWrap: true },
     }).setOrigin(0.5).setDepth(5);
 
     // ---- idle player fighter over orbit ring ----
@@ -313,14 +331,14 @@ export class TitleScene extends Phaser.Scene {
     /*  Secondary modes: 首领连战 / 无尽远征 (two large cards)            */
     /* ================================================================ */
     this.buildDuoCard(
-      16, L.duoY, 250, 84, '首领连战', 'BOSS RUSH · 15 BOSSES', '15 大首领 · 初始火力 Lv.3',
+      16, L.duoY, 250, 84, t('title.bossRush'), t('title.bossRushEn'), t('title.bossRushDesc'),
       0xffc857, '#ffc857', 'B', () => {
         if (this.confirmOpen || this.starting) return;
         this.startGame('bossRush', 0);
       },
     );
     this.buildDuoCard(
-      274, L.duoY, 250, 84, '无尽远征', 'ENDLESS · RANDOM MODIFIERS', '随机词缀 · 每轮弹幕升压',
+      274, L.duoY, 250, 84, t('title.endless'), t('title.endlessEn'), t('title.endlessDesc'),
       0xc4b5fd, '#c4b5fd', '∞', () => {
         if (this.confirmOpen || this.starting) return;
         this.startGame('endless', 0);
@@ -336,16 +354,16 @@ export class TitleScene extends Phaser.Scene {
     /*  Footer                                                           */
     /* ================================================================ */
     const clearedBits: string[] = [];
-    if (storage.data.campaignCleared) clearedBits.push('战役已通关');
-    if (storage.data.exCleared) clearedBits.push('EX 已征服');
-    if (storage.data.bossRushCleared) clearedBits.push('Boss Rush 已通关');
+    if (storage.data.campaignCleared) clearedBits.push(t('title.clearedCampaign'));
+    if (storage.data.exCleared) clearedBits.push(t('title.clearedEx'));
+    if (storage.data.bossRushCleared) clearedBits.push(t('title.clearedRush'));
     const foot = clearedBits.length > 0
-      ? `${clearedBits.join(' · ')}  //  v${APP_VERSION} · AI DIRECTOR V3 · PHASER 4`
-      : `v${APP_VERSION} · 闭环智能导演 · 入屏保护 · 动态战术反制 · PHASER 4`;
+      ? t('title.footerCleared', { version: APP_VERSION, bits: clearedBits.join(' · ') })
+      : t('title.footer', { version: APP_VERSION });
     const footText = this.add.text(W / 2, L.footer1Y, foot, {
       fontFamily: MONO, fontSize: '9.5px', color: '#93b0d0',
     }).setOrigin(0.5).setDepth(5);
-    const tipText = this.add.text(W / 2, L.footer2Y, '点击任意位置开启声音 · 每幕击破中 Boss 自动保存检查点', {
+    const tipText = this.add.text(W / 2, L.footer2Y, t('title.footerTip'), {
       fontFamily: FONT, fontSize: '10px', color: '#a9c4e2',
     }).setOrigin(0.5).setDepth(5);
     this.genText = this.add.text(524, L.footer2Y, `GEN #${aiDirector.profile.generation}`, {
@@ -402,7 +420,19 @@ export class TitleScene extends Phaser.Scene {
 
     /* ---- keep full-screen layers glued to the live viewport ---- */
     this.game.events.on(VIEW_RESIZE_EVENT, this.onViewResize, this);
+    const offLocale = onLocaleChange(() => {
+      if (!this.scene.isActive()) return;
+      // Rebuild the whole title screen in the new language; remembered stage /
+      // preset survive the restart and overlays are closed before restarting.
+      this.settingsOpen = false;
+      this.stageModalOpen = false;
+      domUi.hideStageSelect();
+      domUi.hideTitleSettings();
+      this.closeConfirm();
+      this.scene.restart();
+    });
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      offLocale();
       this.game.events.off(VIEW_RESIZE_EVENT, this.onViewResize, this);
       domUi.hideStageSelect();
       domUi.hideTitleSettings();
@@ -486,7 +516,7 @@ export class TitleScene extends Phaser.Scene {
       this.diffButtons.push({ mode, bg, zone, label });
       this.diffPillMeta.push({ mode, x, y, w, h });
     }
-    this.add.text(GAME_WIDTH / 2, y - h / 2 - 12, 'AI 难度 · 影响生命 / 炸弹 / 智能导演强度', {
+    this.add.text(GAME_WIDTH / 2, y - h / 2 - 12, t('title.diffHint'), {
       fontFamily: FONT, fontSize: '9.5px', color: '#7d9bbd',
     }).setOrigin(0.5).setDepth(5);
     this.refreshDifficultySelector();
@@ -532,10 +562,10 @@ export class TitleScene extends Phaser.Scene {
       g.fillStyle(0xffc857, 0.95);
       g.fillRoundedRect(16, y - h / 2, 6, h, 3);
       const label = formatCheckpointLabel(cp, (ms) => formatMMSS(ms));
-      this.add.text(34, y, `▶ 继续上次战役 · ${label}`, {
+      this.add.text(34, y, t('title.cpContinue', { label }), {
         fontFamily: FONT, fontSize: '14px', fontStyle: 'bold', color: '#ffe9b0',
       }).setOrigin(0, 0.5).setDepth(5);
-      this.add.text(510, y, '点击继续', {
+      this.add.text(510, y, t('title.cpTap'), {
         fontFamily: FONT, fontSize: '10.5px', color: '#ffd76a',
       }).setOrigin(1, 0.5).setDepth(5);
       const zone = this.add.rectangle(270, y, 508, h, 0xffffff, 0.001).setDepth(7).setInteractive({ useHandCursor: true });
@@ -544,7 +574,7 @@ export class TitleScene extends Phaser.Scene {
         this.continueFromCheckpoint();
       });
     } else {
-      this.add.text(270, y, '长局每幕击破中 Boss 自动存档 · 阵亡后可消耗积分从本幕检查点重启 1 次', {
+      this.add.text(270, y, t('title.cpHint'), {
         fontFamily: FONT, fontSize: '10px', color: '#6f8db0',
       }).setOrigin(0.5, 0.5).setDepth(5);
     }
@@ -584,10 +614,10 @@ export class TitleScene extends Phaser.Scene {
     g.lineStyle(1.8, 0xffc857, 0.8);
     g.strokeRoundedRect(44, 340, 452, 260, 20);
     c.add(g);
-    c.add(this.add.text(270, 380, '覆盖检查点？', {
+    c.add(this.add.text(270, 380, t('title.overwriteTitle'), {
       fontFamily: FONT, fontSize: '24px', fontStyle: 'bold', color: '#ffd76a', resolution: TEXT_RESOLUTION,
     }).setOrigin(0.5));
-    c.add(this.add.text(270, 428, `检测到进行中的战役存档\n${label}\n新开战役将覆盖该检查点（继续上次战役请取消）`, {
+    c.add(this.add.text(270, 428, t('title.overwriteBody', { label }), {
       fontFamily: FONT, fontSize: '12px', color: '#c7d6e8', align: 'center', lineSpacing: 5, resolution: TEXT_RESOLUTION,
     }).setOrigin(0.5));
     const addBtn = (x: number, y: number, w: number, labelText: string, color: number, primary: boolean, onClick: () => void) => {
@@ -608,12 +638,12 @@ export class TitleScene extends Phaser.Scene {
       });
       c.add([bg, t, zone]);
     };
-    addBtn(162, 548, 190, '覆盖并新开', 0xffc857, true, () => {
+    addBtn(162, 548, 190, t('title.overwriteConfirm'), 0xffc857, true, () => {
       clearCheckpointData();
       this.closeConfirm();
       this.startGame('campaign', this.selectedStage);
     });
-    addBtn(378, 548, 170, '取消', 0x5fe8ff, false, () => {
+    addBtn(378, 548, 170, t('common.cancel'), 0x5fe8ff, false, () => {
       this.closeConfirm();
     });
     this.confirmContainer = c;
@@ -659,13 +689,13 @@ export class TitleScene extends Phaser.Scene {
     g.lineTo(438, y + 28);
     g.strokePath();
 
-    this.add.text(66, y, '战', {
+    this.add.text(66, y, t('title.campaignGlyph'), {
       fontFamily: FONT, fontSize: '23px', fontStyle: 'bold', color: '#5fe8ff',
     }).setOrigin(0.5).setDepth(5);
-    this.add.text(104, y - 22, '战役远征', {
+    this.add.text(104, y - 22, t('title.campaign'), {
       fontFamily: FONT, fontSize: '25px', fontStyle: 'bold', color: '#f4fbff', stroke: '#040a18', strokeThickness: 4,
     }).setOrigin(0, 0.5).setDepth(5);
-    this.add.text(104, y + 16, '十五关长局多幕 · 15 分钟起 · 每幕自动存档', {
+    this.add.text(104, y + 16, t('title.campaignDesc'), {
       fontFamily: FONT, fontSize: '10.5px', color: '#a9bed8',
     }).setOrigin(0, 0.5).setDepth(5);
 
@@ -673,7 +703,7 @@ export class TitleScene extends Phaser.Scene {
     this.campaignStageNo = this.add.text(480, y - 10, '01', {
       fontFamily: MONO, fontSize: '29px', fontStyle: 'bold', color: '#5fe8ff',
     }).setOrigin(1, 0.5).setDepth(5);
-    this.campaignStageName = this.add.text(480, y + 20, '荒漠', {
+    this.campaignStageName = this.add.text(480, y + 20, '', {
       fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: '#eaf6ff',
     }).setOrigin(1, 0.5).setDepth(5);
     this.add.text(506, y, '›', {
@@ -703,7 +733,7 @@ export class TitleScene extends Phaser.Scene {
     g.fillRoundedRect(16, y - h / 2, 508, h, 16);
     g.lineStyle(1.5, 0x4f88c4, 0.9);
     g.strokeRoundedRect(16, y - h / 2, 508, h, 16);
-    this.add.text(34, y, '▦ 出征关卡', {
+    this.add.text(34, y, t('title.stageSelect'), {
       fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#dff4ff',
     }).setOrigin(0, 0.5).setDepth(5);
     this.selectorText = this.add.text(296, y, '', {
@@ -787,9 +817,9 @@ export class TitleScene extends Phaser.Scene {
     g.lineTo(355, y + 15);
     g.strokePath();
     const bests: [string, GameMode, string, number][] = [
-      ['战役最高分', 'campaign', '#5fe8ff', 100],
-      ['连战最高分', 'bossRush', '#ffc857', 270],
-      ['无尽最高分', 'endless', '#c4b5fd', 440],
+      [t('title.bestCampaign'), 'campaign', '#5fe8ff', 100],
+      [t('title.bestRush'), 'bossRush', '#ffc857', 270],
+      [t('title.bestEndless'), 'endless', '#c4b5fd', 440],
     ];
     for (const [label, mode, color, x] of bests) {
       this.add.text(x, y - 13, label, { fontFamily: FONT, fontSize: '9.5px', color: '#7d9bbd' }).setOrigin(0.5, 0.5).setDepth(5);
@@ -828,6 +858,7 @@ export class TitleScene extends Phaser.Scene {
     const next = clamp(index, 0, max);
     if (next === this.selectedStage) return;
     this.selectedStage = next;
+    TitleScene.rememberedStage = next;
     this.prefetchSelectedStageHd();
     audio.unlock();
     audio.playSfx('click');
@@ -843,7 +874,11 @@ export class TitleScene extends Phaser.Scene {
     // previous boot's destroyed Texts until their builders run (buildCampaignCard
     // fires before buildStageSelectButton), and setText on a destroyed canvas
     // throws `drawImage of null` mid-create.
-    if (this.selectorText?.scene) this.selectorText.setText(`STAGE ${stage.theme.stageNumber} · ${shortName}`);
+    if (this.selectorText?.scene) {
+      const sel = t('title.stageSelectFmt', { no: stage.theme.stageNumber, name: shortName });
+      this.selectorText.setText(sel);
+      this.selectorText.setFontSize(sel.length > 20 ? 11.5 : 13.5);
+    }
     if (this.selectorHint?.scene) this.selectorHint.setText(`${idx + 1} / ${CAMPAIGN_STAGES.length}`);
     if (this.campaignStageNo?.scene) this.campaignStageNo.setText(stage.theme.stageNumber).setColor(stageAccentCss(idx));
     if (this.campaignStageName?.scene) this.campaignStageName.setText(shortName);
@@ -895,6 +930,7 @@ export class TitleScene extends Phaser.Scene {
     audio.playSfx('click');
     const next = clamp(index, 0, CAMPAIGN_STAGES.length - 1);
     this.selectedStage = next;
+    TitleScene.rememberedStage = next;
     this.prefetchSelectedStageHd();
     this.refreshStageSelector();
     domUi.setStageSelectSelected(next);
@@ -927,8 +963,8 @@ export class TitleScene extends Phaser.Scene {
   private durationHintText(): string {
     const def = getDurationPreset(this.selectedPreset);
     return def.infinite
-      ? `无限延战：${def.guaranteedActs} 幕保底 (15:00) 后无限延战升压 · 直到你选择迎战终极首领`
-      : `${def.guaranteedActs} 幕 × 3 分钟 + 最终 Boss · ${def.approx} · 幕末可主动延战`;
+      ? t('set.durationHintInfinite', { acts: def.guaranteedActs })
+      : t('set.durationHintNormal', { acts: def.guaranteedActs, approx: def.approx });
   }
 
   private settingsState(): domUi.TitleSettingsState {
@@ -985,6 +1021,7 @@ export class TitleScene extends Phaser.Scene {
   selectPreset(id: DurationPresetId): void {
     if (this.selectedPreset === id) return;
     this.selectedPreset = id;
+    TitleScene.rememberedPreset = id;
     saveDurationPreset(id);
     audio.unlock();
     audio.playSfx('click');
@@ -1003,7 +1040,7 @@ export class TitleScene extends Phaser.Scene {
     audio.playSfx('click');
     this.refreshDifficultySelector();
     if (this.genText?.scene) this.genText.setText(`GEN #${aiDirector.profile.generation}`);
-    const note = this.add.text(GAME_WIDTH / 2, 300, 'AI 学习档案已重置至 GEN #1', {
+    const note = this.add.text(GAME_WIDTH / 2, 300, t('title.aiReset'), {
       fontFamily: FONT, fontSize: '12px', color: '#8dffc4', resolution: TEXT_RESOLUTION,
     }).setOrigin(0.5).setDepth(9);
     this.contentWrap?.add(note);

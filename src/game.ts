@@ -2,6 +2,8 @@ import Phaser from 'phaser';
 import { GAME_HEIGHT, GAME_WIDTH, SAFE_BOTTOM, SAFE_TOP, VIEW_RESIZE_EVENT, setViewMetrics } from './constants';
 import { syncPhysicsDebug } from './core/PhysicsLifecycle';
 import { syncDisplayModeClass } from './utils/displayMode';
+import './config/localizeConfigs';
+import { bootstrapI18n } from './i18n';
 import { BootScene } from './scenes/BootScene';
 import { PreloadScene } from './scenes/PreloadScene';
 import { TitleScene } from './scenes/TitleScene';
@@ -275,6 +277,7 @@ export function bootGame(): Phaser.Game {
     return game;
   }
 
+  bootstrapI18n();
   syncDisplayModeClass();
   computeViewMetrics();
   lastViewHeight = GAME_HEIGHT;

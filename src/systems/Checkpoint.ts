@@ -3,6 +3,7 @@ import type { DifficultyMode, DirectorSnapshot, WeaponType } from './AIDirector'
 import type { DurationPresetId } from '../config/runModes';
 import { resolveDurationPresetId } from '../config/runModes';
 import { ALL_STAGES, CAMPAIGN_STAGES, STAGE_INDEX_BY_ID, normalizeStageId } from '../config/stages';
+import { t } from '../i18n';
 
 const CHECKPOINT_KEY = 'karman-checkpoint-v1';
 
@@ -156,7 +157,7 @@ export function formatCheckpointLabel(cp: CheckpointData, formatTime: (ms: numbe
   const act = cp.overtimeLevel > 0 && cp.actNumber > cp.guaranteedActs
     ? `OT-${cp.overtimeLevel}`
     : `ACT ${cp.actNumber}`;
-  const prefix = cp.kind === 'pre-final-boss' ? '决战前' : act;
+  const prefix = cp.kind === 'pre-final-boss' ? t('checkpoint.preFinal') : act;
   // Show the real cumulative run time (#5): stageElapsedMs resets at every act
   // start, which made the title-screen continue row read a misleading 00:00.
   return `STAGE ${cp.stageNumber} · ${prefix} · ${formatTime(cp.runTimeMs)}`;

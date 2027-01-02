@@ -25,6 +25,7 @@ const KEEP_LOCAL_STORAGE_KEYS = new Set<string>([
   'karman-checkpoint-v1',
   'karman-ai-director-v1',
   'karman-duration-preset-v1',
+  'karman-lang-v1',
   'kb_quality',
   'kb_muted',
   'kb-site-analytics-v1',

@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { t } from '../i18n';
 import { COPILOT_DURATION, DEPTH, EVENTS, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
 import { WEAPONS } from '../config/weapons';
 import { HOMING_LOCK_MIN_Y } from './AIDirector';
@@ -248,7 +249,7 @@ export class SupportSystem {
         w.blockLeft = 2;
       }
       this.scene.audio.playSfx('radioCall');
-      this.radioBanner('EAGLE-1 / EAGLE-2', `翼机编队续航 · 时长与格挡刷新 ${duration.toFixed(0)}s`, '#5fe8ff');
+      this.radioBanner('EAGLE-1 / EAGLE-2', t('radio.wingRefresh', { s: duration.toFixed(0) }), '#5fe8ff');
       return;
     }
     const px = this.scene.player.x;
@@ -274,7 +275,7 @@ export class SupportSystem {
     }
     this.scene.audio.playSfx('radioCall');
     this.scene.audio.playSfx('jetFlyby');
-    this.radioBanner('EAGLE-1 / EAGLE-2', `翼机编队抵达 · 协同火力 / 弹幕格挡 ${duration.toFixed(0)}s`, '#5fe8ff');
+    this.radioBanner('EAGLE-1 / EAGLE-2', t('radio.wingArrive', { s: duration.toFixed(0) }), '#5fe8ff');
   }
 
   /** AI mirror copilot: autonomous dodge brain, matching fire, pickup ferry and 3 bullet blocks. */
@@ -290,7 +291,7 @@ export class SupportSystem {
       c.maxTtl = duration;
       c.blockLeft = 3;
       scene.audio.playSfx('radioCall');
-      this.radioBanner('AI ACE ONLINE', 'AI ACE ONLINE · 镜像副驾接入', '#56f7ff');
+      this.radioBanner('AI ACE ONLINE', t('radio.copilot'), '#56f7ff');
       return;
     }
     const player = scene.player;
@@ -314,7 +315,7 @@ export class SupportSystem {
     this.copilotPilot.reset();
     scene.audio.playSfx('radioCall');
     scene.audio.playSfx('energy');
-    this.radioBanner('AI ACE ONLINE', 'AI ACE ONLINE · 镜像副驾接入', '#56f7ff');
+    this.radioBanner('AI ACE ONLINE', t('radio.copilot'), '#56f7ff');
   }
 
   private deactivateCopilot(): void {
@@ -458,7 +459,7 @@ export class SupportSystem {
     }
     this.scene.audio.playSfx('radioCall');
     this.scene.audio.playSfx('jetFlyby');
-    this.radioBanner('HAMMER SQUADRON', '友军空袭中队进场 · 覆盖轰炸 / 清弹', '#ffb347');
+    this.radioBanner('HAMMER SQUADRON', t('radio.airstrike'), '#ffb347');
   }
 
   /** Locks the highest-HP threat, shows a 1.0s crosshair, then burns with an orbital ion beam. */
@@ -501,7 +502,7 @@ export class SupportSystem {
     this.orbital.hasTarget = bestHp >= 0;
     scene.audio.playSfx('radioCall');
     scene.audio.playSfx('orbitalCharge');
-    this.radioBanner('ORBITAL COMMAND', `轨道离子炮锁定 · ${bestHp >= 0 ? '高价值目标' : '区域覆盖'}`, '#c4b5fd');
+    this.radioBanner('ORBITAL COMMAND', bestHp >= 0 ? t('radio.orbitalTarget') : t('radio.orbitalArea'), '#c4b5fd');
   }
 
   private detonateBomb(x: number, y: number): void {

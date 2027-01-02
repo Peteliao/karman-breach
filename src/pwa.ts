@@ -1,5 +1,6 @@
 import { registerSW } from 'virtual:pwa-register';
 import { runPostUpgradeCleanup } from './systems/LocalCacheCleanup';
+import { t } from './i18n';
 
 /* ------------------------------------------------------------------ */
 /*  PWA: offline-first cache, safe prompt-to-update, quiet offline UI  */
@@ -9,7 +10,7 @@ export function setupPwa(): void {
   // ---- quiet offline badge (top-right, only visible when offline) ----
   const netBadge = document.createElement('div');
   netBadge.className = 'kb-pwa-net';
-  netBadge.textContent = '离线模式';
+  netBadge.textContent = t('pwa.offline');
   netBadge.setAttribute('aria-live', 'polite');
   document.body.appendChild(netBadge);
   const syncOnlineState = () => {
@@ -42,15 +43,15 @@ export function setupPwa(): void {
   updateBar.setAttribute('role', 'status');
   const updateText = document.createElement('span');
   updateText.className = 'kb-pwa-update-text';
-  updateText.textContent = '发现新版本';
+  updateText.textContent = t('pwa.newVersion');
   const updateBtn = document.createElement('button');
   updateBtn.type = 'button';
   updateBtn.className = 'kb-pwa-btn kb-pwa-btn-primary';
-  updateBtn.textContent = '点击更新';
+  updateBtn.textContent = t('pwa.update');
   const laterBtn = document.createElement('button');
   laterBtn.type = 'button';
   laterBtn.className = 'kb-pwa-btn';
-  laterBtn.textContent = '稍后';
+  laterBtn.textContent = t('pwa.later');
   updateBar.append(updateText, updateBtn, laterBtn);
   document.body.appendChild(updateBar);
 
@@ -68,7 +69,7 @@ export function setupPwa(): void {
       report.localStorageRemoved.length +
       report.indexedDbRemoved.length;
     if (cleaned > 0) {
-      showToast(`已清理旧版本缓存 · ${cleaned} 项`, 2600);
+      showToast(t('pwa.cleaned', { n: cleaned }), 2600);
       try {
         console.info(
           `[KB] 升级缓存清理 v${report.version}: caches=${report.cachesRemoved.join(',') || '-'} ` +
@@ -113,7 +114,7 @@ export function setupPwa(): void {
     updating = false;
     updateBtn.disabled = false;
     laterBtn.disabled = false;
-    updateBtn.textContent = '点击更新';
+    updateBtn.textContent = t('pwa.update');
   };
 
   const applyUpdate = (): void => {
@@ -121,7 +122,7 @@ export function setupPwa(): void {
     updating = true;
     updateBtn.disabled = true;
     laterBtn.disabled = true;
-    updateBtn.textContent = '更新中…';
+    updateBtn.textContent = t('pwa.updating');
     updateBar.classList.add('is-visible');
     try {
       // Sends SKIP_WAITING; the new service worker then takes control and
@@ -171,7 +172,7 @@ export function setupPwa(): void {
     updateSW = registerSW({
       immediate: true,
       onOfflineReady() {
-        showToast('已就绪 · 支持离线游玩', 3000);
+        showToast(t('pwa.ready'), 3000);
       },
       onNeedRefresh() {
         if (dismissed) return;

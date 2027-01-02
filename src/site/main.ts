@@ -3,6 +3,7 @@ import { setupPwa } from '../pwa';
 import { FEATURES, SITE_CONFIG, STATS } from './config';
 import { getAttribution, track } from './analytics';
 import { syncDisplayModeClass } from '../utils/displayMode';
+import { bootstrapI18n, setLocale, getLocale, onLocaleChange, t, LOCALES, LOCALE_NAMES, type Locale } from '../i18n';
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
@@ -125,8 +126,42 @@ function bindPlayButtons(): void {
 /*  Boot                                                               */
 /* ------------------------------------------------------------------ */
 
+function applyStaticDomLocale(): void {
+  const back = document.querySelector<HTMLElement>('#site-back .back-label');
+  if (back) back.textContent = t('ui.siteBack');
+  const backBtn = document.getElementById('site-back');
+  if (backBtn) {
+    backBtn.setAttribute('aria-label', t('ui.siteBack'));
+    backBtn.setAttribute('title', t('ui.siteBack'));
+  }
+  const rotate = document.getElementById('rotate-hint');
+  if (rotate) rotate.textContent = t('ui.rotateHint');
+}
+
+function renderSiteLanguagePicker(): void {
+  const host = document.getElementById('site-lang');
+  if (!host) return;
+  host.innerHTML = LOCALES.map(
+    (loc) => `<button type="button" class="site-lang-btn${loc === getLocale() ? ' is-active' : ''}" data-site-lang="${loc}" lang="${loc}">${LOCALE_NAMES[loc]}</button>`,
+  ).join('');
+  host.querySelectorAll<HTMLElement>('[data-site-lang]').forEach((btn) => {
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      setLocale(btn.dataset.siteLang as Locale);
+    });
+  });
+}
+
 function main(): void {
+  bootstrapI18n();
   syncDisplayModeClass();
+  renderSiteLanguagePicker();
+  onLocaleChange(() => {
+    applyStaticDomLocale();
+    renderSiteLanguagePicker();
+    syncDisplayModeClass();
+  });
+  applyStaticDomLocale();
   try {
     window.matchMedia?.('(display-mode: standalone)')?.addEventListener?.('change', syncDisplayModeClass);
   } catch {

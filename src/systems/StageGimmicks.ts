@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { t as translate } from '../i18n';
 import { DEPTH, EVENTS, GAME_HEIGHT, GAME_WIDTH, clamp, playerCeilY, playerFloorY } from '../constants';
 import type { GameScene } from '../scenes/GameScene';
 import { aiDirector } from './AIDirector';
@@ -212,7 +213,7 @@ export class StageGimmicks {
     if (this.stage !== 'abyss') return;
     const now = this.scene.time.now;
     this.inkUntil = Math.max(this.inkUntil, now + durationMs);
-    this.scene.events.emit(EVENTS.TOAST, { text: '乌贼喷出墨雾 · 视野受阻，注意弹道记忆走位！', color: '#ff3898' });
+    this.scene.events.emit(EVENTS.TOAST, { text: translate('game.inkMist'), color: '#ff3898' });
   }
 
   /** 供 Boss「vortexSpiral」读取的奇点坐标。 */
@@ -280,7 +281,7 @@ export class StageGimmicks {
       this.nextGustAt = this.gustUntil + Phaser.Math.Between(9000, 13000);
       this.gustWarned = true;
       sc.events.emit(EVENTS.TOAST, {
-        text: `红枫阵风来袭 · 气流向${this.gustDir > 0 ? '右' : '左'}推动战机`,
+        text: this.gustDir > 0 ? translate('game.mapleGustR') : translate('game.mapleGustL'),
         color: '#ffb347',
       });
       sc.fx.pulseRing(p.x, p.y, 0xffb347, 0.3, 2.6, 520, 0.55);
@@ -381,7 +382,7 @@ export class StageGimmicks {
       if (Math.hypot(e.x - x, e.y - y) <= radius) e.takeDamage(14, e.x, e.y);
     }
     const gain = sc.addScore(600, { useCombo: false, source: 'gimmick' });
-    sc.fx.popupText(x, y - 26, `火灯爆破 +${gain}`, '#ffd76a', 17);
+    sc.fx.popupText(x, y - 26, translate('game.lanternBurst', { gain }), '#ffd76a', 17);
   }
 
   /* ================================================================ */
@@ -396,7 +397,7 @@ export class StageGimmicks {
     if (active && time >= this.nextSonarAt) {
       this.nextSonarAt = time + 11000;
       this.sonarUntil = time + 3200;
-      sc.events.emit(EVENTS.TOAST, { text: '声呐脉冲启动 · 隐形目标被绿环照亮！', color: '#3dffb0' });
+      sc.events.emit(EVENTS.TOAST, { text: translate('game.sonarStart'), color: '#3dffb0' });
       const list = sc.enemies.getChildren();
       for (let i = 0; i < list.length; i++) {
         const e = list[i] as unknown as { active: boolean; kind?: string; revealFor?: (ms: number) => void };
@@ -635,7 +636,7 @@ export class StageGimmicks {
       });
     }
     const gain = sc.addScore(800, { useCombo: false, source: 'gimmick' });
-    sc.fx.popupText(c.x, c.y - 30, `碎晶勋章 +${gain}`, '#a8e8ff', 17);
+    sc.fx.popupText(c.x, c.y - 30, translate('game.crystalMedal', { gain }), '#a8e8ff', 17);
   }
 
   /* ================================================================ */
@@ -659,7 +660,7 @@ export class StageGimmicks {
           t.regenAt = 0;
           t.fireCd = 2.4;
           sc.fx.pulseRing(t.x, t.y, 0x92ff47, 0.2, 1.8, 460, 0.8);
-          sc.fx.popupText(t.x, t.y - 26, '肉瘤再生!', '#92ff47', 16);
+          sc.fx.popupText(t.x, t.y - 26, translate('game.tumorRegen'), '#92ff47', 16);
         }
         continue;
       }
@@ -722,12 +723,12 @@ export class StageGimmicks {
             for (const o of this.tumors) {
               if (!o.nerve && !o.alive) o.regenAt = 0;
             }
-            sc.events.emit(EVENTS.TOAST, { text: '神经节已摧毁 · 肉瘤炮台停止再生！', color: '#5ff0ff' });
+            sc.events.emit(EVENTS.TOAST, { text: translate('game.ganglionDown'), color: '#5ff0ff' });
             for (let i = 0; i < 4; i++) sc.pickups.spawn('MEDAL', t.x + Phaser.Math.Between(-26, 26), t.y, { value: 200, launchVy: -170, fallSpeed: 130 });
           } else {
             if (nerveAlive) {
               t.regenAt = time + 25000;
-              sc.events.emit(EVENTS.TOAST, { text: '肉瘤被击碎 · 25 秒内摧毁神经节可阻止再生！', color: '#ff8ab0' });
+              sc.events.emit(EVENTS.TOAST, { text: translate('game.tumorDown'), color: '#ff8ab0' });
             }
             sc.pickups.spawn('MEDAL', t.x, t.y, { value: 200, launchVy: -160, fallSpeed: 130 });
           }
@@ -829,7 +830,7 @@ export class StageGimmicks {
         if (time >= m.tickAt) {
           m.tickAt = time + 850;
           if (!p.isInvincible(time) && !p.dead) {
-            sc.fx.popupText(p.x, p.y - 40, '毒雾侵蚀!', '#9dff6a', 15);
+            sc.fx.popupText(p.x, p.y - 40, translate('game.poisonMist'), '#9dff6a', 15);
             sc.hitPlayer();
           }
         }
@@ -853,7 +854,7 @@ export class StageGimmicks {
       if (this.tidePhase === 'idle' && time >= this.tideAt) {
         this.tidePhase = 'warn';
         this.tideEndsAt = time + 2200;
-        sc.events.emit(EVENTS.TOAST, { text: '引力潮汐预警 · 2.2 秒后敌弹与战机会向奇点偏弧！', color: '#4ff3ff' });
+        sc.events.emit(EVENTS.TOAST, { text: translate('game.tideWarn'), color: '#4ff3ff' });
         sc.audio.playSfx('warning');
       } else if (this.tidePhase === 'warn' && time >= this.tideEndsAt) {
         this.tidePhase = 'active';
@@ -864,7 +865,7 @@ export class StageGimmicks {
         this.tidePhase = 'idle';
         this.tideAt = time + Phaser.Math.Between(13000, 17000);
         sc.cameras.main.setScroll(0, 0);
-        sc.events.emit(EVENTS.TOAST, { text: '引力潮汐消退 · 航道恢复稳定', color: '#9fe8ff' });
+        sc.events.emit(EVENTS.TOAST, { text: translate('game.tideEnd'), color: '#9fe8ff' });
       }
     }
 

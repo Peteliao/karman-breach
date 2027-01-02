@@ -13,6 +13,14 @@
 
 **在线试玩地址：** <https://peteliao.github.io/karman-breach/> · **开源协议：** [GNU GPL-3.0](LICENSE) · **运行平台：** 桌面浏览器、iOS、Android
 
+> **v3.6.0 · 六语言 i18n 上线：简体 / 繁體 / 日本語 / 한국어 / English / Español**
+>
+> - **零依赖轻量架构**：新增 `src/i18n/`（`types.ts` + `locales/{zh-CN,zh-TW,ja,ko,en,es}.ts` + `index.ts`），以 `zh-CN` 为基准 Schema，其余 5 语均 `satisfies MessageCatalog`，缺任何 key 直接编译报错；共 461 个 key，零第三方依赖，PWA 预缓存保持 < 5 MiB。
+> - **语言识别与优先级**：`?lang=` → `localStorage（karman-lang-v1，官网与游戏共用）` → `navigator.languages` 遍历 → 兜底 `en`；精准区分简繁中文（`zh-HK / zh-MO / zh-Hant* → zh-TW`，`zh-SG / zh-MY / zh-Hans* / zh → zh-CN`）。切换时同步 `<html lang>`、`document.title` 与本地字体栈（零外链字体，离线可用）。
+> - **游戏本体全覆盖**：`TitleScene`（主菜单 / 模式卡 / 难度 / 15 关选关 / 继续存档 / 重置确认）、`HealthyPlaySplash`（4 句健康飞行提示 6 语诗意本地化）、`HUDScene`（分数 / 评级 / 军功 / 幕数 / 武器 / 觉醒 / 托管状态 / Toast / 无线电 / 强化三选一 / 结算）、`GameScene`、以及 `config/localizeConfigs.ts` 中的 15 关、15 Boss 与 15 中 Boss、18 张强化卡、3 类武器、16 种道具、商店物品、AI 导演 F9 面板等全部显示名。
+> - **实时切换不丢进度**：标题页「设置 · 说明」弹窗与战斗暂停页提供 6 语言选择器（母语标签 + 高亮），切换后经 `onLocaleChange` 实时重建标题页 / 重渲染打开中的弹层，不入存档丢失战斗进度，并写入 `karman-lang-v1` 与官网互通；官网导航栏亦有共享语言选择器。
+> - **长文本防溢出**：英 / 西语长文案自动缩放 logo、健康提示分块与不重叠、关卡卡片名称与英文副标可换行、按钮/胶囊/卡片 `overflow-wrap: anywhere` 与行高修正；新增 `npm run qa:i18n`（106/106 通过）：11 项自动识别用例、`?lang` 覆盖与存储优先级、手动切换实时生效，`zh-TW / ja / ko / en / es` × `390×844` & `1280×800` 标题 / 健康提示 / 战斗 HUD / 选关 / 结算共 50 张截图零溢出、零未翻译中文残留、零控制台报错。
+
 > **v3.5.3 · iOS 全面屏底部黑条修复：画布/背景铺满物理屏，HUD 避开 Home 横条**
 >
 > - **问题根因**：iOS 主屏 Standalone（含部分 WebView）中 `100dvh / innerHeight / visualViewport.height` 少算底部 Home 横条安全区（约 34px），画布与关卡/标题背景在安全区上沿被截断，露出约 34~40px 纯黑断层条。
