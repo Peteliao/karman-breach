@@ -41,6 +41,7 @@ import { ParallaxBg } from '../systems/ParallaxBg';
 import { ShadowSystem } from '../systems/ShadowSystem';
 import { StageDirector } from '../systems/StageDirector';
 import { StageGimmicks } from '../systems/StageGimmicks';
+import { StageVisualManager } from '../systems/StageVisuals';
 import { audio } from '../systems/AudioManager';
 import { storage, type GameMode } from '../systems/Storage';
 import { aiDirector, DIFFICULTY_SPECS, ENEMY_MISSILE_MAX_LIFE_MS, ENEMY_MISSILE_MAX_SPEED, ENEMY_MISSILE_MAX_TURN, HOMING_LOCK_MIN_Y, MEDAL_VALUES, SHOP_BATTERY_GRANT_MS, SHOP_ITEM_DEFS, SHOP_ITEM_ORDER, type DifficultyMode, type EnemyDropContext, type MilestoneCtx, type MilestoneReward, type ScoreRank, type ShopItemId } from '../systems/AIDirector';
@@ -288,6 +289,8 @@ export class GameScene extends Phaser.Scene {
   environmentDirector!: EnvironmentDirector;
   /** v3.0 新 6 关独有环境机制（枫叶/声呐/水晶/肉瘤/引力/矩阵）。 */
   gimmicks!: StageGimmicks;
+  /** v3.1 十五关统一视觉身份（涂装 / 敌机生态部件 / 环境尾流）。 */
+  stageVisuals!: StageVisualManager;
   /** Data-driven weapon visual pipeline (independent of damage/collision). */
   weaponVisuals!: WeaponVisualController;
   /** Layered Boss death choreography (pure VFX, cancellable). */
@@ -540,6 +543,7 @@ export class GameScene extends Phaser.Scene {
     this.bg = new ParallaxBg(this);
     this.environmentDirector = new EnvironmentDirector(this);
     this.gimmicks = new StageGimmicks(this);
+    this.stageVisuals = new StageVisualManager(this);
     this.shadows = new ShadowSystem(this);
     this.director = new StageDirector(this);
 
@@ -640,6 +644,7 @@ export class GameScene extends Phaser.Scene {
     // QA / console diagnostics mirror.
     (window as unknown as { __kbVfx?: () => unknown }).__kbVfx = () => this.vfxDebugState();
     (window as unknown as { __kbGimmicks?: () => unknown }).__kbGimmicks = () => this.gimmicks.debugState();
+    (window as unknown as { __kbStageVisuals?: () => unknown }).__kbStageVisuals = () => this.stageVisuals.debugState();
 
     this.loadStage(this.run.activeStageId, { transitionMs: 0, keepBg: false, keepWeather: false, resume });
 
@@ -769,6 +774,9 @@ export class GameScene extends Phaser.Scene {
     }
     this.environmentDirector.setStage(cfg.theme);
     this.gimmicks.setStage(cfg);
+    this.stageVisuals?.setStage(stageId);
+    this.fx.setStageVisual(stageId);
+    this.stageVisuals?.resetTransient();
     this.weaponVisuals?.reset();
     // Stage atmosphere: ambient light colour, feature light (lava / searchlight…)
     // and the four-stop colour grade used by ParallaxBg.
@@ -4608,6 +4616,7 @@ export class GameScene extends Phaser.Scene {
     if (!this.autopilotActive || this.autopilotManualOverride) aiDirector.advanceScoreWindow(delta);
 
     this.player.tick(time, delta);
+    this.stageVisuals.update(time, delta);
     this.updateLockOnSystem(time, delta);
     this.updateBossHarass(time, delta);
     this.playerBullets.forEachActive((b) => b.tick(time, delta));
@@ -5037,6 +5046,7 @@ export class GameScene extends Phaser.Scene {
     this.stopAutopilotForStageChange();
     this.environmentDirector?.destroy();
     this.gimmicks?.destroy();
+    this.stageVisuals?.destroy();
     this.weaponVisuals?.destroy();
     this.clearBounties(false);
     this.clearBlitzState();

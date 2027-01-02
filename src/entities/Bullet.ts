@@ -343,11 +343,16 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
         const aw = getAwakeningVisual(profile.weaponId, this.visualTier);
         const budget = gs.weaponVisuals?.budget ?? 1;
         const width = profile.trailWidth * aw.trailWidthMul * (0.65 + 0.35 * budget);
-        const color = this.visualTier > 0 ? aw.coreColor : profile.trailColor;
+        // v3.1: stage-themed trail colour for player weapons (red→trailPrimary, blue/purple→trailSecondary), awakening overrides.
+        const sv = gs.stageVisuals?.identity?.weaponVfx;
+        const stageTrail = sv ? (profile.weaponId === 'vulcan' ? sv.trailPrimary : sv.trailSecondary) : profile.trailColor;
+        const color = this.visualTier > 0 ? aw.coreColor : stageTrail;
         // MK-II/III widen and re-tint the ribbon; filaments are drawn by LaserRenderer.
         gs.ribbons.feed(this, this.x, this.y, color, width, profile.trailLifeMs, 6);
       } else if (this.owner === 'player' && this.isMissile) {
-        gs.ribbons.feed(this, this.x, this.y, this.isHeavy ? 0xffd27a : 0xffa64a, this.isHeavy ? 17 : 12, 250, 6);
+        const svm = gs.stageVisuals?.identity?.weaponVfx;
+        const mc = this.isHeavy ? 0xffd27a : svm ? svm.trailPrimary : 0xffa64a;
+        gs.ribbons.feed(this, this.x, this.y, mc, this.isHeavy ? 17 : 12, 250, 6);
       } else if (this.trailColor !== 0) {
         gs.ribbons.feed(this, this.x, this.y, this.trailColor, 12, 210, 6);
       } else if (this.owner === 'player' && this.texture?.key === 'pb_purple') {

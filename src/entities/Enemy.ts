@@ -359,6 +359,9 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
       count += 1;
       heavy = true;
     }
+    if (this.tier >= 2 && this.y > 0 && this.y < GAME_HEIGHT - 60) {
+      this.scene.fx.telegraphCharge(this.x, this.y + 10, this.tier >= 3 ? 0xff4fd8 : 0xffc857, 240);
+    }
     this.scene.enemyAimedFan(this.x, this.y + 12, count, spreadDeg, speed, heavy);
   }
 

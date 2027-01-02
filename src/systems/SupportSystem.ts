@@ -184,6 +184,11 @@ export class SupportSystem {
     return this.orbital.active || this.copilot.active;
   }
 
+  /** v3.1: current stage theme colour tinting support strikes (fallback cyan). */
+  private stageTheme(): number {
+    return this.scene.stageVisuals?.identity?.themeColor ?? 0x7ef5ff;
+  }
+
   /** Live orbital ion beam state (read by the pooled dynamic light rig). */
   getOrbitalState(): { active: boolean; phase: 'warn' | 'burn'; x: number; targetY: number } {
     return this.orbital;
@@ -620,7 +625,7 @@ export class SupportSystem {
             if (!b.active || b.isHeavy || w.blockLeft <= 0) continue;
             if (Math.hypot(b.x - w.x, b.y - w.y) < 20) {
               w.blockLeft -= 1;
-              scene.fx.hitSpark(b.x, b.y, 0x7ef5ff, 3);
+              scene.fx.hitSpark(b.x, b.y, this.stageTheme(), 3);
               scene.fx.pulseRing(w.x, w.y, wc, 0.12, 0.52, 240, 0.6);
               b.deactivate();
             }
@@ -687,16 +692,17 @@ export class SupportSystem {
         scene.fx.shake(320, 0.014);
         // Orbital ion impact: short radial shockwave + pooled beam light.
         scene.postFx?.triggerShock(0.018, 300);
-        scene.lightRig?.flashExplosion(o.x, o.targetY, 2.2, 0x7fdcff);
+        scene.lightRig?.flashExplosion(o.x, o.targetY, 2.2, this.stageTheme());
       }
       return;
     }
     // Burn phase: gradient blue ion column + white core + sparks
     const g = this.beamGfx;
     const flick = 0.85 + Math.sin(time * 0.06) * 0.15;
-    g.fillStyle(0x4fc8ff, 0.20 * flick);
+    const tc = this.stageTheme();
+    g.fillStyle(tc, 0.20 * flick);
     g.fillRect(o.x - 54, 0, 108, GAME_HEIGHT);
-    g.fillStyle(0x7ef5ff, 0.42 * flick);
+    g.fillStyle(tc, 0.46 * flick);
     g.fillRect(o.x - 28, 0, 56, GAME_HEIGHT);
     g.fillStyle(0xffffff, 0.92);
     g.fillRect(o.x - 10, 0, 20, GAME_HEIGHT);

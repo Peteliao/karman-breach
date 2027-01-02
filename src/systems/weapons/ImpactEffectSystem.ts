@@ -47,6 +47,7 @@ export class ImpactEffectSystem {
     const baseCount = id === 'missile' ? 5 : id === 'chainArc' ? 4 : ctx.crit ? 6 : 3;
     const count = Math.max(2, Math.round(baseCount * (0.65 + 0.35 * this.budget)));
     this.fx.spawnHitSparks(x, y, vx, vy, warm, count);
+    this.fx.stageWeaponImpact(id, x, y, vx, vy, ctx.crit);
 
     // Throttle extra pooled sprites: high fire-rate builds can land 20+ hits/s,
     // and the 40-image FX pool must never saturate on decorative rings alone.

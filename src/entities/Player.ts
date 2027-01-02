@@ -523,6 +523,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
         this.updateShieldVisual();
         this.scene.fx.hitSpark(this.x, this.y, 0x7ef5ff, 6);
         this.scene.fx.pulseRing(this.x, this.y, 0x4ff3ff, 0.15, 1.7, 400, 0.7);
+        this.scene.lightRig?.flashExplosion(this.x, this.y, 1.1, 0x4ff3ff);
         this.scene.fx.popupText(this.x, this.y - 52, '护盾能量耗散', '#7ef5ff', 15);
       }
       this.shieldVisual.setPosition(this.x, this.y);

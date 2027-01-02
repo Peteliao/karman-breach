@@ -304,6 +304,11 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
     const attacks: MiniBossAttack[] = this.phaseIndex === 1 ? def.attacksPhase2 : def.attacksPhase1;
     const name = attacks[this.attackIndex % attacks.length];
     this.attackIndex += 1;
+    // v3.1: colour-matched pre-fire telegraph ring + inward embers
+    {
+      const c0 = this.corePos();
+      def.accent && this.scene.fx.telegraphCharge(c0.x, c0.y, def.accent, def.gimmick === 'matrix' ? 240 : 220);
+    }
     // 镜像幽灵战机：隔次攻击直接复制玩家最爱武器
     if (def.gimmick === 'matrix' && this.attackIndex % 2 === 1) {
       this.runMirrorWeapon();

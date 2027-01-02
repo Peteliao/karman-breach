@@ -3,6 +3,8 @@ import { DEPTH, FONT, GAME_HEIGHT, TEXT_RESOLUTION, clamp } from '../constants';
 import { ensureFxTextures } from '../core/FxTextures';
 import { quality } from '../core/Quality';
 import { audio } from './AudioManager';
+import { getStageVisual, type StageVisualIdentity } from '../config/stageVisuals';
+import { ensureStageVfxTextures } from '../core/StageVfxTextures';
 
 type Emitter = Phaser.GameObjects.Particles.ParticleEmitter;
 type AngleOp = { onChange: (value: unknown) => void } | undefined;
@@ -49,10 +51,17 @@ export class FxManager {
   private slowFactor = 1;
   /** LightRig hook: every explosion spawns a transient pooled light (set by GameScene). */
   explosionLightHook: ((x: number, y: number, scale: number, accent?: number) => void) | null = null;
+  /** v3.1 current stage visual identity (set by GameScene.loadStage). */
+  private identity: StageVisualIdentity = getStageVisual('stage1_desert');
+  /** Per-particle-texture pooled stage emitters (lazy, never per-frame allocated). */
+  private stageEmitters = new Map<string, Emitter>();
+  private telegraphEmitter!: Emitter;
+  private lastEmWave = 0;
 
   constructor(scene: Phaser.Scene) {
     this.scene = scene;
     ensureFxTextures(scene);
+    ensureStageVfxTextures(scene);
 
     const add = (key: string, cfg: Phaser.Types.GameObjects.Particles.ParticleEmitterConfig, depth: number): Emitter => {
       const e = scene.add.particles(0, 0, key, { emitting: false, ...cfg });
@@ -202,15 +211,149 @@ export class FxManager {
       maxAliveParticles: 220,
     }, DEPTH.EXPLOSION + 5);
 
+    // ---- v3.1: pooled inward-spark emitter for high-threat telegraphs ----
+    this.telegraphEmitter = add('fx_spark', {
+      speed: { min: 70, max: 130 },
+      angle: { min: 0, max: 360 },
+      lifespan: { min: 140, max: 230 },
+      scale: { start: 0.72, end: 0.08 },
+      alpha: { start: 1, end: 0 },
+      rotate: { min: 0, max: 360 },
+      blendMode: 'ADD',
+      maxAliveParticles: 90,
+    }, DEPTH.EXPLOSION + 2);
+
     this.allEmitters = [
       this.fireballEmitter, this.burstSparkEmitter, this.hitSparkEmitter,
       this.hitSparkCyanEmitter, this.missileFlameEmitter, this.arcSparkEmitter,
       this.grazeEmitter, this.smokeEmitter, this.debrisEmitter,
-      this.missileSmokeEmitter, this.damageSmokeEmitter, this.medalEmitter,
+      this.missileSmokeEmitter, this.damageSmokeEmitter, this.medalEmitter, this.telegraphEmitter,
     ];
   }
 
   private allEmitters: Emitter[] = [];
+
+  /** 关卡切换：更新当前视觉身份（只做引用赋值，零分配）。 */
+  setStageVisual(stageId: string): void {
+    this.identity = getStageVisual(stageId);
+  }
+
+  get stageIdentity(): StageVisualIdentity {
+    return this.identity;
+  }
+
+  /**
+   * 惰性创建一张按粒子贴图区分的对象池发射器：
+   * 软质碎片（红枫/气泡/金羽/烟雾）走 NORMAL，能量碎片走 ADD；
+   * 深度严格位于 DEPTH.ENEMY_BULLET (=100) 之下，不会遮挡致命敌弹。
+   */
+  private stageEmitter(texture: string): Emitter {
+    let e = this.stageEmitters.get(texture);
+    if (e) return e;
+    const soft = texture === 'pt_petal' || texture === 'pt_bubble' || texture === 'pt_feather' || texture === 'fx_smoke';
+    const heavy = texture === 'fx_debris';
+    e = this.scene.add.particles(0, 0, texture, {
+      emitting: false,
+      speed: heavy ? { min: 110, max: 340 } : { min: 50, max: 250 },
+      angle: { min: 0, max: 360 },
+      lifespan: soft ? { min: 520, max: 980 } : heavy ? { min: 420, max: 760 } : { min: 300, max: 640 },
+      scale: heavy ? { start: 0.85, end: 0.42 } : { start: 0.95, end: 0.22 },
+      alpha: { start: heavy ? 0.95 : 0.88, end: 0 },
+      rotate: { min: 0, max: 360 },
+      gravityY: soft ? 70 : heavy ? 250 : 40,
+      blendMode: soft || heavy ? 'NORMAL' : 'ADD',
+      maxAliveParticles: 140,
+    });
+    e.setDepth(DEPTH.EXPLOSION - 1);
+    this.stageEmitters.set(texture, e);
+    return e;
+  }
+
+  private explodeStage(texture: string, count: number, x: number, y: number, tint: number, scale = 1): void {
+    if (count <= 0) return;
+    const e = this.stageEmitter(texture);
+    e.setParticleTint(tint);
+    e.setParticleScale(scale, scale);
+    e.explode(count, x, y);
+  }
+
+  /** 1) 子弹命中 / 敌机受击的关卡定制火花形态（petal/bubble/crystal/ice/ember/spore/glyph/feather）。 */
+  private stageSparkBurst(x: number, y: number, count: number, scale = 1): void {
+    if (quality.tier === 'saver' && count > 1) count = 1;
+    const w = this.identity.weaponVfx;
+    this.explodeStage(w.debrisTexture === 'fx_debris' ? 'pt_spark' : w.debrisTexture, count, x, y, w.sparkColor, scale);
+  }
+
+  /** 2) 枪口焰形态扩展：按关卡 muzzleShape 追加对应纹理的少量粒子（受既有节流保护）。 */
+  private stageMuzzleExtra(x: number, y: number, angleDeg: number, scale: number): void {
+    if (quality.tier === 'saver') return;
+    const w = this.identity.weaponVfx;
+    const t = w.debrisTexture === 'fx_debris' ? 'pt_spark' : w.debrisTexture;
+    const e = this.stageEmitter(t);
+    e.setParticleTint(w.muzzleColor);
+    const count = w.muzzleShape === 'burst' ? 2 : 1;
+    e.setParticleScale(0.55 * scale, 0.55 * scale);
+    this.setEmitterDirection(e, angleDeg, w.muzzleShape === 'cross' ? 8 : 22);
+    e.explode(count, x, y);
+  }
+
+  /**
+   * 3) 高危攻击前摇：颜色匹配的收缩光环 + 向心旋转火星（T2/T3、Boss 激光/子母弹/齐射）。
+   *    只使用池化 fx 图与 telegraphEmitter，不新增任何对象。
+   */
+  telegraphCharge(x: number, y: number, color: number, ms = 280): void {
+    if (quality.tier === 'saver') {
+      this.pulseRing(x, y, color, 0.34, 0.16, Math.max(140, ms), 0.55);
+      return;
+    }
+    // shrinking warning ring
+    this.playFlash(x, y, 'fx_ring', color, 0.62, 0.14, Math.max(160, ms), 0.92, 0, DEPTH.EXPLOSION + 5);
+    this.playFlash(x, y, 'fx_ring', 0xffffff, 0.34, 0.1, Math.max(120, ms * 0.75), 0.55, 0, DEPTH.EXPLOSION + 5);
+    // inward swirling embers around the emitter
+    this.telegraphEmitter.setParticleTint(color);
+    const sparks = quality.tier === 'balanced' ? 3 : 5;
+    for (let i = 0; i < sparks; i++) {
+      const a = (i / sparks) * TAU + (x + y) * 0.01;
+      const px = x + Math.cos(a) * 24;
+      const py = y + Math.sin(a) * 24;
+      const deg = Math.atan2(-Math.sin(a), -Math.cos(a)) * 180 / Math.PI;
+      this.setEmitterDirection(this.telegraphEmitter, deg, 10);
+      this.telegraphEmitter.explode(1, px, py);
+    }
+  }
+
+  /** 4) 武器命中四段扩展（红=弹壳侧抛 / 蓝=电焊熔渣 / 紫=电磁波纹 / 导弹=焦痕冲击波）。 */
+  stageWeaponImpact(id: string, x: number, y: number, vx: number, vy: number, crit: boolean): void {
+    const w = this.identity.weaponVfx;
+    const saver = quality.tier === 'saver';
+    if (id === 'vulcan') {
+      // 橙金短曳光 + 侧抛金属弹壳微粒
+      if (!saver) {
+        this.explodeStage('pt_spark', 2, x, y, w.sparkColor, 0.5);
+        const side = vx >= 0 ? 90 : -90;
+        const e = this.stageEmitter('pt_ember');
+        e.setParticleTint(0xffc857);
+        e.setParticleScale(0.42, 0.42);
+        this.setEmitterDirection(e, 90, 40);
+        if (Math.random() < 0.5) e.explode(1, x - side * 0.1, y + 4);
+      }
+    } else if (id === 'laser') {
+      // 高频电焊熔渣喷射 + 双层光束白芯闪光
+      this.explodeStage('pt_spark', saver ? 1 : crit ? 4 : 2, x, y, 0xbff4ff, 0.55);
+      if (!saver) this.explodeStage('pt_ember', 1, x, y - 4, 0x7fe8ff, 0.5);
+    } else if (id === 'plasma' || id === 'chainArc') {
+      // 紫色电磁波纹
+      if (!saver && (crit || id === 'chainArc') && this.scene.time.now - this.lastEmWave > 150) {
+        this.lastEmWave = this.scene.time.now;
+        this.pulseRing(x, y, 0xc98cff, 0.08, 0.7, 220, 0.6);
+        this.pulseRing(x, y, 0x7fe8ff, 0.05, 0.42, 180, 0.5);
+      }
+      if (!saver) this.explodeStage('pt_crystal', 1, x, y, 0xc98cff, 0.45);
+    } else if (id === 'missile') {
+      this.pulseRing(x, y, w.explosionAccent, 0.2, 1.5, 300, 0.72);
+      this.spawnScorch(x, y + 6, 0.8);
+    }
+  }
 
   /* ---------------------------------------------------------------- */
   /*  Pooled sprite helpers                                            */
@@ -328,6 +471,7 @@ export class FxManager {
     // fx_muzzle's forward cone points up (-90° in screen space), so rotate by angleDeg + 90.
     this.playFlash(x, y, 'fx_muzzle', color, 0.34 * scale, 0.85 * scale, 55, 0.98, angleDeg + 90, DEPTH.EXPLOSION + 7);
     this.playFlash(x, y, 'fx_muzzle', 0xffffff, 0.18 * scale, 0.5 * scale, 36, 0.9, angleDeg + 90, DEPTH.EXPLOSION + 8);
+    this.stageMuzzleExtra(x, y, angleDeg, scale);
   }
 
   /**
@@ -339,6 +483,7 @@ export class FxManager {
     const emitter = warm ? this.hitSparkEmitter : this.hitSparkCyanEmitter;
     this.setEmitterDirection(emitter, deg, 45);
     emitter.explode(clamp(count, 2, 6), x, y);
+    this.stageSparkBurst(x, y, warm ? 2 : 1, 0.78);
   }
 
   /** Legacy omni hit spark for non-projectile impacts. */
@@ -365,12 +510,21 @@ export class FxManager {
   spawnExplosion(x: number, y: number, scale = 1, leaveScorch = false, accent?: number, suppressShake = false): void {
     const s = clamp(scale, 0.5, 3.4);
 
-    // ① white-hot core instant flash (~40ms)
+    // ① white-hot core instant flash (~40ms) — stage core colour
+    const coreCol = accent ?? this.identity.weaponVfx.explosionCore;
+    const accCol = accent ?? this.identity.weaponVfx.explosionAccent;
     this.playFlash(x, y, 'fx_smoke', 0xffffff, 0.28 * s, 0.72 * s, 42, 0.96, 0, DEPTH.EXPLOSION + 8);
-    this.playFlash(x, y, 'fx_muzzle', 0xfff4cc, 0.22 * s, 0.6 * s, 44, 0.85, 0, DEPTH.EXPLOSION + 8);
+    this.playFlash(x, y, 'fx_muzzle', coreCol, 0.22 * s, 0.6 * s, 44, 0.85, 0, DEPTH.EXPLOSION + 8);
 
-    // ② sharp expanding shockwave ring
-    this.pulseRing(x, y, accent ?? 0xffd27a, 0.16 * s, 1.9 * s, 220 + 110 * s, 0.88);
+    // ② sharp expanding shockwave ring — stage accent
+    this.pulseRing(x, y, accCol, 0.16 * s, 1.9 * s, 220 + 110 * s, 0.88);
+
+    // ②b stage-specific fragment cloud (petal / bubble / crystal / ice / ember / spore / glyph / feather / rock)
+    const wv = this.identity.weaponVfx;
+    const dTint = wv.debrisTints[Math.floor(Math.random() * wv.debrisTints.length)] ?? wv.explosionAccent;
+    const debrisN = Math.round(clamp((2.5 + s * 2.5) * (quality.tier === 'saver' ? 0.6 : 1), 2, 16));
+    this.explodeStage(wv.debrisTexture, debrisN, x, y, dTint, 1.05);
+    this.explodeStage('pt_spark', Math.round(clamp(2 + s * 2, 2, 8)), x, y, wv.sparkColor, 0.7);
 
     // ③ rolling fireball (ADD: white → yellow → orange → dark red)
     this.setEmitterOmni(this.fireballEmitter);
@@ -389,7 +543,7 @@ export class FxManager {
     if (leaveScorch) this.spawnScorch(x, y, s);
     if (!suppressShake) this.shakeForScale(s);
     // Transient pooled light: fire lights up the terrain relief and armour edges.
-    this.explosionLightHook?.(x, y, s, accent ?? 0);
+    this.explosionLightHook?.(x, y, s, accCol);
   }
 
   /** Backward-compatible alias. */
@@ -483,10 +637,24 @@ export class FxManager {
   }
 
   bomb(x: number, y: number): void {
-    this.spawnExplosion(x, y, 3.0, false, 0x7ef5ff);
-    this.playFlash(x, y, 'fx_ring', 0x7ef5ff, 0.3, 7.5, 760, 1, 0, DEPTH.EXPLOSION + 1);
+    const theme = this.identity.themeColor;
+    const wv = this.identity.weaponVfx;
+    this.spawnExplosion(x, y, 3.0, false, theme);
+    this.playFlash(x, y, 'fx_ring', theme, 0.3, 7.5, 760, 1, 0, DEPTH.EXPLOSION + 1);
     this.playFlash(x, y, 'fx_ring', 0xffffff, 0.15, 5.2, 620, 0.8, 0, DEPTH.EXPLOSION + 1);
     this.medalEmitter.explode(24, x, y);
+    // 满屏主题碎片风暴（枫城红枫漩涡 / 深海气泡 / 冰原冰晶 / 矩阵 0/1 数据片…）
+    const n = quality.tier === 'saver' ? 14 : quality.tier === 'balanced' ? 28 : 42;
+    const e = this.stageEmitter(wv.debrisTexture);
+    for (let k = 0; k < 3; k++) {
+      const tint = wv.debrisTints[(k + Math.floor(x + y)) % wv.debrisTints.length] ?? theme;
+      e.setParticleTint(tint);
+      e.setParticleScale(1.15, 1.15);
+      e.explode(Math.ceil(n / 3), x, y);
+    }
+    this.explodeStage('pt_spark', quality.tier === 'saver' ? 6 : 16, x, y, theme, 0.9);
+    // 炸弹白闪立即点亮地形（短促点光源）
+    this.explosionLightHook?.(x, y, 2.6, theme);
   }
 
   shipSink(x: number, y: number): void {
@@ -625,6 +793,7 @@ export class FxManager {
     }
     this.restoreTimeScales();
     for (const e of this.allEmitters) e.killAll();
+    for (const e of this.stageEmitters.values()) e.killAll();
     for (const img of this.fxImages) {
       this.scene.tweens.killTweensOf(img);
       img.setActive(false).setVisible(false).setAlpha(0);
@@ -645,6 +814,8 @@ export class FxManager {
       this.slowTimer = null;
     }
     for (const e of this.allEmitters) if (e.scene) e.destroy();
+    for (const e of this.stageEmitters.values()) if (e.scene) e.destroy();
+    this.stageEmitters.clear();
     for (const img of this.fxImages) if (img.scene) img.destroy();
     for (const t of this.popupPool) if (t.scene) t.destroy();
     for (const s of this.scorches) if (s.scene) s.destroy();

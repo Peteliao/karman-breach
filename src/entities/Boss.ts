@@ -32,6 +32,14 @@ interface HullDecal {
 
 type StreamKind = 'spiral' | 'twin' | 'cross' | 'lance' | 'sine' | 'vortex';
 
+/** High-threat attacks that pre-charge a colour-matched telegraph ring at the muzzle/core. */
+const BOSS_TELEGRAPH = new Set<string>([
+  'spiral', 'twinSpiral', 'sweepLaser', 'clusterSplit', 'homingSalvo', 'lanceVolley',
+  'flareSweep', 'inkVeil', 'refractBeams', 'prismShield', 'shardStorm', 'vortexSpiral',
+  'petalBlades', 'fanArc', 'tentacleBarrage', 'segmentWhip', 'sporeBurst', 'mirrorWeapon',
+  'heavyShells', 'broadside',
+]);
+
 interface AttackStream {
   kind: StreamKind;
   timeLeft: number;
@@ -509,6 +517,11 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     const gameOver = () => !this.active || this.state !== 'active';
     const art = s.aiDirector.artillery;
     const accent = this.config?.accent ?? 0x7ef5ff;
+    // v3.1: pre-fire telegraph — shrink ring + inward embers in the attack's own colour.
+    if (BOSS_TELEGRAPH.has(name)) {
+      const c0 = this.corePos();
+      s.fx.telegraphCharge(c0.x, c0.y, accent, 260);
+    }
     switch (name) {
       case 'aimed3': {
         const m0 = this.muzzlePos(0);
