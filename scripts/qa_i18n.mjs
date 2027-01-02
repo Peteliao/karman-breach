@@ -98,7 +98,7 @@ async function main() {
       await sleep(500);
       await p.evaluate(() => window.__karmanGame.scene.getScene('TitleScene').openSettings());
       await sleep(300);
-      await p.locator('#kb-layer-title-settings [data-lang="es"]').click();
+      await p.selectOption('#kb-layer-title-settings .kb-lang-select', 'es');
       await sleep(700);
       await waitTitle(p);
       const r = await p.evaluate(() => ({
@@ -108,6 +108,111 @@ async function main() {
         text: [...document.querySelectorAll('#kb-hd-text .kb-hd-text')].filter((n) => n.style.display !== 'none').map((n) => n.textContent).join(' '),
       }));
       check('title settings switch → es persists & rerenders live', r.lang === 'es' && r.stored === 'es' && /Campaña/.test(r.text) && !/战役/.test(r.text), JSON.stringify({ lang: r.lang, stored: r.stored }));
+      await ctx.close();
+    }
+
+    /* ---------------- site ↔ game shared locale & dropdowns ---------------- */
+    console.log('\n--- site ↔ game sync ---');
+    {
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      const p = await ctx.newPage();
+      p.on('pageerror', (e) => errors.push(`site sync pageerror: ${e.message}`));
+      p.on('console', (m) => { if (m.type() === 'error' && !/glBlit|GPU stall|GL Driver|WebGL: INVALID/i.test(m.text())) errors.push(`site sync console:${m.text()}`); });
+      await p.addInitScript(() => {
+        Object.defineProperty(navigator, 'languages', { get: () => ['zh-CN'] });
+        Object.defineProperty(navigator, 'language', { get: () => 'zh-CN' });
+      });
+      await p.goto(`${base}`, { waitUntil: 'domcontentloaded' });
+      await sleep(900);
+      const siteSel = await p.evaluate(() => {
+        const s = document.getElementById('site-lang-select');
+        return s ? { options: [...s.options].map((o) => o.value), value: s.value, tag: s.tagName } : null;
+      });
+      check('site language picker is a dropdown with 6 locales', !!siteSel && siteSel.tag === 'SELECT' && siteSel.options.length === 6, JSON.stringify(siteSel));
+
+      await p.selectOption('#site-lang-select', 'es');
+      await sleep(300);
+      const siteEs = await p.evaluate(() => {
+        const root = document.getElementById('site-root');
+        const clone = root.cloneNode(true);
+        clone.querySelectorAll('select').forEach((n) => n.remove());
+        const text = clone.innerText;
+        const over = [...root.querySelectorAll('.site-nav, .hero, .title-main, .hero-desc, .feature-grid, .controls-grid')].some((el) => { const r = el.getBoundingClientRect(); return r.right > innerWidth + 1 || r.left < -1; });
+        return {
+          lang: document.documentElement.lang,
+          stored: localStorage.getItem('karman-lang-v1'),
+          title: document.title,
+          desc: document.querySelector('.hero-desc')?.textContent || '',
+          play: document.querySelector('#hero-play span')?.textContent || '',
+          han: (text.match(/[\u4e00-\u9fff]+/g) || []),
+          over,
+          scrollW: document.documentElement.scrollWidth,
+          innerW: innerWidth,
+        };
+      });
+      check('site switch → es translates landing copy', siteEs.lang === 'es' && siteEs.stored === 'es' && /shooter vertical|Partidas/.test(siteEs.desc) && /Entrar al juego/.test(siteEs.play), JSON.stringify({ lang: siteEs.lang, play: siteEs.play }));
+      check('site es has no untranslated Chinese & no horizontal overflow', siteEs.han.length === 0 && !siteEs.over && siteEs.scrollW <= siteEs.innerW + 1, `${siteEs.han.slice(0, 4).join(',')} sw=${siteEs.scrollW}/${siteEs.innerW}`);
+      check('site es updates document.title', /Karman Breach/.test(siteEs.title) && /Sitio oficial/.test(siteEs.title), siteEs.title);
+
+      // enter game from the site → uses es
+      await p.locator('[data-play]').first().click();
+      await waitTitle(p);
+      await sleep(1300);
+      const titleEs = await p.evaluate(() => [...document.querySelectorAll('#kb-hd-text .kb-hd-text')].filter((n) => n.style.display !== 'none').map((n) => n.textContent).join(' '));
+      check('enter game from site inherits es locale', /Campaña/.test(titleEs) && !/战役|荒漠/.test(titleEs), titleEs.slice(0, 80));
+
+      // leave game → switch to ja on the site → re-enter → title rebuilds in ja
+      await p.locator('#site-back').click();
+      await sleep(600);
+      await p.selectOption('#site-lang-select', 'ja');
+      await sleep(350);
+      const siteJa = await p.evaluate(() => document.querySelector('#hero-play span')?.textContent || '');
+      check('site switch after leaving game → ja', /ゲーム開始/.test(siteJa), siteJa);
+      await p.locator('[data-play]').first().click();
+      await sleep(1500);
+      const titleJaRes = await p.evaluate(() => ({
+        lang: document.documentElement.lang,
+        text: [...document.querySelectorAll('#kb-hd-text .kb-hd-text')].filter((n) => n.style.display !== 'none').map((n) => n.textContent).join(' '),
+      }));
+      const titleJa = titleJaRes.text;
+      check('re-enter game after site switch → title rebuilt in ja', /キャンペーン|カーマン/.test(titleJa) && !/Campaña/.test(titleJa) && titleJaRes.lang === 'ja', titleJa.slice(0, 80));
+
+      // title settings dropdown present
+      await p.evaluate(() => window.__karmanGame.scene.getScene('TitleScene').openSettings());
+      await sleep(300);
+      const setSel = await p.evaluate(() => {
+        const s = document.querySelector('#kb-layer-title-settings .kb-lang-select');
+        return s ? { tag: s.tagName, value: s.value, options: s.options.length } : null;
+      });
+      check('title settings uses language dropdown', !!setSel && setSel.tag === 'SELECT' && setSel.value === 'ja' && setSel.options === 6, JSON.stringify(setSel));
+      await p.screenshot({ path: path.join(OUT, 'm-settings-dropdown.png') });
+
+      // battle pause dropdown → live switch to ko
+      await p.evaluate(() => window.__karmanGame.scene.getScene('TitleScene').startGame('campaign', 0));
+      await p.waitForFunction(() => !!document.getElementById('kb-hp'), null, { timeout: 10000 }).catch(() => {});
+      await sleep(1000);
+      await p.keyboard.press('Space');
+      await p.waitForFunction(() => !!window.__karmanGame && window.__karmanGame.scene.isActive('GameScene') && window.__karmanGame.scene.isActive('HUDScene'), null, { timeout: 40000 });
+      await p.evaluate(() => window.__karmanGame.scene.getScene('GameScene').player.grantInvincible(0, 600000));
+      await sleep(1000);
+      await p.keyboard.press('p');
+      await sleep(500);
+      const pauseSel = await p.evaluate(() => {
+        const n = document.getElementById('kb-layer-pause');
+        const s = n?.querySelector('.kb-lang-select');
+        return n && s ? { tag: s.tagName, value: s.value, options: s.options.length } : null;
+      });
+      check('pause menu uses language dropdown', !!pauseSel && pauseSel.tag === 'SELECT' && pauseSel.options === 6, JSON.stringify(pauseSel));
+      await p.selectOption('#kb-layer-pause .kb-lang-select', 'ko');
+      await sleep(650);
+      const pauseKo = await p.evaluate(() => ({
+        lang: document.documentElement.lang,
+        stored: localStorage.getItem('karman-lang-v1'),
+        value: document.querySelector('#kb-layer-pause .kb-lang-select')?.value,
+        text: document.getElementById('kb-layer-pause')?.innerText || '',
+      }));
+      check('pause dropdown switch → ko live rerender', pauseKo.lang === 'ko' && pauseKo.stored === 'ko' && pauseKo.value === 'ko' && /일시정지|계속/.test(pauseKo.text), JSON.stringify({ lang: pauseKo.lang, value: pauseKo.value }));
+      await p.screenshot({ path: path.join(OUT, 'm-pause-dropdown-ko.png') });
       await ctx.close();
     }
 

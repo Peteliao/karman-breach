@@ -1,3 +1,5 @@
+import type { MessageKey } from '../i18n/types';
+
 /**
  * 官网与社交分享配置
  * ------------------------------------------------------------------
@@ -50,48 +52,31 @@ export const SHARE_PLATFORMS: readonly SharePlatform[] = [
   { id: 'copy', name: '复制链接', glyph: '🔗', accent: '#4ff3ff', hint: '复制带图分享链接', kind: 'copy' },
 ] as const;
 
-export const FEATURES = [
-  {
-    no: '01',
-    title: '长局多幕，拒绝短关',
-    desc: '15 / 20 / 25 分钟与无限延战四种目标时长，3 分钟一幕，侦察 → 混战 → 精英暴走 → 中 Boss 层层推进，检查点支持阵亡续战。',
-    accent: 'cyan',
-  },
-  {
-    no: '02',
-    title: '动态 AI 导演',
-    desc: '实时统计你的走位、受击与火力，收紧或放松弹幕密度，配合保底与配额机制，让每一次突围都惊险却公平。',
-    accent: 'violet',
-  },
-  {
-    no: '03',
-    title: 'AI 副驾 / 主动托管',
-    desc: '势场避弹副驾替你挡刀、协同开火；AI AUTO 芯片可在关键时刻接管 6~12 秒，手动操作随时夺回控制权。',
-    accent: 'pink',
-  },
-  {
-    no: '04',
-    title: '18 张强化 + 机体觉醒',
-    desc: '每幕三选一构筑火力流派，满级后解锁 MK-I ~ MK-III 觉醒形态，金色弹道与叠加特效一路升级。',
-    accent: 'amber',
-  },
-  {
-    no: '05',
-    title: '桌面与触屏双端适配',
-    desc: '竖屏 540×960 自适应，键盘、鼠标与单指拖拽均可游玩；移动端配 BOMB / AI AUTO 快捷按钮。',
-    accent: 'green',
-  },
-  {
-    no: '06',
-    title: 'PWA 离线可玩',
-    desc: '首次打开自动缓存游戏资源，断网也能起飞；新版本仅在你确认后更新，绝不打断战斗。',
-    accent: 'blue',
-  },
+export interface SiteFeature {
+  /** Display index shown as "01 // FEATURE". */
+  no: string;
+  titleKey: MessageKey;
+  descKey: MessageKey;
+  accent: string;
+}
+
+export const FEATURES: readonly SiteFeature[] = [
+  { no: '01', titleKey: 'site.feat.f1.title', descKey: 'site.feat.f1.desc', accent: 'cyan' },
+  { no: '02', titleKey: 'site.feat.f2.title', descKey: 'site.feat.f2.desc', accent: 'violet' },
+  { no: '03', titleKey: 'site.feat.f3.title', descKey: 'site.feat.f3.desc', accent: 'pink' },
+  { no: '04', titleKey: 'site.feat.f4.title', descKey: 'site.feat.f4.desc', accent: 'amber' },
+  { no: '05', titleKey: 'site.feat.f5.title', descKey: 'site.feat.f5.desc', accent: 'green' },
+  { no: '06', titleKey: 'site.feat.f6.title', descKey: 'site.feat.f6.desc', accent: 'blue' },
 ] as const;
 
-export const STATS = [
-  { value: '9', label: '深渊关卡' },
-  { value: '18', label: '强化卡牌' },
-  { value: '15+', label: '分钟长局' },
-  { value: '0', label: '广告 / 内购' },
+export interface SiteStat {
+  value: string;
+  labelKey: MessageKey;
+}
+
+export const STATS: readonly SiteStat[] = [
+  { value: '9', labelKey: 'site.stat.s1' },
+  { value: '18', labelKey: 'site.stat.s2' },
+  { value: '15+', labelKey: 'site.stat.s3' },
+  { value: '0', labelKey: 'site.stat.s4' },
 ] as const;

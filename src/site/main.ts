@@ -3,7 +3,17 @@ import { setupPwa } from '../pwa';
 import { FEATURES, SITE_CONFIG, STATS } from './config';
 import { getAttribution, track } from './analytics';
 import { syncDisplayModeClass } from '../utils/displayMode';
-import { bootstrapI18n, setLocale, getLocale, onLocaleChange, t, LOCALES, LOCALE_NAMES, type Locale } from '../i18n';
+import {
+  bootstrapI18n,
+  setLocale,
+  getLocale,
+  onLocaleChange,
+  t,
+  LOCALES,
+  LOCALE_NAMES,
+  type Locale,
+  type MessageKey,
+} from '../i18n';
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
@@ -33,19 +43,38 @@ const ACCENT_MAP: Record<string, string> = {
 
 function renderStaticSections(): void {
   $('#stats-grid').innerHTML = STATS.map(
-    (s) => `<div class="stat"><strong>${escapeHtml(s.value)}</strong><span>${escapeHtml(s.label)}</span></div>`,
+    (s) => `<div class="stat"><strong>${escapeHtml(s.value)}</strong><span>${escapeHtml(t(s.labelKey))}</span></div>`,
   ).join('');
 
   $('#feature-grid').innerHTML = FEATURES.map(
     (f) => `<article class="feature-card" style="--card-accent:${ACCENT_MAP[f.accent] || '#4ff3ff'}">
       <div class="feature-no">${escapeHtml(f.no)} // FEATURE</div>
-      <h3>${escapeHtml(f.title)}</h3>
-      <p>${escapeHtml(f.desc)}</p>
+      <h3>${escapeHtml(t(f.titleKey))}</h3>
+      <p>${escapeHtml(t(f.descKey))}</p>
     </article>`,
   ).join('');
 
   const repo = $('#footer-repo') as HTMLAnchorElement;
   repo.href = SITE_CONFIG.repoUrl;
+}
+
+/** Translates every `[data-i18n]` / `[data-i18n-aria]` node plus page metadata. */
+function applySiteI18n(): void {
+  document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
+    const key = el.dataset.i18n as MessageKey | undefined;
+    if (key) el.textContent = t(key);
+  });
+  document.querySelectorAll<HTMLElement>('[data-i18n-aria]').forEach((el) => {
+    const key = el.dataset.i18nAria as MessageKey | undefined;
+    if (key) el.setAttribute('aria-label', t(key));
+  });
+  const desc = document.querySelector<HTMLMetaElement>('meta[name="description"]');
+  if (desc) desc.content = t('site.metaDesc');
+  const ogTitle = document.querySelector<HTMLMetaElement>('meta[property="og:title"]');
+  if (ogTitle) ogTitle.content = t('site.metaTitle');
+  const twTitle = document.querySelector<HTMLMetaElement>('meta[name="twitter:title"]');
+  if (twTitle) twTitle.content = t('site.metaTitle');
+  if (!inGame) document.title = t('site.metaTitle');
 }
 
 /* ------------------------------------------------------------------ */
@@ -69,6 +98,7 @@ async function enterGame(pushHistory = true): Promise<void> {
   document.body.classList.remove('kb-site');
   document.body.classList.add('kb-game');
   document.documentElement.classList.add('kb-game');
+  document.title = t('meta.title');
   // Sync the standalone class again right before boot (display-mode may have
   // changed while the user sat on the landing page).
   syncDisplayModeClass();
@@ -98,6 +128,7 @@ function leaveGame(pushHistory = true): void {
   document.body.classList.remove('kb-game');
   document.body.classList.add('kb-site');
   document.documentElement.classList.remove('kb-game');
+  document.title = t('site.metaTitle');
   track('back_to_site');
 
   if (pushHistory) {
@@ -141,23 +172,27 @@ function applyStaticDomLocale(): void {
 function renderSiteLanguagePicker(): void {
   const host = document.getElementById('site-lang');
   if (!host) return;
-  host.innerHTML = LOCALES.map(
-    (loc) => `<button type="button" class="site-lang-btn${loc === getLocale() ? ' is-active' : ''}" data-site-lang="${loc}" lang="${loc}">${LOCALE_NAMES[loc]}</button>`,
+  const current = getLocale();
+  const options = LOCALES.map(
+    (loc) => `<option value="${loc}" lang="${loc}"${loc === current ? ' selected' : ''}>${escapeHtml(LOCALE_NAMES[loc])}</option>`,
   ).join('');
-  host.querySelectorAll<HTMLElement>('[data-site-lang]').forEach((btn) => {
-    btn.addEventListener('click', (event) => {
-      event.stopPropagation();
-      setLocale(btn.dataset.siteLang as Locale);
-    });
+  host.innerHTML = `<span class="site-lang-wrap"><select id="site-lang-select" class="site-lang-select" aria-label="${escapeHtml(t('site.langAria'))}">${options}</select></span>`;
+  const select = host.querySelector<HTMLSelectElement>('select');
+  select?.addEventListener('change', () => {
+    const next = select.value as Locale;
+    if (next !== getLocale()) setLocale(next);
   });
 }
 
 function main(): void {
   bootstrapI18n();
   syncDisplayModeClass();
+  applySiteI18n();
   renderSiteLanguagePicker();
   onLocaleChange(() => {
     applyStaticDomLocale();
+    applySiteI18n();
+    renderStaticSections();
     renderSiteLanguagePicker();
     syncDisplayModeClass();
   });

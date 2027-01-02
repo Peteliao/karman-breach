@@ -205,18 +205,18 @@ function fmtMMSS(ms: number): string {
 }
 
 function languageRow(current: Locale): string {
-  const pills = LOCALES.map(
-    (loc) => `<button type="button" class="kb-lang-pill${loc === current ? ' is-active' : ''}" data-lang="${loc}">${escHtml(LOCALE_NAMES[loc])}</button>`,
+  const options = LOCALES.map(
+    (loc) => `<option value="${loc}" lang="${loc}"${loc === current ? ' selected' : ''}>${escHtml(LOCALE_NAMES[loc])}</option>`,
   ).join('');
-  return `<div class="kb-lang-row" role="group" aria-label="${escHtml(t('common.language'))}">${pills}</div>`;
+  return `<span class="kb-lang-wrap"><select class="kb-lang-select" data-lang-select aria-label="${escHtml(t('common.language'))}">${options}</select></span>`;
 }
 
 function bindLanguageButtons(scope: HTMLElement): void {
-  for (const loc of LOCALES) {
-    bindAction(scope, `[data-lang="${loc}"]`, () => {
-      if (getLocale() !== loc) setLocale(loc);
-    });
-  }
+  const select = scope.querySelector<HTMLSelectElement>('[data-lang-select]');
+  select?.addEventListener('change', () => {
+    const loc = select.value as Locale;
+    if (getLocale() !== loc) setLocale(loc);
+  });
 }
 
 function modeDisplay(mode: ResultData['mode']): string {

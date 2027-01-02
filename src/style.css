@@ -2168,34 +2168,53 @@ html[lang="ko"] .kb-hp {
 .kb-lang-section {
   flex-wrap: wrap;
 }
-.kb-lang-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+.kb-lang-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
   flex: 1 1 auto;
+  min-width: 0;
 }
-.kb-lang-pill {
-  flex: 1 1 calc(33.333% - 6px);
-  min-height: 30px;
-  padding: 4px 6px;
-  border-radius: 9px;
+.kb-lang-wrap::after {
+  content: '';
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid #9fb6d2;
+  border-bottom: 1.5px solid #9fb6d2;
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+.kb-lang-select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 32px 6px 12px;
+  border-radius: 10px;
   border: 1px solid rgba(79, 136, 196, 0.45);
   background: rgba(13, 28, 51, 0.9);
-  color: #9fb6d2;
+  color: #d8ecff;
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1.2;
   cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.kb-lang-pill.is-active {
-  color: #041120;
-  background: #5fe8ff;
+.kb-lang-select:hover,
+.kb-lang-select:focus-visible {
   border-color: #5fe8ff;
-  box-shadow: 0 0 12px rgba(95, 232, 255, 0.45);
+  color: #ffffff;
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(95, 232, 255, 0.18);
+}
+.kb-lang-select option {
+  background: #071226;
+  color: #d8ecff;
 }
 
 /* Long EN / ES copy: wrap inside buttons, pills and stat cards instead of clipping */

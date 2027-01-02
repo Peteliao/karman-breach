@@ -19,7 +19,7 @@ import { hdTextMirror } from '../ui/hdText';
 import { quality } from '../core/Quality';
 import { releaseWakeLock, requestWakeLock } from '../utils/wakeLock';
 import { isStandaloneDisplay } from '../utils/displayMode';
-import { getLocale, onLocaleChange, t } from '../i18n';
+import { getLocale, onLocaleChange, t, type Locale } from '../i18n';
 import { WEAPONS, MAX_WEAPON_LEVEL } from '../config/weapons';
 import type { GameScene } from './GameScene';
 import type {
@@ -166,6 +166,8 @@ export class HUDScene extends Phaser.Scene {
   private pauseAuto = false;
   private offLocale: (() => void) | null = null;
   private lastResultData: ResultData | null = null;
+  /** Locale the HUD / overlays were last rendered with. */
+  private appliedLocale: Locale = getLocale();
 
   private lootStatusText!: Phaser.GameObjects.Text;
   private lootStatusBars!: Phaser.GameObjects.Graphics;
@@ -215,7 +217,9 @@ export class HUDScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
     // Task #2: keep HUD blocks glued to the safe areas when the viewport changes.
     this.game.events.on(VIEW_RESIZE_EVENT, this.onViewResize, this);
+    this.appliedLocale = getLocale();
     this.offLocale = onLocaleChange(() => this.onLocaleChanged());
+    this.events.on(Phaser.Scenes.Events.RESUME, this.onSceneResume, this);
 
     // Crisp vector DOM mirror for HUD text, banners, toasts and popups.
     hdTextMirror.mount(this);
@@ -1699,9 +1703,15 @@ export class HUDScene extends Phaser.Scene {
     return mode === 'campaign' ? t('mode.campaign') : mode === 'bossRush' ? t('title.bossRush') : t('mode.endless');
   }
 
+  /** Returning from the landing site after a language switch there. */
+  private onSceneResume(): void {
+    if (this.appliedLocale !== getLocale()) this.onLocaleChanged();
+  }
+
   /** Locale switched at runtime: re-render open dialogs and refresh HUD texts. */
   private onLocaleChanged(): void {
     if (!this.scene || !this.scene.isActive()) return;
+    this.appliedLocale = getLocale();
     if (this.pauseShown) {
       domUi.hidePause();
       this.renderPauseDom(this.pauseAuto);
@@ -1763,6 +1773,7 @@ export class HUDScene extends Phaser.Scene {
   private handleShutdown(): void {
     this.offLocale?.();
     this.offLocale = null;
+    this.events.off(Phaser.Scenes.Events.RESUME, this.onSceneResume, this);
     this.closeModal();
     this.hidePauseOverlay(false);
     domUi.hideAll();

@@ -13,6 +13,13 @@
 
 **在线试玩地址：** <https://peteliao.github.io/karman-breach/> · **开源协议：** [GNU GPL-3.0](LICENSE) · **运行平台：** 桌面浏览器、iOS、Android
 
+> **v3.6.1 · 官网多语言生效 + 语言下拉菜单 + 进出游戏语言联动**
+>
+> - **官网落地页完整本地化**：6 种语言各新增 68 个 `site.*` key（导航 / Hero / 特色卡 / 操作说明 / 页脚 / meta 描述），`index.html` 41 处 `data-i18n` 标记；`site/config.ts` 特性与数据改为 key 驱动，`site/main.ts` 切语言时即时重绘文案、`document.title` 与 meta；修正拉丁长标题分词与移动端头部溢出。
+> - **官网 ↔ 游戏语言联动**：`TitleScene` / `HUDScene` 记录已渲染语言并在 Phaser `RESUME` 时检测差异，退出游戏回官网切换语言后重新进入游戏时，标题页 / 弹层自动重建为新语言，不再停留在旧语言。
+> - **语言选择器改为下拉菜单**：官网导航、标题设置「设置 · 说明」弹窗、战斗暂停页三处统一使用深色原生 `<select>`（`#site-lang-select` / `.kb-lang-select`），PC 与移动端排版整洁。
+> - 校验：`npm run qa:i18n` 扩展至 116/116 通过（新增官网 6 语切换、`es` 无残留中文、官网选语言进游戏继承、退出后改语言重进标题页重建、三处下拉实时切换），`npm run qa:site` 15/15，`tsc` / `npm run build` 通过，预缓存 3825.15 KiB。
+
 > **v3.6.0 · 六语言 i18n 上线：简体 / 繁體 / 日本語 / 한국어 / English / Español**
 >
 > - **零依赖轻量架构**：新增 `src/i18n/`（`types.ts` + `locales/{zh-CN,zh-TW,ja,ko,en,es}.ts` + `index.ts`），以 `zh-CN` 为基准 Schema，其余 5 语均 `satisfies MessageCatalog`，缺任何 key 直接编译报错；共 461 个 key，零第三方依赖，PWA 预缓存保持 < 5 MiB。

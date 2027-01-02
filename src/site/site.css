@@ -266,6 +266,22 @@ body.kb-site {
   letter-spacing: 2px;
   text-shadow: 0 8px 40px rgba(0, 0, 0, 0.6);
 }
+.title-main > span {
+  display: inline-block;
+}
+/* Latin titles read as two words ("KARMAN BREACH"); CJK stays joined. */
+html[lang="en"] .title-main > span:first-child,
+html[lang="es"] .title-main > span:first-child {
+  margin-right: 0.22em;
+}
+.title-main > span {
+  display: inline-block;
+}
+/* Latin titles read as two words ("KARMAN BREACH"); CJK stays joined. */
+html[lang="en"] .title-main > span:first-child,
+html[lang="es"] .title-main > span:first-child {
+  margin-right: 0.22em;
+}
 .title-main .accent {
   color: var(--site-cyan);
   text-shadow: 0 0 34px rgba(79, 243, 255, 0.45);
@@ -784,70 +800,180 @@ kbd, .touch-pill {
   body.kb-site { scroll-behavior: auto; }
 }
 
-/* Shared site + game language switcher */
+/* Site language dropdown (compact native select, dark themed) */
 .site-lang {
   display: flex;
   align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
+  gap: 8px;
+  flex: 0 0 auto;
 }
-.site-lang-btn {
+.site-lang-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.site-lang-wrap::after {
+  content: '';
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid #9fb6d2;
+  border-bottom: 1.5px solid #9fb6d2;
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+.site-lang-select {
   appearance: none;
-  border: 1px solid rgba(95, 232, 255, 0.22);
-  background: rgba(9, 18, 36, 0.72);
-  color: #9fb6d2;
-  border-radius: 999px;
-  padding: 4px 8px;
+  -webkit-appearance: none;
+  border: 1px solid rgba(95, 232, 255, 0.26);
+  background: rgba(9, 18, 36, 0.78);
+  color: #d8ecff;
+  border-radius: 10px;
+  padding: 7px 28px 7px 12px;
   font: inherit;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1.2;
   cursor: pointer;
+  max-width: 144px;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
-.site-lang-btn.is-active {
-  color: #041120;
-  background: #5fe8ff;
+.site-lang-select:hover,
+.site-lang-select:focus-visible {
   border-color: #5fe8ff;
+  color: #ffffff;
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(95, 232, 255, 0.18);
 }
-@media (max-width: 760px) {
-  .site-lang {
-    order: 9;
-    justify-content: center;
-    width: 100%;
+.site-lang-select option {
+  background: #071226;
+  color: #d8ecff;
+}
+@media (max-width: 680px) {
+  .site-lang-select {
+    max-width: 110px;
+    padding: 6px 24px 6px 10px;
+    font-size: 11px;
   }
 }
 
-/* Shared site + game language switcher */
-.site-lang {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
+/* Mobile header + localized hero title fit (long EN / ES / JA brand + labels) */
+@media (max-width: 680px) {
+  .site-nav {
+    gap: 8px;
+    padding: 0 10px;
+  }
+  .brand {
+    gap: 7px;
+    min-width: 0;
+    flex-shrink: 1;
+  }
+  .brand-mark {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    flex: 0 0 auto;
+  }
+  .brand-mark svg {
+    width: 17px;
+    height: 17px;
+  }
+  .brand-text {
+    min-width: 0;
+  }
+  .brand-text strong {
+    font-size: 12px;
+    letter-spacing: 0.4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  html[lang="ja"] .brand-text strong {
+    font-size: 11px;
+  }
+  .brand-text small {
+    display: none;
+  }
+  .site-lang-select {
+    max-width: 92px;
+    padding: 6px 20px 6px 8px;
+    font-size: 10.5px;
+  }
+  .site-lang-wrap::after {
+    right: 7px;
+    width: 5px;
+    height: 5px;
+  }
+  .nav-play {
+    padding: 6px 9px;
+    font-size: 11.5px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .title-main {
+    font-size: clamp(28px, 9.2vw, 54px);
+    letter-spacing: 1px;
+  }
 }
-.site-lang-btn {
-  appearance: none;
-  border: 1px solid rgba(95, 232, 255, 0.22);
-  background: rgba(9, 18, 36, 0.72);
-  color: #9fb6d2;
-  border-radius: 999px;
-  padding: 4px 8px;
-  font: inherit;
-  font-size: 10.5px;
-  font-weight: 700;
-  line-height: 1.2;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.site-lang-btn.is-active {
-  color: #041120;
-  background: #5fe8ff;
-  border-color: #5fe8ff;
-}
-@media (max-width: 760px) {
-  .site-lang {
-    order: 9;
-    justify-content: center;
-    width: 100%;
+
+/* Mobile header + localized hero title fit (long EN / ES / JA brand + labels) */
+@media (max-width: 680px) {
+  .site-nav {
+    gap: 8px;
+    padding: 0 10px;
+  }
+  .brand {
+    gap: 7px;
+    min-width: 0;
+    flex-shrink: 1;
+  }
+  .brand-mark {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    flex: 0 0 auto;
+  }
+  .brand-mark svg {
+    width: 17px;
+    height: 17px;
+  }
+  .brand-text {
+    min-width: 0;
+  }
+  .brand-text strong {
+    font-size: 12px;
+    letter-spacing: 0.4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  html[lang="ja"] .brand-text strong {
+    font-size: 11px;
+  }
+  .brand-text small {
+    display: none;
+  }
+  .site-lang-select {
+    max-width: 92px;
+    padding: 6px 20px 6px 8px;
+    font-size: 10.5px;
+  }
+  .site-lang-wrap::after {
+    right: 7px;
+    width: 5px;
+    height: 5px;
+  }
+  .nav-play {
+    padding: 6px 9px;
+    font-size: 11.5px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .title-main {
+    font-size: clamp(28px, 9.2vw, 54px);
+    letter-spacing: 1px;
   }
 }

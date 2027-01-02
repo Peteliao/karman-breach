@@ -14,7 +14,7 @@ import {
 } from '../constants';
 import { ALL_STAGES, CAMPAIGN_STAGES } from '../config/stages';
 import { getStageVisual } from '../config/stageVisuals';
-import { onLocaleChange, t } from '../i18n';
+import { getLocale, onLocaleChange, t, type Locale } from '../i18n';
 import { ensureTitleTextures } from '../core/BackgroundArt';
 import { HdAssetLoader } from '../core/HdAssetLoader';
 import { quality, type QualityTier } from '../core/Quality';
@@ -115,13 +115,27 @@ export class TitleScene extends Phaser.Scene {
   private vignette: Phaser.GameObjects.Image | null = null;
   private stageModalOpen = false;
   private settingsOpen = false;
+  /** Locale the currently built title screen was rendered with. */
+  private appliedLocale: Locale = getLocale();
 
   constructor() {
     super({ key: 'TitleScene' });
   }
 
+  /** Tears down overlays and rebuilds the whole title in the current locale. */
+  private rebuildForLocale(): void {
+    this.appliedLocale = getLocale();
+    this.settingsOpen = false;
+    this.stageModalOpen = false;
+    domUi.hideStageSelect();
+    domUi.hideTitleSettings();
+    this.closeConfirm();
+    this.scene.restart();
+  }
+
   create(): void {
     ensureTitleTextures(this);
+    this.appliedLocale = getLocale();
     this.starting = false;
     this.confirmOpen = false;
     this.confirmContainer = null;
@@ -421,18 +435,19 @@ export class TitleScene extends Phaser.Scene {
     /* ---- keep full-screen layers glued to the live viewport ---- */
     this.game.events.on(VIEW_RESIZE_EVENT, this.onViewResize, this);
     const offLocale = onLocaleChange(() => {
-      if (!this.scene.isActive()) return;
-      // Rebuild the whole title screen in the new language; remembered stage /
-      // preset survive the restart and overlays are closed before restarting.
-      this.settingsOpen = false;
-      this.stageModalOpen = false;
-      domUi.hideStageSelect();
-      domUi.hideTitleSettings();
-      this.closeConfirm();
-      this.scene.restart();
+      // Suspended on the landing site: the RESUME handler catches up instead.
+      if (!this.scene.isActive() || this.appliedLocale === getLocale()) return;
+      this.rebuildForLocale();
     });
+    // Returning from the landing page after switching language there: rebuild
+    // the title screen so it never shows the previous language.
+    const onResume = () => {
+      if (this.appliedLocale !== getLocale()) this.rebuildForLocale();
+    };
+    this.events.on(Phaser.Scenes.Events.RESUME, onResume);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       offLocale();
+      this.events.off(Phaser.Scenes.Events.RESUME, onResume);
       this.game.events.off(VIEW_RESIZE_EVENT, this.onViewResize, this);
       domUi.hideStageSelect();
       domUi.hideTitleSettings();
