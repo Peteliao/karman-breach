@@ -39,6 +39,11 @@ import type { GameStartData } from './GameScene';
 import { hdTextMirror } from '../ui/hdText';
 import { shortStageNameByIndex as shortStageName } from '../config/stageShortNames';
 import * as domUi from '../ui/domOverlay';
+import {
+  dismissHealthyPlaySplash,
+  isHealthySplashSkippedToday,
+  showHealthyPlaySplash,
+} from '../ui/HealthyPlaySplash';
 
 function stageAccentCss(index: number): string {
   const id = CAMPAIGN_STAGES[index].theme.id;
@@ -400,6 +405,7 @@ export class TitleScene extends Phaser.Scene {
       this.game.events.off(VIEW_RESIZE_EVENT, this.onViewResize, this);
       domUi.hideStageSelect();
       domUi.hideTitleSettings();
+      dismissHealthyPlaySplash();
       hdTextMirror.setExclusiveRoot(null);
     });
 
@@ -437,7 +443,7 @@ export class TitleScene extends Phaser.Scene {
   }
 
   private refreshMute(muted: boolean): void {
-    if (!this.muteText) return;
+    if (!this.muteText?.scene || !this.muteSlash?.scene) return;
     this.muteText.setColor(muted ? '#74879f' : '#dff4ff');
     this.muteSlash.clear();
     if (muted) {
@@ -551,14 +557,11 @@ export class TitleScene extends Phaser.Scene {
     this.starting = true;
     if (!auto) audio.unlock();
     audio.playSfx('click');
-    this.cameras.main.fadeOut(220, 3, 5, 15);
-    this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
-      this.scene.start('GameScene', {
-        mode: cp.mode,
-        startStageIndex: cp.orderPos,
-        resumeCheckpoint: true,
-      } satisfies GameStartData);
-    });
+    this.gateThenEnter({
+      mode: cp.mode,
+      startStageIndex: cp.orderPos,
+      resumeCheckpoint: true,
+    } satisfies GameStartData, auto);
   }
 
   private showOverwriteConfirm(cp: CheckpointData): void {
@@ -834,8 +837,12 @@ export class TitleScene extends Phaser.Scene {
     const idx = clamp(this.selectedStage, 0, CAMPAIGN_STAGES.length - 1);
     const stage = CAMPAIGN_STAGES[idx];
     const shortName = shortStageName(idx);
-    this.selectorText?.setText(`STAGE ${stage.theme.stageNumber} · ${shortName}`);
-    this.selectorHint?.setText(`${idx + 1} / ${CAMPAIGN_STAGES.length}`);
+    // Scene-guards: on the 2nd+ TitleScene boot these fields still hold the
+    // previous boot's destroyed Texts until their builders run (buildCampaignCard
+    // fires before buildStageSelectButton), and setText on a destroyed canvas
+    // throws `drawImage of null` mid-create.
+    if (this.selectorText?.scene) this.selectorText.setText(`STAGE ${stage.theme.stageNumber} · ${shortName}`);
+    if (this.selectorHint?.scene) this.selectorHint.setText(`${idx + 1} / ${CAMPAIGN_STAGES.length}`);
     if (this.campaignStageNo?.scene) this.campaignStageNo.setText(stage.theme.stageNumber).setColor(stageAccentCss(idx));
     if (this.campaignStageName?.scene) this.campaignStageName.setText(shortName);
   }
@@ -999,13 +1006,47 @@ export class TitleScene extends Phaser.Scene {
     this.starting = true;
     if (!auto) audio.unlock();
     audio.playSfx('click');
+    this.gateThenEnter({
+      mode,
+      startStageIndex,
+      durationPreset: this.selectedPreset,
+    } satisfies GameStartData, auto);
+  }
+
+  /**
+   * Pre-flight gate between "player pressed start on the title" and the actual
+   * `GameScene` boot. By default it shows the skippable「FLIGHT ADVISORY」screen
+   * and only calls `enterGameScene()` after the player skipped it or the 12 s
+   * countdown elapsed — so GameScene's spawns, stage clock and LOCK_ON never run
+   * behind the reading screen.
+   *
+   * Bypassed for:
+   *   - `?splash=0` (explicit disable) and automated boots (`?auto=1` / `?resume=1`)
+   *     unless `?splash=1` forces it;
+   *   -「今日跳过」pressed earlier today (local YYYY-MM-DD in localStorage).
+   * Retries / next-stage / checkpoint revives inside GameScene restart the scene
+   * directly and never come through here.
+   */
+  private gateThenEnter(data: GameStartData, auto: boolean): void {
+    const params = new URLSearchParams(window.location.search);
+    const disabled = params.get('splash') === '0';
+    const forced = params.get('splash') === '1';
+    const show = !disabled && (forced || (!auto && !isHealthySplashSkippedToday()));
+    if (!show) {
+      this.enterGameScene(data);
+      return;
+    }
+    void showHealthyPlaySplash().then(() => {
+      if (!this.scene.isActive('TitleScene')) return;
+      this.enterGameScene(data);
+    });
+  }
+
+  /** Final hand-off: camera fade-out, then boot GameScene. */
+  private enterGameScene(data: GameStartData): void {
     this.cameras.main.fadeOut(240, 3, 5, 15);
     this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
-      this.scene.start('GameScene', {
-        mode,
-        startStageIndex,
-        durationPreset: this.selectedPreset,
-      } satisfies GameStartData);
+      this.scene.start('GameScene', data);
     });
   }
 }

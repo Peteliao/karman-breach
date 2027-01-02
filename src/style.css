@@ -1510,3 +1510,561 @@ body.kb-game .kb-pwa-toast {
     padding: 1px 4px;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/*  FLIGHT ADVISORY · 飞行间歇 (pre-run healthy-play interstitial)      */
+/*  Full-bleed DOM overlay shown between the title screen and the     */
+/*  first GameScene boot: dawn-sky artwork, soft wind, 12s countdown.  */
+/* ------------------------------------------------------------------ */
+
+body.kb-hp-open #site-back {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.kb-hp {
+  --kb-hp-serif: "Noto Serif SC", "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "STSong",
+    "SimSun", "Songti TC", Georgia, "Times New Roman", serif;
+  --kb-hp-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Segoe UI",
+    system-ui, -apple-system, sans-serif;
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100dvh;
+  height: var(--kb-vh, 100dvh);
+  z-index: 9200;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: #040814;
+  color: rgba(240, 246, 255, 0.92);
+  font-family: var(--kb-hp-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  padding:
+    calc(env(safe-area-inset-top, 0px) + 12px)
+    calc(env(safe-area-inset-right, 0px) + 20px)
+    calc(env(safe-area-inset-bottom, 0px) + 24px)
+    calc(env(safe-area-inset-left, 0px) + 20px);
+  transition:
+    opacity 450ms cubic-bezier(0.4, 0, 0.2, 1),
+    transform 450ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    filter 450ms ease;
+  will-change: opacity, transform;
+}
+
+.kb-hp.is-leaving {
+  opacity: 0;
+  transform: translate3d(0, -18px, 0) scale(1.012);
+  filter: blur(3px);
+  pointer-events: none;
+}
+
+/* ---- sky: deep-space #040814 brightens into a dawn high-altitude gradient ---- */
+
+.kb-hp-sky {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  opacity: 0;
+  background: linear-gradient(
+    180deg,
+    #08142b 0%,
+    #0a1a36 18%,
+    #102a4e 40%,
+    #173a5e 60%,
+    #27425a 76%,
+    #45505a 88%,
+    #6b564a 100%
+  );
+  animation: kb-hp-sky-in 1.2s ease-out forwards;
+}
+
+@keyframes kb-hp-sky-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.kb-hp-stars {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 54%;
+  background-repeat: no-repeat;
+  opacity: 0.9;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.55) 62%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.55) 62%, transparent 100%);
+}
+
+/* warm atmospheric bloom hugging the horizon */
+.kb-hp-glow {
+  position: absolute;
+  left: 50%;
+  top: 80%;
+  width: 150%;
+  height: 52%;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    rgba(255, 203, 138, 0.34) 0%,
+    rgba(255, 176, 112, 0.14) 36%,
+    rgba(255, 160, 100, 0.05) 56%,
+    rgba(255, 160, 100, 0) 72%
+  );
+  pointer-events: none;
+}
+
+/* the planet's daybreak arc: a wide soft ellipse cresting low on screen */
+.kb-hp-arc {
+  position: absolute;
+  left: 50%;
+  bottom: -52%;
+  width: 152vw;
+  height: 64vh;
+  min-height: 420px;
+  transform: translateX(-50%);
+  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
+  background:
+    radial-gradient(
+      58% 92% at 50% 100%,
+      rgba(255, 226, 176, 0.46) 0%,
+      rgba(255, 194, 132, 0.24) 28%,
+      rgba(160, 112, 86, 0.15) 50%,
+      rgba(107, 86, 74, 0) 74%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(255, 220, 170, 0) 28%,
+      rgba(255, 202, 142, 0.2) 70%,
+      rgba(255, 190, 130, 0.34) 100%
+    );
+  box-shadow:
+    0 -1px 0 0 rgba(255, 232, 190, 0.46),
+    0 -22px 70px rgba(255, 184, 118, 0.18);
+}
+
+/* ---- gentle breeze: thin translucent streams drifting lower-left → upper-right ---- */
+
+.kb-hp-wind,
+.kb-hp-motes {
+  position: absolute;
+  inset: -6%;
+  pointer-events: none;
+  transform: rotate(var(--kb-hp-tilt, 0deg)) translate3d(var(--kb-hp-bx, 0px), var(--kb-hp-by, 0px), 0);
+  transition: transform 900ms cubic-bezier(0.22, 0.61, 0.36, 1);
+  transform-origin: 50% 60%;
+}
+
+.kb-hp-wisp {
+  position: absolute;
+  display: block;
+  height: var(--thick, 1.2px);
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 246, 232, 0),
+    rgba(255, 246, 232, var(--peak, 0.16)) 42%,
+    rgba(255, 246, 232, var(--peak, 0.16)) 66%,
+    rgba(255, 246, 232, 0)
+  );
+  filter: blur(var(--blur, 0.5px));
+  opacity: 0;
+  animation: kb-hp-wisp-drift var(--dur, 20s) linear var(--delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes kb-hp-wisp-drift {
+  0% {
+    transform: translate3d(-8vw, 10vh, 0) rotate(var(--angle, -11deg)) scaleX(0.72);
+    opacity: 0;
+  }
+  14% {
+    opacity: var(--peak, 0.16);
+  }
+  72% {
+    opacity: var(--peak, 0.16);
+  }
+  100% {
+    transform: translate3d(42vw, -54vh, 0) rotate(var(--angle, -11deg)) scaleX(1.12);
+    opacity: 0;
+  }
+}
+
+.kb-hp-mote {
+  position: absolute;
+  display: block;
+  width: var(--size, 3px);
+  height: var(--size, 3px);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(255, 238, 200, var(--peak, 0.55)) 0%,
+    rgba(255, 208, 142, calc(var(--peak, 0.55) * 0.42)) 42%,
+    rgba(255, 190, 120, 0) 74%
+  );
+  opacity: 0;
+  animation: kb-hp-mote-drift var(--dur, 16s) ease-in-out var(--delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes kb-hp-mote-drift {
+  0% {
+    transform: translate3d(0, 6vh, 0) scale(0.85);
+    opacity: 0;
+  }
+  18% {
+    opacity: var(--peak, 0.55);
+  }
+  55% {
+    transform: translate3d(7vw, -18vh, 0) scale(1.06);
+    opacity: calc(var(--peak, 0.55) * 0.78);
+  }
+  82% {
+    opacity: var(--peak, 0.55);
+  }
+  100% {
+    transform: translate3d(15vw, -42vh, 0) scale(0.9);
+    opacity: 0;
+  }
+}
+
+/* ---- top chrome: minimal kicker + optional「今日跳过」 ---- */
+
+.kb-hp-top {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+}
+
+.kb-hp-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.34em;
+  line-height: 1;
+  white-space: nowrap;
+  color: rgba(214, 232, 255, 0.68);
+  text-shadow: 0 1px 10px rgba(4, 10, 22, 0.55);
+}
+
+.kb-hp-kicker::before,
+.kb-hp-kicker::after {
+  content: "";
+  width: 24px;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(214, 232, 255, 0), rgba(214, 232, 255, 0.46));
+}
+
+.kb-hp-kicker::after {
+  transform: scaleX(-1);
+}
+
+.kb-hp-today {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(200, 222, 250, 0.14);
+  background: rgba(8, 18, 36, 0.2);
+  color: rgba(206, 224, 246, 0.5);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+}
+
+.kb-hp-today:hover,
+.kb-hp-today:active {
+  color: rgba(255, 232, 190, 0.88);
+  border-color: rgba(255, 226, 166, 0.34);
+  background: rgba(20, 32, 52, 0.42);
+}
+
+/* ---- the poem: no card, no frame — centred print typography ---- */
+
+.kb-hp-body {
+  position: relative;
+  z-index: 2;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 2px 14px;
+}
+
+.kb-hp-poem {
+  width: 100%;
+  max-width: 680px;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(15px, 2.2vh, 26px);
+  text-align: center;
+  font-family: var(--kb-hp-serif);
+}
+
+.kb-hp-line {
+  margin: 0;
+  font-size: clamp(17px, 0.95vw + 13.4px, 24px);
+  font-weight: 500;
+  line-height: 1.85;
+  letter-spacing: 0.055em;
+  color: rgba(240, 246, 255, 0.92);
+  text-shadow: 0 1px 16px rgba(3, 8, 18, 0.55);
+  text-wrap: balance;
+  opacity: 0;
+  transform: translateY(14px);
+  filter: blur(4px);
+  animation: kb-hp-line-in 950ms cubic-bezier(0.22, 0.61, 0.36, 1) var(--line-in-delay, 0ms) forwards;
+}
+
+/* settled state: no compositing/filter layer left behind */
+.kb-hp-line.is-in {
+  animation: none;
+  opacity: 1;
+  transform: none;
+  filter: none;
+}
+
+@keyframes kb-hp-line-in {
+  0% {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    filter: none;
+  }
+}
+
+/* phrase chunks never break internally → no single-character orphan lines */
+.kb-hp-chunk {
+  display: inline-block;
+}
+
+.kb-hp-hl {
+  color: #ffe2a6;
+  font-weight: 600;
+  text-shadow:
+    0 0 20px rgba(255, 198, 126, 0.4),
+    0 0 2px rgba(255, 226, 166, 0.42),
+    0 1px 14px rgba(3, 8, 18, 0.5);
+}
+
+.kb-hp-lat {
+  font-family: Georgia, "Times New Roman", var(--kb-hp-serif);
+  letter-spacing: 0.02em;
+}
+
+/* ---- bottom controls: frosted capsule + ring countdown ---- */
+
+.kb-hp-foot {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.kb-hp-skip {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-width: 178px;
+  min-height: 48px;
+  padding: 0 22px 0 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 234, 200, 0.3);
+  background: rgba(10, 20, 38, 0.42);
+  color: #f5f9ff;
+  font-family: var(--kb-hp-sans);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  font-variant-numeric: tabular-nums;
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+  backdrop-filter: blur(14px) saturate(1.15);
+  box-shadow:
+    0 12px 32px rgba(2, 8, 20, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 150ms ease, background 0.2s ease, border-color 0.2s ease;
+}
+
+.kb-hp-skip:hover {
+  border-color: rgba(255, 226, 166, 0.52);
+  background: rgba(16, 28, 48, 0.5);
+}
+
+.kb-hp-skip:active {
+  transform: scale(0.968);
+}
+
+.kb-hp-skip:focus-visible {
+  outline: 2px solid rgba(255, 226, 166, 0.78);
+  outline-offset: 3px;
+}
+
+.kb-hp-ring {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  transform: rotate(-90deg);
+  overflow: visible;
+}
+
+.kb-hp-ring-track {
+  fill: none;
+  stroke: rgba(226, 238, 255, 0.18);
+  stroke-width: 2;
+}
+
+.kb-hp-ring-bar {
+  fill: none;
+  stroke: #ffe2a6;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 4px rgba(255, 206, 140, 0.55));
+}
+
+.kb-hp-skip-label {
+  white-space: nowrap;
+}
+
+.kb-hp-skip-label.is-go {
+  color: #ffe2a6;
+}
+
+.kb-hp-hint {
+  margin: 0;
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  line-height: 1.4;
+  color: rgba(206, 224, 246, 0.46);
+  text-align: center;
+}
+
+/* Keyboard shortcut hint only on desktop-class pointers. */
+@media (hover: none), (pointer: coarse) {
+  .kb-hp-hint-key {
+    display: none;
+  }
+}
+
+@media (max-width: 430px) {
+  /* Narrow phones: drop the kicker rules so it can never touch 今日跳过. */
+  .kb-hp-kicker {
+    font-size: 10px;
+    letter-spacing: 0.16em;
+    gap: 0;
+  }
+  .kb-hp-kicker::before,
+  .kb-hp-kicker::after {
+    display: none;
+  }
+  .kb-hp-today {
+    font-size: 10px;
+    padding: 0 9px;
+    letter-spacing: 0.06em;
+  }
+}
+
+/* Short landscape phones: tighten vertical rhythm so nothing clips. */
+@media (max-height: 560px) {
+  .kb-hp {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 6px);
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  }
+  .kb-hp-poem {
+    gap: 8px;
+  }
+  .kb-hp-line {
+    font-size: 16px;
+    line-height: 1.7;
+  }
+  .kb-hp-arc {
+    bottom: -64%;
+    height: 70vh;
+  }
+}
+
+/* ---- reduced motion: static, gentle, no drifting wisps ---- */
+
+@media (prefers-reduced-motion: reduce) {
+  .kb-hp-sky {
+    animation: none;
+    opacity: 1;
+  }
+  .kb-hp-wind,
+  .kb-hp-motes {
+    transform: none;
+    transition: none;
+  }
+  .kb-hp-wisp,
+  .kb-hp-mote {
+    animation: none;
+    opacity: var(--peak, 0.16);
+    transform: rotate(var(--angle, -10deg));
+  }
+  .kb-hp-mote {
+    transform: none;
+  }
+  .kb-hp-line {
+    animation: kb-hp-line-fade 520ms ease both;
+    animation-delay: calc(var(--line-in-delay, 0ms) * 0.35);
+    filter: none;
+    transform: none;
+  }
+  .kb-hp {
+    transition: opacity 200ms ease;
+  }
+  .kb-hp.is-leaving {
+    transform: none;
+    filter: none;
+  }
+}
+
+@keyframes kb-hp-line-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

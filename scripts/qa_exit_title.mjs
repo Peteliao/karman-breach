@@ -43,7 +43,7 @@ async function main() {
   await page.addInitScript(() => { try { localStorage.clear(); } catch { /* ignore */ } });
   // NOTE: ?auto=1 stays in the URL on purpose — it must not restart the game
   // after the player exits back to the title (the regression this guards).
-  await page.goto(`${url}?play=1&auto=1&mode=campaign&stage=0&preset=min15`, { waitUntil: 'load' });
+  await page.goto(`${url}?play=1&auto=1&mode=campaign&stage=0&preset=min15&splash=0`, { waitUntil: 'load' });
 
   const waitFor = async (fn, timeout = 25000) => {
     const start = Date.now();

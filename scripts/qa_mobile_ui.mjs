@@ -519,7 +519,7 @@ async function main() {
       // ---------- title ----------
       {
         const { ctx, page } = await makePage(browser, vp, errors, tag);
-        await page.goto(`${base}/?play=1&debug=1`, { waitUntil: 'domcontentloaded' });
+        await page.goto(`${base}/?play=1&debug=1&splash=0`, { waitUntil: 'domcontentloaded' });
         await waitForTitle(page);
         await sleep(900);
         await runTitleChecks(page, vp, tag);

@@ -32,7 +32,8 @@ type SfxName =
   | 'medalChain'
   | 'shieldBreak'
   | 'lockOn'
-  | 'chrono';
+  | 'chrono'
+  | 'windChime';
 
 interface BgmDef {
   bpm: number;
@@ -529,6 +530,17 @@ class AudioManager {
         break;
       case 'click':
         this.tone(760, 1080, 0.05, 'triangle', 0.045);
+        break;
+      case 'windChime':
+        // Healthy-play interstitial transition: a feather-light warm wind chime
+        // (C6-E6-G6-C7 sines, long tails) drifted over a 1.7s band-passed breeze.
+        // Deliberately the quietest cue in the mix — never shrill on phone speakers.
+        this.tone(1046.5, 1046.5, 2.24, 'sine', 0.026, now, undefined, 4600);
+        this.tone(1318.51, 1318.51, 2.0, 'sine', 0.021, now + 0.14, undefined, 5000);
+        this.tone(1567.98, 1567.98, 1.82, 'sine', 0.018, now + 0.3, undefined, 5600);
+        this.tone(2093.0, 2093.0, 1.55, 'sine', 0.012, now + 0.46, undefined, 6200);
+        this.tone(523.25, 523.25, 2.6, 'sine', 0.016, now, undefined, 800);
+        this.noise(1.7, 0.013, 'bandpass', 1150, 460, now, 0.55);
         break;
       case 'thunder':
         this.noise(1.1, 0.16, 'lowpass', 380, 55, now, 0.5);
