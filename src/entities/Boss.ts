@@ -1,11 +1,13 @@
 import Phaser from 'phaser';
-import { DEPTH, EVENTS, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
+import { DEPTH, EVENTS, GAME_HEIGHT, GAME_WIDTH, clamp, radToDeg } from '../constants';
 import type { BossConfig } from '../config/stages/types';
 import { disablePooledBody, enablePooledBody, setWorldCircleBody } from '../core/PhysicsLifecycle';
 import { HdAssetLoader } from '../core/HdAssetLoader';
 import { quality } from '../core/Quality';
 import { addInternalGlow } from '../systems/PostFx';
+import { ShieldHalo } from './ShieldHalo';
 import type { GameScene } from '../scenes/GameScene';
+import type { DifficultyMode } from '../systems/AIDirector';
 
 const FLASH_COOLDOWN_MS = 110;
 const BOSS_BAR_BOTTOM = 159;
@@ -30,7 +32,21 @@ interface HullDecal {
   pulse: boolean;
 }
 
-type StreamKind = 'spiral' | 'twin' | 'cross' | 'lance' | 'sine' | 'vortex';
+type StreamKind = 'spiral' | 'twin' | 'cross' | 'lance' | 'sine' | 'vortex' | 'braid';
+
+/** v3.4 高阶弹道 algorithms available to every final boss. */
+export const ADVANCED_PATTERNS = [
+  'predictiveLeadAim', 'pulseAccelFan', 'braidRibbon', 'pincerArc',
+  'nestedCluster', 'comboPincer', 'hotspotDeny',
+] as const;
+export type AdvancedPattern = (typeof ADVANCED_PATTERNS)[number];
+
+/** Rotation pools injected into every boss's attack cycle (hotspotDeny is NORMAL/HARD only). */
+const ADVANCED_BY_DIFF: Record<DifficultyMode, readonly AdvancedPattern[]> = {
+  easy: ['predictiveLeadAim', 'pulseAccelFan', 'braidRibbon', 'pincerArc', 'nestedCluster'],
+  normal: ['predictiveLeadAim', 'pulseAccelFan', 'braidRibbon', 'pincerArc', 'nestedCluster', 'hotspotDeny'],
+  hard: ['predictiveLeadAim', 'pulseAccelFan', 'braidRibbon', 'pincerArc', 'nestedCluster', 'hotspotDeny'],
+};
 
 /** High-threat attacks that pre-charge a colour-matched telegraph ring at the muzzle/core. */
 const BOSS_TELEGRAPH = new Set<string>([
@@ -38,6 +54,8 @@ const BOSS_TELEGRAPH = new Set<string>([
   'flareSweep', 'inkVeil', 'refractBeams', 'prismShield', 'shardStorm', 'vortexSpiral',
   'petalBlades', 'fanArc', 'tentacleBarrage', 'segmentWhip', 'sporeBurst', 'mirrorWeapon',
   'heavyShells', 'broadside',
+  'predictiveLeadAim', 'pulseAccelFan', 'braidRibbon', 'pincerArc', 'nestedCluster',
+  'comboPincer', 'hotspotDeny',
 ]);
 
 interface AttackStream {
@@ -88,6 +106,27 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
   private coreGlow: Phaser.Filters.Glow | null = null;
   /** 晶盾守护截止时间（prismShield 减伤）。 */
   private guardUntil = 0;
+  /* ---- v3.4 tier-regulated Boss arsenal state ---- */
+  /** Phase energy shield (multi-segment hex bubble on HARD). */
+  private shieldHalo: ShieldHalo | null = null;
+  private shieldSegLeft = 0;
+  private shieldSegTotal = 0;
+  private shieldRegenAcc = 0;
+  /** 残血狂暴态 (HARD 核心高光脉动 + 粒子尾迹). */
+  enraged = false;
+  private enrageFxAt = 0;
+  /** Phase-transition charge ceremony lock (0.6s roar, attacks paused). */
+  private phaseChargeUntil = 0;
+  /** Rotating index for the 7 advanced kinematics patterns. */
+  private advIndex = 0;
+  private braidChains = 1;
+  private braidHard = false;
+  /** Last executed pattern / combo flag (F9 / QA). */
+  lastAttackName = '';
+  lastCombo = false;
+  /** Total attacks started via startNextAttack (QA cadence measurement). */
+  attackCount = 0;
+  private easyShieldArmed = false;
 
   constructor(scene: GameScene) {
     super(scene, GAME_WIDTH / 2, -160, 'boss_scorpion');
@@ -132,6 +171,21 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     this.lastFlashTime = 0;
     this.aimDeg = 90;
     this.guardUntil = 0;
+    // v3.4 tier-regulated state
+    this.shieldHalo?.detach();
+    this.shieldSegLeft = 0;
+    this.shieldSegTotal = 0;
+    this.shieldRegenAcc = 0;
+    this.enraged = false;
+    this.enrageFxAt = 0;
+    this.phaseChargeUntil = 0;
+    this.advIndex = 0;
+    this.braidChains = 1;
+    this.braidHard = false;
+    this.lastAttackName = '';
+    this.lastCombo = false;
+    this.attackCount = 0;
+    this.easyShieldArmed = false;
 
     const baseTint = this.scene.stageCfg?.theme.enemyTint ?? 0xffffff;
     this.themeTint = baseTint;
@@ -384,6 +438,16 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
 
   damageCore(amount: number): number {
     if (this.state !== 'active') return 0;
+    // v3.4 phase energy shield soaks damage before the hull; breaking the last
+    // segment opens a stagger window (破盾僵直) handled in onShieldSegmentBroken().
+    if (this.shieldHalo?.isActive) {
+      const leftover = this.shieldHalo.absorb(amount, this.x, this.y);
+      this.flashHit(this);
+      if (leftover <= 0) return 0;
+      // A fresh segment was armed during the break → swallow the overflow too.
+      if (this.shieldSegLeft > 0) return 0;
+      amount = leftover;
+    }
     let reduced = this.partAliveCount() > 0 ? 0.45 : 1;
     if (this.scene.time.now < this.guardUntil) reduced *= 0.35;
     const applied = amount * reduced;
@@ -394,6 +458,7 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
       this.die();
     } else {
       this.checkPhase();
+      this.updateEnrage();
     }
     return applied;
   }
@@ -402,6 +467,12 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     if (this.state !== 'active') return 0;
     const part = this.parts[index];
     if (!part || !part.alive) return 0;
+    if (this.shieldHalo?.isActive) {
+      const leftover = this.shieldHalo.absorb(amount, hitX, hitY);
+      this.flashHit(part.sprite);
+      if (leftover <= 0 || this.shieldSegLeft > 0) return 0;
+      amount = leftover;
+    }
     part.hp -= amount;
     this.scene.fx.hitSpark(hitX, hitY, this.config?.accent ?? 0x7ef5ff, 3);
     this.flashHit(part.sprite);
@@ -449,11 +520,11 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
       this.clearTimers();
       this.stream = null;
       const art = this.scene.aiDirector.artillery;
-      // v1.9: phase-transition breather scales with difficulty (HARD stays tight).
-      const phaseDiff = this.scene.aiDirector.spec.id;
-      const phasePace = phaseDiff === 'hard' ? Math.min(art.phasePaceMult, 1.05) : art.phasePaceMult;
-      this.attackTimer = 1.35 * phasePace * (phaseDiff === 'hard' ? 0.85 : phaseDiff === 'easy' ? 1.12 : 1)
-        / Math.max(0.5, this.scene.aiDirector.modifiers.fireRateMult);
+      // v3.4: 0.6s phase-charge ceremony — attacks pause while the roar + shield
+      // re-arm plays, then the breathing window starts from the tier envelope.
+      this.phaseChargeUntil = this.scene.time.now + 600;
+      this.attackTimer = Math.max(art.restMinMs, 900) / 1000
+        / Math.max(0.6, this.scene.aiDirector.modifiers.fireRateMult);
       // AI-regulated armour regeneration: only dominating players face it.
       if (art.bossRegenFrac > 0.001) {
         const heal = Math.round(this.maxHp * art.bossRegenFrac);
@@ -467,41 +538,217 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
       if (this.phaseIndex >= this.phases.length - 1 || this.partAliveCount() === 0) this.revealCore();
       const ph = this.phase;
       const acc = this.config?.accent ?? 0xffd76a;
-      // Phase ceremony: convert the whole bullet field into golden medal bursts / clear it.
+      // Phase ceremony: 0.6s charge roar + shield re-arm flash + whole bullet
+      // field converted into golden medal bursts (fair hand-off).
       this.scene.clearEnemyBulletsToMedals();
       this.scene.fx.pulseRing(this.x, this.y, acc, 0.3, 4.0, 700, 0.9);
+      this.scene.fx.telegraphCharge(this.x, this.y, acc, 600);
       this.scene.fx.whiteFlash(0.35, 180);
       this.scene.fx.shake(300, 0.012);
       this.scene.audio.playSfx('bossExplosion');
+      this.scene.audio.playSfx('warning');
+      this.armPhaseShield(this.phaseIndex);
       this.scene.fx.popupText(this.x, this.y - 40, `阶段 ${this.phaseIndex + 1} · ${ph.name}`, '#ffffff', 22);
       this.scene.events.emit(EVENTS.TOAST, {
         text: `BOSS 进入新阶段：${ph.name}`,
         color: '#ffd76a',
       });
+      this.updateEnrage();
       if (this.config?.gimmick === 'matrix') {
         (this.scene as unknown as { directorTaunt?: (n: number) => void }).directorTaunt?.(this.phaseIndex);
       }
     }
   }
 
+  /* ---------------------------------------------------------------- */
+  /*  v3.4 tier-regulated shields / enrage                             */
+  /* ---------------------------------------------------------------- */
+
+  /** True while the phase energy shield is soaking damage. */
+  get shieldActive(): boolean {
+    return !!this.shieldHalo && this.shieldHalo.isActive;
+  }
+
+  get shieldHp(): number {
+    return this.shieldHalo && this.shieldHalo.isActive ? this.shieldHalo.hp : 0;
+  }
+
+  /**
+   * Arms the phase shield per difficulty tier:
+   *   EASY   — only a light single-segment bubble once P2+ && low HP.
+   *   NORMAL — one energy shield per phase transition (+ light regen).
+   *   HARD   — multi-segment hex shield (2 segments at P2, 3 at the final phase)
+   *            with a 0.9s stagger window when the last segment breaks.
+   */
+  private armPhaseShield(phaseIdx: number): void {
+    const ai = this.scene.aiDirector;
+    const art = ai.artillery;
+    const specId = ai.spec.id;
+    if (art.bossShieldFrac <= 0) return;
+    let segs = 0;
+    if (specId === 'hard') {
+      segs = phaseIdx >= 1 ? Math.min(Math.max(1, art.bossShieldSegments), phaseIdx + 1) : 0;
+    } else if (specId === 'normal') {
+      segs = phaseIdx >= 1 ? Math.max(1, art.bossShieldSegments) : 0;
+    } else {
+      // EASY: only a light residual-HP shield at P2+.
+      if (phaseIdx >= 1 && this.hp <= this.maxHp * 0.45) segs = 1;
+    }
+    if (segs <= 0) return;
+    this.shieldSegTotal = segs;
+    this.shieldSegLeft = segs;
+    this.armShieldSegment();
+    this.scene.fx.pulseRing(this.x, this.y, 0x7ef5ff, 0.35, 3.6, 520, 0.9);
+    this.scene.audio.playSfx('energy');
+  }
+
+  private armShieldSegment(): void {
+    const art = this.scene.aiDirector.artillery;
+    const hp = Math.max(8, Math.round(this.maxHp * art.bossShieldFrac));
+    if (!this.shieldHalo) this.shieldHalo = new ShieldHalo();
+    this.shieldRegenAcc = 0;
+    const tint = this.config?.accent ?? 0x7ef5ff;
+    this.shieldHalo.attach(this.scene, hp, 600000, tint, this.scene.time.now, () => this.onShieldSegmentBroken());
+  }
+
+  /** Fired synchronously by ShieldHalo.absorb when the current segment hits 0. */
+  private onShieldSegmentBroken(): void {
+    const art = this.scene.aiDirector.artillery;
+    this.shieldSegLeft = Math.max(0, this.shieldSegLeft - 1);
+    if (this.shieldSegLeft > 0) {
+      // Multi-segment HARD shield: re-arm the next hex shell immediately.
+      this.armShieldSegment();
+      this.scene.fx.popupText(this.x, this.y - 54, `护盾碎裂 · 剩 ${this.shieldSegLeft} 段`, '#7ef5ff', 16);
+      this.scene.audio.playSfx('shieldBreak');
+      return;
+    }
+    // Fully broken → stagger window (破盾僵直) where the Boss cannot start attacks.
+    const stunMs = Math.max(0, art.bossShieldBreakStunMs);
+    if (stunMs > 0) {
+      this.phaseChargeUntil = Math.max(this.phaseChargeUntil, this.scene.time.now + stunMs);
+      this.scene.fx.popupText(this.x, this.y - 54, `破盾僵直 ${(stunMs / 1000).toFixed(1)}s!`, '#ffe27a', 20);
+      this.scene.events.emit(EVENTS.TOAST, {
+        text: `BOSS 护盾击破 · 僵直 ${(stunMs / 1000).toFixed(1)} 秒，全力输出！`,
+        color: '#ffe27a',
+      });
+    }
+  }
+
+  /** 残血狂暴: flips once when HP drops to the tier threshold (22 / 30 / 38 %). */
+  private updateEnrage(): void {
+    if (this.enraged || this.state !== 'active' || this.maxHp <= 0) return;
+    const art = this.scene.aiDirector.artillery;
+    if (this.hp > this.maxHp * art.enrageThreshold) return;
+    this.enraged = true;
+    const acc = this.config?.accent ?? 0xff5a6a;
+    this.scene.fx.pulseRing(this.x, this.y, 0xff5a6a, 0.3, 4.2, 640, 0.95);
+    this.scene.fx.telegraphCharge(this.x, this.y, 0xff7a6a, 520);
+    this.scene.fx.whiteFlash(0.26, 200);
+    this.scene.fx.shake(260, 0.014);
+    this.scene.audio.playSfx('warning');
+    // 音乐紧张度: transient high-cut swell under the roar, relaxing after 1.4s.
+    this.scene.audio.pulseHighCut(0.68, 1400);
+    this.scene.fx.popupText(this.x, this.y - 56, '狂暴 · ENRAGE', '#ff7a6a', 22);
+    this.scene.events.emit(EVENTS.TOAST, {
+      text: `BOSS 狂暴化（${Math.round(art.enrageThreshold * 100)}% 阈值）· 核心过载，弹道全面升阶！`,
+      color: '#ff7a6a',
+    });
+    this.attackTimer = Math.min(this.attackTimer, 0.25);
+    void acc;
+  }
+
+  /** Diagnostic snapshot for QA / F9 (no gameplay side effects). */
+  debugSnapshot(): {
+    phase: number; phases: number; hp: number; maxHp: number; enraged: boolean;
+    shieldHp: number; shieldMax: number; shieldSegments: number; shieldTotal: number;
+    attackTimer: number; lastAttack: string; lastCombo: boolean; charging: boolean;
+    attackCount: number;
+    lead: number; comboChance: number; clusterDepth: number; playerVx: number; playerVy: number;
+  } {
+    const art = this.scene.aiDirector.artillery;
+    return {
+      phase: this.phaseIndex,
+      phases: this.phases.length,
+      hp: this.hp,
+      maxHp: this.maxHp,
+      enraged: this.enraged,
+      shieldHp: this.shieldHalo && this.shieldHalo.isActive ? this.shieldHalo.hp : 0,
+      shieldMax: this.shieldHalo && this.shieldHalo.isActive ? this.shieldHalo.maxHp : 0,
+      shieldSegments: this.shieldSegLeft,
+      shieldTotal: this.shieldSegTotal,
+      attackTimer: this.attackTimer,
+      lastAttack: this.lastAttackName,
+      lastCombo: this.lastCombo,
+      charging: this.scene.time.now < this.phaseChargeUntil,
+      attackCount: this.attackCount,
+      lead: art.leadAimFactor,
+      comboChance: art.comboChance,
+      clusterDepth: art.clusterDepth,
+      playerVx: this.scene.playerVx,
+      playerVy: this.scene.playerVy,
+    };
+  }
+
   private startNextAttack(): void {
-    // Never overlap a new attack while a sustained stream is still firing.
+    // Never overlap a new attack while a sustained stream is still firing, and
+    // respect the 0.6s phase-charge / shield-break stagger lock.
     if (this.stream) return;
+    if (this.scene.time.now < this.phaseChargeUntil) return;
     const ph = this.phase;
     if (!ph || ph.attacks.length === 0) return;
-    const name = ph.attacks[this.attackIndex % ph.attacks.length];
+    const ai = this.scene.aiDirector;
+    const art = ai.artillery;
+    const diff = ai.spec.id;
+    // v3.4: P1 injects a rotating advanced kinematics pattern every 3rd slot;
+    // from P2 onward the arsenal shifts to a higher-tier mix (~2/3 of slots)
+    // so phase transitions visibly change the bullet grammar.
+    const injectAdv = this.phaseIndex >= 1
+      ? this.attackIndex % 2 === 0 || this.attackIndex % 3 === 2
+      : this.attackIndex > 0 && this.attackIndex % 3 === 2;
+    let name: string;
+    if (injectAdv) {
+      const pool = ADVANCED_BY_DIFF[diff];
+      name = pool[this.advIndex % pool.length];
+      this.advIndex += 1;
+    } else {
+      name = ph.attacks[this.attackIndex % ph.attacks.length];
+    }
     this.attackIndex += 1;
+    this.attackCount += 1;
+    // v3.4 comboChance: a coordinated follow-up (夹击收缩激光 + 延迟追踪导弹)
+    // is layered onto the base attack when the roll succeeds.
+    const rollCombo = name !== 'comboPincer' && Math.random() < art.comboChance;
+    this.lastCombo = rollCombo;
     this.runAttack(name);
+    if (rollCombo) {
+      this.addTimer(520, () => this.runAttack('comboPincer'));
+    }
     if (this.stream) {
       // Stream attacks own their own duration; breathing window is armed when the stream ends.
       this.attackTimer = 0;
     } else {
-      // v1.9: 收紧 HARD 攻击间隔，NORMAL/EASY 保持原有喘息（绝不站在屏幕上发呆）。
-      const diff = this.scene.aiDirector.spec.id;
-      const paceMul = diff === 'hard' ? 0.88 : diff === 'easy' ? 1.12 : 1;
-      this.attackTimer = (ph.attackInterval / 1000) * Phaser.Math.FloatBetween(0.92, 1.08) * paceMul
-        / Math.max(0.5, this.scene.aiDirector.modifiers.fireRateMult);
+      // v3.4: breathing window inside the tier envelope (EASY 1.2~1.5 / NORMAL 0.8~1.15 / HARD 0.48~0.75 s)
+      // scaled by the phase pace multiplier & the director's live fire-rate modifier.
+      const fireMult = Math.max(0.6, ai.modifiers.fireRateMult);
+      const baseSec = (ph.attackInterval / 1000) * art.phasePaceMult / fireMult;
+      const lo = art.restMinMs / 1000;
+      const hi = Math.max(lo + 0.02, art.restMaxMs / 1000);
+      const interval = clamp(baseSec, lo, hi);
+      this.attackTimer = interval * (this.enraged ? 0.86 : 1);
     }
+  }
+
+  /**
+   * QA hook: execute one of the 7 advanced patterns (or any named attack)
+   * immediately. Cancels the pending stream & phase lock so the pattern fires
+   * deterministically; gameplay never calls this.
+   */
+  debugRunAttack(name: string): void {
+    if (this.state !== 'active') return;
+    this.stream = null;
+    this.phaseChargeUntil = 0;
+    this.lastCombo = false;
+    this.runAttack(name);
   }
 
   private alivePartIndices(): number[] {
@@ -517,6 +764,7 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     const gameOver = () => !this.active || this.state !== 'active';
     const art = s.aiDirector.artillery;
     const accent = this.config?.accent ?? 0x7ef5ff;
+    this.lastAttackName = name;
     // v3.1: pre-fire telegraph — shrink ring + inward embers in the attack's own colour.
     if (BOSS_TELEGRAPH.has(name)) {
       const c0 = this.corePos();
@@ -1014,6 +1262,180 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
         s.fx.popupText(this.x, this.y - 46, wt === 'blue' ? '镜像·蓝激光' : wt === 'purple' ? '镜像·紫追踪' : '镜像·红弹幕', '#ff8ae8', 15);
         break;
       }
+      /* ---------------- v3.4 高阶弹道库 (7 advanced patterns) ---------------- */
+      case 'predictiveLeadAim': {
+        // ① 一阶运动学提前量拦截狙击: thin 0.55s aim line → lead-aimed volley.
+        // A direction change at the launch instant shakes the shot cleanly.
+        const c = this.corePos();
+        const anchor = () => {
+          const q = this.corePos();
+          return { x: q.x, y: q.y };
+        };
+        s.enemyLeadAimFan(c.x, c.y, art.leadAimFactor > 0.6 ? 4 : 3, 16, 232, false, {
+          telegraphMs: 550,
+          anchor,
+          color: accent,
+        });
+        this.addTimer(430, () => {
+          if (gameOver()) return;
+          const m = this.muzzlePos(1);
+          s.enemyLeadAimFan(m.x, m.y, 2, 10, 252, true, { color: accent });
+          const m0 = this.muzzlePos(0);
+          s.enemyLeadAimFan(m0.x, m0.y, 2, 10, 246, false, { color: accent });
+        });
+        break;
+      }
+      case 'pulseAccelFan': {
+        // ② 变速脉冲波浪扇弹: 快 → 悬停充能 0.35s 闪白 → 二次加速射出.
+        const c = this.corePos();
+        const baseDeg = radToDeg(Math.atan2(s.player.y - c.y, s.player.x - c.x));
+        const count = art.clusterDepth >= 2 ? 7 : 5;
+        s.enemyPulseFan(c.x, c.y, count, 56, baseDeg, 300,
+          { decelMs: 320, holdMs: 350, hoverSpeed: 42, burstSpeed: 330 },
+          { tint: accent, trailColor: accent });
+        this.addTimer(520, () => {
+          if (gameOver()) return;
+          const q = this.muzzlePos(0);
+          const bd = radToDeg(Math.atan2(s.player.y - q.y, s.player.x - q.x));
+          s.enemyPulseFan(q.x, q.y, 3, 26, bd, 286,
+            { decelMs: 300, holdMs: 350, hoverSpeed: 40, burstSpeed: 344 },
+            { tint: accent, trailColor: accent });
+        });
+        break;
+      }
+      case 'braidRibbon': {
+        // ③ 双相位正弦编织光带 (stream): EASY single chain, NORMAL twin braid,
+        // HARD adds a slight angular drift to the weave.
+        const diff = s.aiDirector.spec.id;
+        this.braidChains = diff === 'easy' ? 1 : 2;
+        this.braidHard = diff === 'hard';
+        this.stream = {
+          kind: 'braid',
+          timeLeft: 1.7,
+          tick: 0.16,
+          timer: 0,
+          step: 0,
+          phase: Phaser.Math.Between(0, 360),
+          sineAmp: 52 * art.sineAmpMult,
+          sineFreq: 4.6 * art.sineFreqMult,
+        };
+        break;
+      }
+      case 'pincerArc': {
+        // ④ 贝塞尔/曲率包夹钳击弹: both wings arc inward around a safe central
+        // corridor (2 × 52 px around the player's X), then a small core check.
+        const corridor = 52;
+        const dir = s.aiDirector.spec.id === 'hard' ? 2.7 : 2.25;
+        for (let k = 0; k < 2; k++) {
+          this.addTimer(k * 190, () => {
+            if (gameOver()) return;
+            const a = this.muzzlePos(0);
+            const b = this.muzzlePos(1);
+            const p = s.player;
+            const la = radToDeg(Math.atan2(p.y - a.y, p.x - corridor - a.x)) + 36;
+            const ra = radToDeg(Math.atan2(p.y - b.y, p.x + corridor - b.x)) - 36;
+            s.enemyCurvingShot(a.x, a.y, la, 206, -dir, { tint: accent, trailColor: accent });
+            s.enemyCurvingShot(b.x, b.y, ra, 206, dir, { tint: accent, trailColor: accent });
+            s.enemyCurvingShot(a.x, a.y, la + 15, 186, -dir, { tint: accent, trailColor: accent });
+            s.enemyCurvingShot(b.x, b.y, ra - 15, 186, dir, { tint: accent, trailColor: accent });
+          });
+        }
+        this.addTimer(320, () => {
+          if (gameOver()) return;
+          const c = this.corePos();
+          s.enemyAimedFan(c.x, c.y, 2, 14, 226);
+        });
+        break;
+      }
+      case 'nestedCluster': {
+        // ⑤ 嵌套子母分裂弹: shells burst into 6/8 ring starlets; on HARD at low HP
+        // / P3 two designated starlets burst again into micro needle shots.
+        const nestedArmed = art.clusterDepth >= 2
+          && (this.enraged || this.phaseIndex >= 2 || this.hp <= this.maxHp * 0.62);
+        const nested = nestedArmed
+          ? { count: 3, frame: 'eb_lance', speed: 208, splitDist: 66, delayMs: 430, carriers: 2, scale: 0.5, spin: 0 }
+          : undefined;
+        for (const k of [0, 1]) {
+          this.addTimer(k * 280, () => {
+            if (gameOver()) return;
+            const m = this.muzzlePos(k);
+            s.enemyClusterShell(m.x, m.y, 90 + Phaser.Math.Between(-12, 12), 196, 260 * art.clusterDelayMult, accent, {
+              count: art.clusterStars,
+              nested,
+            });
+          });
+        }
+        this.addTimer(500, () => {
+          if (gameOver()) return;
+          const c = this.corePos();
+          s.enemyRing(c.x, c.y, 14, 160, 0, false, this.aimAngleDeg(), art.ringGapDeg);
+        });
+        break;
+      }
+      case 'comboPincer': {
+        // ⑥ 夹击摆动激光 + 延迟导弹逼位连招: two inward-shrinking lasers from
+        // the wing turrets (hard floor gap >= 96 px, never a zero-width pinch),
+        // 0.45s later 2~4 red-blink delayed homing missiles drop into the lane.
+        const gapMin = Math.max(96, art.pincerGapPx);
+        const startGap = Math.min(470, gapMin + 250);
+        const shrinkMs = 2600;
+        const centerGetter = () => this.x;
+        for (const side of [-1, 1] as const) {
+          const idx = side < 0 ? 0 : 1;
+          const st = this.muzzlePos(idx);
+          s.spawnEnemyBeam(st.x, st.y, st.x, GAME_HEIGHT, 780, 2700, 15, accent, {
+            sourceGetter: () => {
+              const q = this.muzzlePos(idx);
+              return { x: q.x, y: q.y };
+            },
+            pincer: { side, startGapPx: startGap, minGapPx: gapMin, shrinkMs, centerGetter },
+          });
+        }
+        const missiles = s.aiDirector.spec.id === 'hard' ? 4 : 2;
+        this.addTimer(450, () => {
+          if (gameOver()) return;
+          const c = this.corePos();
+          for (let i = 0; i < missiles; i++) {
+            const off = (i - (missiles - 1) / 2) * 26;
+            s.enemyBossMissileSalvo(c.x + off, c.y + 8, 90 + off * 0.12, 148, 600, 0.62, i % 2 === 0 ? 1 : -1);
+          }
+        });
+        this.addTimer(1320, () => {
+          if (gameOver()) return;
+          const q = this.corePos();
+          s.enemyAimedFan(q.x, q.y, 2, 14, 220);
+        });
+        break;
+      }
+      case 'hotspotDeny': {
+        // ⑦ 自适应热区封锁 (NORMAL/HARD): reads the AIDirector player hot zone
+        // and tilts one non-lethal forcing salvo (burst shell + lateral push
+        // blades) that lane so the player has to keep moving across the field.
+        if (s.aiDirector.spec.id === 'easy') {
+          const c0 = this.corePos();
+          s.enemyAimedFan(c0.x, c0.y, 3, 22, 218);
+          break;
+        }
+        const zone = s.aiDirector.hotspotZone;
+        const p = s.player;
+        const laneX = zone === 0 ? 78 : zone === 2 ? GAME_WIDTH - 78 : zone === 3 ? GAME_WIDTH / 2 : clamp(p.x, 90, GAME_WIDTH - 90);
+        const tx = p.x * 0.45 + laneX * 0.55;
+        const c = this.corePos();
+        const ang = radToDeg(Math.atan2(p.y - c.y, tx - c.x));
+        s.enemyClusterShell(c.x, c.y, ang, 210, 230, accent, { count: 6 });
+        this.addTimer(260, () => {
+          if (gameOver()) return;
+          const y = clamp(s.player.y - 80, 240, 540);
+          s.enemyBlade(26, y, 0, 168, accent, 700);
+          s.enemyBlade(GAME_WIDTH - 26, y, 180, 168, accent, 700);
+        });
+        this.addTimer(540, () => {
+          if (gameOver()) return;
+          const q = this.corePos();
+          s.enemyAimedFan(q.x, q.y, 3, 18, 224);
+        });
+        break;
+      }
       default: {
         const c = this.corePos();
         s.enemyAimedFan(c.x, c.y, 3, 26, 220);
@@ -1054,6 +1476,21 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
         s.enemySineShot(c.x, c.y, 90, 160, amp, freq, (st.phase * Math.PI) / 180, this.config?.accent);
         s.enemySineShot(c.x, c.y, 90, 146, amp * 0.8, freq * 1.15, (st.phase + 150) * (Math.PI / 180), this.config?.accent);
         st.phase += 14;
+      } else if (st.kind === 'braid') {
+        // 双相位编织光带: EASY single chain; NORMAL mirrored pair (DNA weave);
+        // HARD adds a small alternating angular drift to the braid.
+        const amp = st.sineAmp ?? 52;
+        const freq = st.sineFreq ?? 4.6;
+        const phaseRad = (st.phase * Math.PI) / 180;
+        if (this.braidChains <= 1) {
+          s.enemySineShot(c.x, c.y, 90, 158, amp, freq, phaseRad, this.config?.accent);
+        } else if (this.braidHard) {
+          const drift = st.step % 2 === 0 ? 0.16 : -0.16;
+          s.enemyBraidShot(c.x, c.y, 1, amp, freq, phaseRad, 162, this.config?.accent, { angVel: drift });
+        } else {
+          s.enemyBraidShot(c.x, c.y, 1, amp, freq, phaseRad, 162, this.config?.accent);
+        }
+        st.phase += 16;
       }
     }
     if (st.timeLeft <= 0) this.stream = null;
@@ -1073,7 +1510,9 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     const on = quality.profile.glow && (this.state === 'active' || this.state === 'enter');
     this.setRenderFilters(on);
     if (on) {
-      this.coreGlow.outerStrength = 2.1 + 0.9 * (0.5 + 0.5 * Math.sin(this.scene.time.now * 0.006));
+      const beat = 0.5 + 0.5 * Math.sin(this.scene.time.now * (this.enraged ? 0.011 : 0.006));
+      // 狂暴态: stronger, faster core highlight pulse.
+      this.coreGlow.outerStrength = (2.1 + 0.9 * beat) * (this.enraged ? 1.55 : 1);
     }
   }
 
@@ -1113,6 +1552,36 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     // Crippled Boss core and damaged turret parts emit black smoke + arc sparks
     const now = this.scene.time.now;
     const fx = this.scene.fx;
+    // v3.4 phase energy shield: follows the hull, light regen while intact.
+    if (this.shieldHalo?.isActive) {
+      this.shieldHalo.tick(now, this.x, this.y, 1.55);
+      const artS = this.scene.aiDirector.artillery;
+      if (artS.bossShieldRegenPerSec > 0 && this.shieldHalo.hp < this.shieldHalo.maxHp) {
+        this.shieldRegenAcc += artS.bossShieldRegenPerSec * this.maxHp * dt;
+        if (this.shieldRegenAcc >= 0.5) {
+          this.shieldHalo.hp = Math.min(this.shieldHalo.maxHp, this.shieldHalo.hp + this.shieldRegenAcc);
+          this.shieldRegenAcc = 0;
+        }
+      }
+    }
+    // v3.4 EASY residual shield: light single segment only once P2+ && low HP.
+    if (!this.easyShieldArmed && this.scene.aiDirector.spec.id === 'easy'
+      && this.phaseIndex >= 1 && this.shieldSegLeft <= 0 && this.shieldSegTotal === 0
+      && this.hp <= this.maxHp * 0.45) {
+      this.easyShieldArmed = true;
+      this.armPhaseShield(this.phaseIndex);
+    }
+    this.updateEnrage();
+    // 残血狂暴: pulsing ember tail around the core (HARD highlight)
+    if (this.enraged && now - this.enrageFxAt > 85) {
+      this.enrageFxAt = now;
+      const [ecx, ecy] = this.config?.coreOffset ?? [0, 26];
+      fx.hitSpark(
+        this.x + ecx + Phaser.Math.Between(-26, 26),
+        this.y + ecy + Phaser.Math.Between(-20, 20),
+        0xff6a4a, 2,
+      );
+    }
     if (this.hp <= this.maxHp * 0.5) {
       fx.emitDamageSmoke(this.x, this.y, now, `boss${this.fxKey}`);
       if (now - this.emberFxCooldown > 260 && quality.tier !== 'saver') {
@@ -1134,16 +1603,16 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
         // Stream still firing: pause the next-attack timer completely (no overlapping attacks).
         return;
       }
-      // Stream just ended: difficulty-scaled breathing window before the next attack.
-      // v1.9: NORMAL 1.0~1.4s / HARD 0.6~0.95s（HARD 不再发呆，EASY 保持宽容）。
-      const restDiff = this.scene.aiDirector.spec.id;
-      const rest = restDiff === 'hard' ? Phaser.Math.FloatBetween(0.6, 0.95)
-        : restDiff === 'normal' ? Phaser.Math.FloatBetween(1.0, 1.4)
-          : Phaser.Math.FloatBetween(1.1, 1.5);
-      this.attackTimer = rest * (restDiff === 'hard' ? 1 : clamp(this.scene.aiDirector.artillery.phasePaceMult, 0.9, 1.18));
+      // Stream just ended: tier breathing window (EASY 1.2~1.5 / NORMAL 0.8~1.15 / HARD 0.48~0.75 s).
+      const artR = this.scene.aiDirector.artillery;
+      this.attackTimer = Phaser.Math.FloatBetween(artR.restMinMs, artR.restMaxMs) / 1000
+        / Math.max(0.6, this.scene.aiDirector.modifiers.fireRateMult)
+        * (this.enraged ? 0.86 : 1);
       return;
     }
 
+    // 0.6s phase-charge roar / shield-break stagger lock: no new attack starts.
+    if (this.scene.time.now < this.phaseChargeUntil) return;
     this.attackTimer -= dt;
     if (this.attackTimer <= 0) this.startNextAttack();
   }
@@ -1153,6 +1622,8 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     this.state = 'dying';
     this.clearTimers();
     this.stream = null;
+    this.shieldHalo?.detach();
+    this.shieldSegLeft = 0;
     disablePooledBody(this);
     // Capture surviving / destroyed turret coordinates before the choreography
     // takes over; the death director detonates them in staggered layers.
@@ -1170,6 +1641,8 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
   finishDeath(): void {
     this.state = 'dead';
     this.clearTimers();
+    this.shieldHalo?.detach();
+    this.shieldSegLeft = 0;
     this.clearDecals();
     this.destroyParts();
     disablePooledBody(this);
@@ -1183,6 +1656,10 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     this.state = 'idle';
     this.clearTimers();
     this.stream = null;
+    this.shieldHalo?.detach();
+    this.shieldSegLeft = 0;
+    this.enraged = false;
+    this.phaseChargeUntil = 0;
     this.clearDecals();
     this.destroyParts();
     disablePooledBody(this);

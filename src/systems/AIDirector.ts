@@ -438,6 +438,100 @@ export const ENEMY_BULLET_CAP: Record<DifficultyMode, number> = {
   hard: 128,
 };
 
+/**
+ * v3.4 三档 Boss 战力基线 — every tier range is honoured exactly by
+ * `computeArtillery()` (interpolated by live skill / playerPower / EVO / stance,
+ * then clamped inside [min, max]). Nothing may exceed these envelopes.
+ */
+export interface BossTierSpec {
+  /** Legacy-baseline HP boost range (low skill/power → high skill/power). */
+  hpBoost: [number, number];
+  /** Phase pace multiplier range (slow → fast; always lower number = faster). */
+  pace: [number, number];
+  /** Lead-aim factor range (light → heavy lead prediction). */
+  leadAim: [number, number];
+  /** Combo-chance range (0..1). */
+  combo: [number, number];
+  restMs: [number, number];
+  enrageThreshold: number;
+  clusterDepth: 1 | 2;
+  clusterStars: number;
+  bossBulletCap: number;
+  shieldSegments: number;
+  shieldFrac: number;
+  shieldRegenPerSec: number;
+  shieldBreakStunMs: number;
+  ringGapDeg: number;
+  pincerGapPx: number;
+  regenFrac: [number, number];
+}
+
+export const BOSS_TIER_SPECS: Record<DifficultyMode, BossTierSpec> = {
+  easy: {
+    hpBoost: [1.25, 1.35],
+    pace: [0.85, 0.95],
+    leadAim: [0.15, 0.3],
+    combo: [0, 0.12],
+    restMs: [1200, 1500],
+    enrageThreshold: 0.22,
+    clusterDepth: 1,
+    clusterStars: 6,
+    bossBulletCap: 62,
+    // EASY: no scripted phase shield — only a light single-segment shield
+    // once the Boss drops into P2+ at low HP (handled by Boss.checkPhaseShield).
+    shieldSegments: 0,
+    shieldFrac: 0.03,
+    shieldRegenPerSec: 0,
+    shieldBreakStunMs: 0,
+    ringGapDeg: 78,
+    pincerGapPx: 140,
+    regenFrac: [0, 0],
+  },
+  normal: {
+    hpBoost: [1.6, 1.85],
+    pace: [0.72, 0.85],
+    leadAim: [0.45, 0.65],
+    combo: [0.25, 0.45],
+    restMs: [800, 1150],
+    enrageThreshold: 0.3,
+    clusterDepth: 1,
+    clusterStars: 8,
+    bossBulletCap: 102,
+    shieldSegments: 1,
+    shieldFrac: 0.05,
+    shieldRegenPerSec: 0.004,
+    shieldBreakStunMs: 500,
+    ringGapDeg: 64,
+    pincerGapPx: 115,
+    regenFrac: [0.01, 0.04],
+  },
+  hard: {
+    hpBoost: [2.1, 2.5],
+    pace: [0.58, 0.74],
+    leadAim: [0.7, 0.88],
+    combo: [0.55, 0.8],
+    restMs: [480, 750],
+    enrageThreshold: 0.38,
+    clusterDepth: 2,
+    clusterStars: 8,
+    bossBulletCap: 150,
+    shieldSegments: 3,
+    shieldFrac: 0.075,
+    shieldRegenPerSec: 0.006,
+    shieldBreakStunMs: 900,
+    ringGapDeg: 54,
+    pincerGapPx: 96,
+    regenFrac: [0.02, 0.06],
+  },
+};
+
+/** Legacy bossHpClamp bounds before the v3.4 tier boost (baseline for ratio checks). */
+const LEGACY_BOSS_HP_CLAMP: Record<DifficultyMode, [number, number]> = {
+  easy: [0.75, 3.6],
+  normal: [1.0, 6.8],
+  hard: [1.18, 9.8],
+};
+
 /* ================================================================ */
 /*  V3 入屏保护 (entry-screen protection)                            */
 /* ================================================================ */
@@ -510,10 +604,43 @@ export const ENEMY_MISSILE_MAX_LIFE_MS = 5600;
 export interface BossArtilleryParams {
   /** Boss & mini-boss HP multiplier (被攻击持久度). */
   bossHpMult: number;
+  /** v3.4 boss-tier HP multiplier applied over the legacy baseline (1.25~1.35 / 1.60~1.85 / 2.10~2.50). */
+  bossHpTierMult: number;
+  /** Legacy pre-boost HP multiplier (for F9 / QA ratio checks). */
+  bossHpBaseline: number;
+  /** Mini-boss share (60 % of the boss tier boost): 1 + (bossHpMult - 1) * 0.6. */
+  miniBossHpMult: number;
   /** Armour/shield regeneration fraction at phase transitions (护盾再生), 0..0.06. */
   bossRegenFrac: number;
   /** Post-phase / enrage attack-interval multiplier (阶段转换节奏; lower = faster). */
   phasePaceMult: number;
+  /** Breathing window between attacks (ms) — EASY 1200~1500 / NORMAL 800~1150 / HARD 480~750. */
+  restMinMs: number;
+  restMaxMs: number;
+  /** 一阶运动学提前量拦截: aim-point lead factor (0.15~0.30 / 0.45~0.65 / 0.70~0.88). */
+  leadAimFactor: number;
+  /** 复合协同招式概率 (0~0.12 / 0.25~0.45 / 0.55~0.80). */
+  comboChance: number;
+  /** 子母分裂嵌套层级 (1 = single split; 2 = HARD nested split). */
+  clusterDepth: 1 | 2;
+  /** 子母弹一阶分裂星弹数量 (6 / 8 / 8). */
+  clusterStars: number;
+  /** 残血狂暴阈值 (0.22 / 0.30 / 0.38). */
+  enrageThreshold: number;
+  /** 仅 Boss 战放宽的敌弹软上限 (62 / 102 / 150); normal play keeps ENEMY_BULLET_CAP. */
+  bossBulletCap: number;
+  /** 阶段护盾段数 (EASY 0 → 残血 P2+ 轻量单段; NORMAL 1; HARD 3 multi-segment). */
+  bossShieldSegments: number;
+  /** 每段护盾耐久 = maxHp × bossShieldFrac. */
+  bossShieldFrac: number;
+  /** 护盾存活期每秒再生 (fraction of maxHp). */
+  bossShieldRegenPerSec: number;
+  /** 破盾僵直窗口 (ms): EASY 0 / NORMAL 500 / HARD 900. */
+  bossShieldBreakStunMs: number;
+  /** 缺口环安全缺口角度 (78° / 64° / 54°). */
+  ringGapDeg: number;
+  /** 夹击激光中央安全带最小间距 (px): 140 / 115 / 96 (never below 96). */
+  pincerGapPx: number;
   /** 正弦波纹光带: lateral amplitude multiplier. */
   sineAmpMult: number;
   /** 正弦波纹光带: lateral frequency multiplier. */
@@ -699,7 +826,12 @@ export class AIDirector {
   };
   /** Boss artillery trajectory/persistence envelope (see BossArtilleryParams). */
   readonly artillery: BossArtilleryParams = {
-    bossHpMult: 1, bossRegenFrac: 0, phasePaceMult: 1,
+    bossHpMult: 1, bossHpTierMult: 1, bossHpBaseline: 1, miniBossHpMult: 1,
+    bossRegenFrac: 0, phasePaceMult: 1, restMinMs: 1200, restMaxMs: 1500,
+    leadAimFactor: 0.45, comboChance: 0.25, clusterDepth: 1, clusterStars: 8,
+    enrageThreshold: 0.3, bossBulletCap: 102,
+    bossShieldSegments: 0, bossShieldFrac: 0.05, bossShieldRegenPerSec: 0, bossShieldBreakStunMs: 0,
+    ringGapDeg: 64, pincerGapPx: 115,
     sineAmpMult: 1, sineFreqMult: 1, clusterDelayMult: 1, laserSweepMult: 1,
   };
 
@@ -1007,9 +1139,41 @@ export class AIDirector {
     return this.phase;
   }
 
-  /** Active enemy bullet soft cap for the current difficulty. */
+  /**
+   * Active enemy bullet soft cap for the current difficulty.
+   * v3.4: a LIVE Boss / mini-boss encounter temporarily widens the cap to the
+   * artillery `bossBulletCap` (62 / 102 / 150) — normal play keeps the fair
+   * global cap, and the widening always stays inside the hardware ceiling.
+   */
   get enemyBulletCap(): number {
+    const base = ENEMY_BULLET_CAP[this.spec.id];
+    if (this.telemetry.bossActive) {
+      return Math.max(base, Math.min(150, this.artillery.bossBulletCap));
+    }
+    return base;
+  }
+
+  /** Normal (non-boss) enemy bullet soft cap for the current difficulty. */
+  get normalEnemyBulletCap(): number {
     return ENEMY_BULLET_CAP[this.spec.id];
+  }
+
+  /**
+   * v3.4: hottest player camp zone from the live sampling (0 左 / 1 中 / 2 右 / 3 底).
+   * Consumed by Boss「hotspotDeny」to tilt one non-lethal forcing salvo that lane.
+   */
+  get hotspotZone(): 0 | 1 | 2 | 3 {
+    const z = this.zoneMs;
+    const total = Math.max(1, z[0] + z[1] + z[2]);
+    if (this.bottomCampMs > total * 0.42) return 3;
+    if (z[0] >= z[1] && z[0] >= z[2]) return 0;
+    if (z[2] >= z[0] && z[2] >= z[1]) return 2;
+    return 1;
+  }
+
+  /** F9 / QA hook: recompute the artillery envelope immediately (no 2 s sample wait). */
+  debugRefreshArtillery(): void {
+    this.computeArtillery();
   }
 
   /**
@@ -2467,15 +2631,22 @@ export class AIDirector {
   }
 
   /**
-   * Boss 军火库 artillery envelope: boss/mini-boss persistence (HP, armour
-   * regeneration at phase transitions, phase pacing) and trajectory shaping
-   * (sine amplitude/frequency, cluster split delay, laser sweep speed) all
-   * follow the AI Director's live skill read, flow phase, difficulty clamps
-   * and the player's per-act 降压/维持/加压 stance.
+   * Boss 军火库 artillery envelope (v3.4 分层强化).
+   *
+   * Every difficulty owns a hard envelope in BOSS_TIER_SPECS; live skill,
+   * steady-state playerPower, EVO level, flow phase and the per-act stance only
+   * move the slider INSIDE that envelope (`k` 0..1), so 游侠/王牌/噩梦 always
+   * stay in their promised ranges and never cross tiers:
+   *   - HP boost over the legacy baseline: 1.25~1.35 / 1.60~1.85 / 2.10~2.50
+   *   - phasePaceMult (lower = faster):     0.95~0.85 / 0.85~0.72 / 0.74~0.58
+   *   - leadAimFactor:                      0.15~0.30 / 0.45~0.65 / 0.70~0.88
+   *   - comboChance:                        0~12% / 25~45% / 55~80%
+   *   - rest window, shields, enrage, boss bullet cap, ring gap, pincer gap…
    */
   private computeArtillery(): void {
     const art = this.artillery;
     const specId = this.spec.id;
+    const tier = BOSS_TIER_SPECS[specId];
     const skill = clamp(this.liveSkill, 0, 1);
     const struggling = this.phase === 'RESCUE' || this.isLowLife();
     const raise = this.actBiasChoice === 'raise';
@@ -2483,20 +2654,68 @@ export class AIDirector {
 
     // 使用不含临时 OVERDRIVE/临时支援的稳态基线功率；0.78 指数防后期秒杀
     const powerBoss = Math.pow(clamp(this.basePlayerPowerEstimate, 0.35, 24), 0.78);
-    const hpBase = (specId === 'easy' ? 0.90 : specId === 'hard' ? 1.16 : 1.02)
+    const powerK = clamp((powerBoss - 0.75) / 2.6, 0, 1);
+    // Single 0..1 slider: 60 % live skill + 30 % power/EVO feed-forward + stance.
+    let k = clamp(0.6 * skill + 0.3 * powerK + 0.06 * Math.min(5, this.evoLevel), 0, 1);
+    if (this.phase === 'PEAK') k = clamp(k + 0.08, 0, 1);
+    if (raise) k = clamp(k + 0.14, 0, 1);
+    if (lower) k = clamp(k - 0.22, 0, 1);
+    if (struggling) k = clamp(k * 0.35, 0, 1);
+
+    /* ---- 1) Boss HP: legacy baseline × tier boost (clamped inside tier bounds) ---- */
+    const legacyBase = (specId === 'easy' ? 0.90 : specId === 'hard' ? 1.16 : 1.02)
       * (0.90 + 0.24 * skill) * powerBoss;
-    let hp = hpBase * (raise ? 1.1 : lower ? 0.87 : 1);
-    if (struggling) hp *= 0.85;
-    art.bossHpMult = clamp(hp, this.spec.bossHpClamp[0], this.spec.bossHpClamp[1]);
+    let legacyRaw = legacyBase * (raise ? 1.1 : lower ? 0.87 : 1);
+    if (struggling) legacyRaw *= 0.85;
+    const legacyClamp = LEGACY_BOSS_HP_CLAMP[specId];
+    const baseline = clamp(legacyRaw, legacyClamp[0], legacyClamp[1]);
+    const hpBoost = tier.hpBoost[0] + (tier.hpBoost[1] - tier.hpBoost[0]) * k;
+    const boostedMin = legacyClamp[0] * tier.hpBoost[0];
+    const boostedMax = legacyClamp[1] * tier.hpBoost[1];
+    art.bossHpBaseline = baseline;
+    art.bossHpTierMult = hpBoost;
+    art.bossHpMult = clamp(baseline * hpBoost, boostedMin, boostedMax);
+    art.miniBossHpMult = 1 + (art.bossHpMult - 1) * 0.6;
 
-    let regen = clamp((skill - 0.6) * 0.11, 0, 0.05) * (raise ? 1.35 : lower ? 0.5 : 1);
-    if (struggling) regen = 0;
-    art.bossRegenFrac = Math.min(0.06, regen);
+    /* ---- 2) Shield regeneration at phase transitions ---- */
+    let regen = (tier.regenFrac[0] + (tier.regenFrac[1] - tier.regenFrac[0]) * k) * (raise ? 1.15 : lower ? 0.5 : 1);
+    if (struggling) regen *= 0.4;
+    art.bossRegenFrac = clamp(regen, 0, tier.regenFrac[1]);
 
-    let pace = clamp(1.14 - 0.22 * skill, 0.85, 1.18) * (raise ? 0.9 : lower ? 1.1 : 1);
-    if (struggling) pace = Math.min(1.2, pace * 1.12);
-    art.phasePaceMult = clamp(pace, 0.72, 1.24);
+    /* ---- 3) Phase pacing + breathing window (higher k → tighter) ---- */
+    // tier.pace = [slowest(0.95/0.85/0.74), fastest(0.85/0.72/0.58)] with low/high k
+    let pace = tier.pace[0] + (tier.pace[1] - tier.pace[0]) * k;
+    art.phasePaceMult = clamp(pace, tier.pace[1], tier.pace[0]);
+    // Breathing window inside the tier's [lo, hi] ms: low k stretches toward hi, high k tightens to lo.
+    const restLo = tier.restMs[0];
+    const restHi = tier.restMs[1];
+    const restHiK = clamp(restHi - (restHi - restLo) * 0.85 * k, restLo, restHi);
+    art.restMaxMs = restHiK;
+    art.restMinMs = clamp(restLo + (restHiK - restLo) * 0.4, restLo, restHiK);
 
+    /* ---- 4) Predictive lead-aim, combo chance, enrage threshold ---- */
+    art.leadAimFactor = clamp(
+      tier.leadAim[0] + (tier.leadAim[1] - tier.leadAim[0]) * k,
+      tier.leadAim[0], tier.leadAim[1],
+    );
+    art.comboChance = clamp(
+      tier.combo[0] + (tier.combo[1] - tier.combo[0]) * k,
+      tier.combo[0], tier.combo[1],
+    );
+    art.enrageThreshold = tier.enrageThreshold;
+
+    /* ---- 5) Cluster depth / star count, boss bullet cap, shields, gaps ---- */
+    art.clusterDepth = tier.clusterDepth;
+    art.clusterStars = tier.clusterStars;
+    art.bossBulletCap = tier.bossBulletCap;
+    art.bossShieldSegments = tier.shieldSegments;
+    art.bossShieldFrac = tier.shieldFrac;
+    art.bossShieldRegenPerSec = tier.shieldRegenPerSec;
+    art.bossShieldBreakStunMs = tier.shieldBreakStunMs;
+    art.ringGapDeg = tier.ringGapDeg;
+    art.pincerGapPx = Math.max(96, tier.pincerGapPx);
+
+    /* ---- 6) Trajectory shaping (sine ribbons / clusters / sweep lasers) ---- */
     const stanceAmp = raise ? 1.1 : lower ? 0.86 : 1;
     art.sineAmpMult = clamp((0.9 + 0.28 * skill) * stanceAmp, 0.7, 1.4);
     art.sineFreqMult = clamp((0.88 + 0.24 * skill) * (raise ? 1.06 : lower ? 0.92 : 1), 0.72, 1.34);

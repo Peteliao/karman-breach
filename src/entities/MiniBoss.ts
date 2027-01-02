@@ -56,6 +56,8 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
   private lastFlashTime = 0;
   private ribbonPhase = 0;
   private lastTurretOffsets: [number, number][] = [[-52, 10], [52, 10]];
+  /** v3.4 advanced-ballistics rotation cursor. */
+  private advCursor = 0;
   /** Flagship-tier internal Glow filter on the mini-boss hull (created lazily). */
   private coreGlow: Phaser.Filters.Glow | null = null;
 
@@ -103,6 +105,7 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
     this.hoverTime = 0;
     this.lastFlashTime = 0;
     this.ribbonPhase = Phaser.Math.Between(0, 360) * (Math.PI / 180);
+    this.advCursor = 0;
 
     this.setData('baseTint', undefined);
     this.clearTint();
@@ -253,6 +256,24 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
         const heal = Math.round(this.maxHp * art.bossRegenFrac * 0.6);
         if (heal > 0) this.hp = Math.min(this.maxHp * 0.62, this.hp + heal);
       }
+      // v3.4: NORMAL/HARD re-arm a fresh shield segment when entering enrage phase.
+      if (this.scene.aiDirector.spec.id !== 'easy'
+        && this.scene.aiDirector.wantsMiniBossShield(this.actNumber, this.overtimeLevel)) {
+        const ai = this.scene.aiDirector;
+        if (!this.shield) this.shield = new ShieldHalo();
+        const self = this;
+        this.shield.attach(
+          this.scene,
+          ai.enemyShieldHp('miniboss'),
+          Math.round(ai.enemyShieldTtlMs() * 1.35),
+          0xffc857,
+          this.scene.time.now,
+          () => {
+            self.scene.fx.popupText(self.x, self.y - 52, '中 Boss 护盾破碎!', '#ffd76a', 20);
+            self.attackTimer += 0.5;
+          },
+        );
+      }
       const acc = this.def?.accent ?? 0xffc857;
       this.scene.fx.pulseRing(this.x, this.y, acc, 0.25, 3.2, 560, 0.9);
       this.scene.fx.shake(220, 0.01);
@@ -309,8 +330,12 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
       const c0 = this.corePos();
       def.accent && this.scene.fx.telegraphCharge(c0.x, c0.y, def.accent, def.gimmick === 'matrix' ? 240 : 220);
     }
-    // 镜像幽灵战机：隔次攻击直接复制玩家最爱武器
-    if (def.gimmick === 'matrix' && this.attackIndex % 2 === 1) {
+    // v3.4: mini-bosses inherit the boss advanced ballistics at 60 % weight —
+    // every 4th attack runs a lead-aim / pulse-curve / braid / hotspot pattern.
+    const adv = this.pickAdvanced();
+    if (adv && def.gimmick !== 'matrix') {
+      this.runAdvanced(adv);
+    } else if (def.gimmick === 'matrix' && this.attackIndex % 2 === 1) {
       this.runMirrorWeapon();
     } else {
       this.runAttack(name);
@@ -360,6 +385,88 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
       });
     }
     s.fx.popupText(this.x, this.y - 44, use === 'blue' ? '镜像·蓝激光' : use === 'purple' ? '镜像·紫追踪' : '镜像·红弹幕', '#ff8ae8', 15);
+  }
+
+  /**
+   * v3.4: every 4th mini-boss attack (from act 2 / enraged phase on) runs one
+   * of the shared advanced ballistics, mirroring the boss arsenal at 60 % scale.
+   */
+  private pickAdvanced(): 'lead' | 'pulse' | 'braid' | 'hotspot' | null {
+    if (this.attackIndex <= 0 || this.attackIndex % 4 !== 0) return null;
+    if (this.phaseIndex < 1 && this.actNumber < 2) return null;
+    const ai = this.scene.aiDirector;
+    const pool: ('lead' | 'pulse' | 'braid' | 'hotspot')[] = ai.spec.id === 'easy'
+      ? ['lead', 'pulse', 'braid']
+      : ['lead', 'pulse', 'braid', 'hotspot'];
+    const pick = pool[this.advCursor % pool.length];
+    this.advCursor += 1;
+    return pick;
+  }
+
+  private runAdvanced(kind: 'lead' | 'pulse' | 'braid' | 'hotspot'): void {
+    const s = this.scene;
+    const def = this.def;
+    if (!def) return;
+    const accent = def.accent;
+    const art = s.aiDirector.artillery;
+    const alive = (i: number) => this.parts[i]?.alive === true;
+    if (kind === 'lead') {
+      const c = this.corePos();
+      s.enemyLeadAimFan(c.x, c.y, 3, 16, 230, false, {
+        telegraphMs: 500,
+        anchor: () => (this.state === 'active' ? this.corePos() : null),
+        color: accent,
+      });
+      this.addTimer(420, () => {
+        if (this.state !== 'active') return;
+        const idx = alive(0) ? 0 : alive(1) ? 1 : undefined;
+        const p = idx !== undefined ? this.muzzlePos(idx) : this.corePos();
+        s.enemyLeadAimFan(p.x, p.y, 2, 10, 250, true, { color: accent });
+      });
+      return;
+    }
+    if (kind === 'pulse') {
+      const c = this.corePos();
+      const deg = radToDeg(Math.atan2(s.player.y - c.y, s.player.x - c.x));
+      s.enemyPulseFan(c.x, c.y, 5, 52, deg, 296,
+        { decelMs: 320, holdMs: 350, hoverSpeed: 42, burstSpeed: 330 },
+        { tint: accent, trailColor: accent });
+      const idx = alive(0) ? 0 : alive(1) ? 1 : undefined;
+      this.addTimer(500, () => {
+        if (this.state !== 'active') return;
+        const p = idx !== undefined ? this.muzzlePos(idx) : this.corePos();
+        s.enemyAimedFan(p.x, p.y, 2, 14, 224);
+      });
+      return;
+    }
+    if (kind === 'braid') {
+      const amp = 48 * art.sineAmpMult;
+      const freq = 4.4 * art.sineFreqMult;
+      for (let k = 0; k < 4; k++) {
+        this.addTimer(k * 170, () => {
+          if (this.state !== 'active') return;
+          const c = this.corePos();
+          if (s.aiDirector.spec.id === 'easy') {
+            s.enemySineShot(c.x, c.y, 90, 156, amp, freq, this.ribbonPhase + k * 0.8, accent);
+          } else {
+            s.enemyBraidShot(c.x, c.y, 1, amp, freq, this.ribbonPhase + k * 0.8, 158, accent);
+          }
+        });
+      }
+      return;
+    }
+    // hotspot (NORMAL/HARD): tilt one forcing burst into the player's hot lane.
+    const zone = s.aiDirector.hotspotZone;
+    const laneX = zone === 0 ? 78 : zone === 2 ? GAME_WIDTH - 78 : GAME_WIDTH / 2;
+    const p0 = s.player;
+    const c = this.corePos();
+    const ang = radToDeg(Math.atan2(p0.y - c.y, (p0.x * 0.45 + laneX * 0.55) - c.x));
+    s.enemyClusterShell(c.x, c.y, ang, 204, 220, accent, { count: 6 });
+    this.addTimer(300, () => {
+      if (this.state !== 'active') return;
+      const q = this.corePos();
+      s.enemyAimedFan(q.x, q.y, 2, 14, 222);
+    });
   }
 
   private runAttack(name: MiniBossAttack): void {

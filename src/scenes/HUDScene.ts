@@ -889,6 +889,12 @@ export class HUDScene extends Phaser.Scene {
     const v3Power = `V3 PWR ×${d.playerPower.toFixed(1)} | HP MULT ×${m.enemyHpMult.toFixed(2)} (PI ${d.hpPi >= 0 ? '+' : ''}${d.hpPi.toFixed(2)}) | T3: ${d.t3Active}/${d.t3Cap}`;
     const v3Ttk = `V3 AVG TTK: ${d.avgTtlMs >= 0 ? `${(d.avgTtlMs / 1000).toFixed(2)}s` : '—'} / 目标 ${(d.targetTtlMs / 1000).toFixed(2)}s | OFFSCR 挡弹: ${d.offscreenBlocked}`;
     const v3Tactic = `V3 TACTIC: ${d.tactic}${d.tacticLabel ? ` (${d.tacticLabel})` : ''} | EMPTY: ${d.emptySec.toFixed(1)}s | 敌 ${d.activeEnemies}`;
+    // v3.4 Boss artillery debug line: BOSS: P2/3 | LEAD: 0.78 | COMBO: 65% | ENRAGE: ON | BOSS CAP: 150
+    const bossRef = this.gs?.boss;
+    const bossPhases = Math.max(1, bossRef?.phases?.length ?? 1);
+    const bossPhase = bossRef ? Math.min(bossPhases, (bossRef.phaseIndex ?? 0) + 1) : 0;
+    const bossArt = aiDirector.artillery;
+    const bossLine = `BOSS: ${bossRef ? `P${bossPhase}/${bossPhases}` : '—'} | LEAD: ${bossArt.leadAimFactor.toFixed(2)} | COMBO: ${Math.round(bossArt.comboChance * 100)}% | ENRAGE: ${bossRef?.enraged ? 'ON' : 'OFF'} | BOSS CAP: ${bossArt.bossBulletCap}`;
     txt.setText(
       `LOOT BUDGET ${Math.round(d.budget)}/${Math.round(d.budgetMax)}  ACT预算 ${d.actBudgetLeft}/${d.actBudgetMax}  PITY U:${d.pityUpgradeSec.toFixed(0)}s S:${d.pitySustainSec.toFixed(0)}s\n`
       + `BULLETS P:${pb} / E:${eb}   1UP ${d.oneUpLeft}/${d.oneUpTotal}   ACT ${d.actNumber}${d.overtimeLevel > 0 ? ` OT-${d.overtimeLevel}` : ''}\n`
@@ -897,6 +903,7 @@ export class HUDScene extends Phaser.Scene {
       + `${v3Power}\n`
       + `${v3Ttk}\n`
       + `${v3Tactic}\n`
+      + `${bossLine}\n`
       // V2 live params: missile turn / scatter / buff duration / tier / blitz / stance / shields
       + `V2 导弹转向 ×${d.missileTurn.toFixed(2)} (上限1.60) | 散偏 ±${d.scatterDeg.toFixed(0)}° | 增益持续 ×${d.buffDur.toFixed(2)}\n`
       + `V2 敌方梯队 ≤T${d.enemyTier} (T3存活 ${d.t3Active}) | 突袭 ${d.blitzTriggered}/${d.blitzPlanned} | 表态 ${d.biasLabel} ${biasVal >= 0 ? '+' : ''}${biasVal.toFixed(2)}\n`

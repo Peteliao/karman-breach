@@ -18,6 +18,38 @@ export interface BulletClusterSpec {
   frame: string;
   speed: number;
   tint?: number;
+  /** v3.4: optional time-based detonation (ms after fire) in addition to distance. */
+  splitAtMs?: number;
+  /** Visual scale / spin for emitted starlets (defaults 0.62 / 5.5). */
+  scale?: number;
+  spin?: number;
+  /**
+   * v3.4 嵌套分裂: the first `carriers` starlets (default 1) become second-stage
+   * "needle" shells that burst again after `delayMs` / `splitDist`.
+   */
+  nested?: {
+    count: number;
+    frame: string;
+    speed: number;
+    splitDist?: number;
+    delayMs?: number;
+    carriers?: number;
+    radiusScale?: number;
+    scale?: number;
+    spin?: number;
+  };
+}
+
+/** v3.4 变速脉冲波浪弹: 初速快 → 悬停减速充能 → 二次猛然加速. */
+export interface BulletPulseSpec {
+  /** Time spent decelerating from the launch speed to `hoverSpeed` (ms). */
+  decelMs: number;
+  /** Hold (charge) window at `hoverSpeed` before the burst (ms). */
+  holdMs: number;
+  /** Speed held during the charge window. */
+  hoverSpeed: number;
+  /** Speed after the burst phase. */
+  burstSpeed: number;
 }
 
 export interface BulletFireOptions {
@@ -60,6 +92,8 @@ export interface BulletFireOptions {
   boomerangAtAge?: number;
   /** 子母分裂弹 spec (see BulletClusterSpec). */
   cluster?: BulletClusterSpec;
+  /** v3.4 变速脉冲波浪弹 three-phase speed curve (all fields pooled-reset). */
+  pulse?: BulletPulseSpec;
   /** Coloured trail particle accent + emission period (ms). */
   trailColor?: number;
   trailMs?: number;
@@ -101,6 +135,15 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
   cluster: BulletClusterSpec | null = null;
   private clusterTraveled = 0;
   private clusterDone = false;
+  /* ---- v3.4 pulse-curve fields (zero-alloc, reset on every fire) ---- */
+  private pulseDecelMs = 0;
+  private pulseHoldMs = 0;
+  private pulseHoverSpeed = 0;
+  private pulseBurstSpeed = 0;
+  private pulseStartSpeed = 0;
+  private pulseBaseTint = -1;
+  private pulseBlinkOn = false;
+  private pulseBursting = false;
   trailColor = 0;
   private trailMs = 0;
   visualId: WeaponVisualId | null = null;
@@ -143,6 +186,26 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
     this.cluster = opts.cluster ?? null;
     this.clusterTraveled = 0;
     this.clusterDone = false;
+    // v3.4 pulse curve
+    if (opts.pulse) {
+      this.pulseDecelMs = Math.max(1, opts.pulse.decelMs);
+      this.pulseHoldMs = Math.max(1, opts.pulse.holdMs);
+      this.pulseHoverSpeed = Math.max(10, opts.pulse.hoverSpeed);
+      this.pulseBurstSpeed = Math.max(20, opts.pulse.burstSpeed);
+      this.pulseStartSpeed = Math.hypot(opts.vx, opts.vy);
+      this.pulseBaseTint = opts.tint !== undefined ? opts.tint : -1;
+      this.pulseBlinkOn = false;
+      this.pulseBursting = false;
+    } else {
+      this.pulseDecelMs = 0;
+      this.pulseHoldMs = 0;
+      this.pulseHoverSpeed = 0;
+      this.pulseBurstSpeed = 0;
+      this.pulseStartSpeed = 0;
+      this.pulseBaseTint = -1;
+      this.pulseBlinkOn = false;
+      this.pulseBursting = false;
+    }
     this.trailColor = opts.trailColor ?? 0;
     this.trailMs = opts.trailMs ?? 0;
     this.visualId = opts.visualId ?? null;
@@ -194,6 +257,12 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
       this.sine.vx *= scale / this.appliedTimeScale;
       this.sine.vy *= scale / this.appliedTimeScale;
     }
+    if (this.pulseHoldMs > 0) {
+      const pr = scale / this.appliedTimeScale;
+      this.pulseStartSpeed *= pr;
+      this.pulseHoverSpeed *= pr;
+      this.pulseBurstSpeed *= pr;
+    }
     this.appliedTimeScale = scale;
   }
 
@@ -204,6 +273,14 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
     this.targetGetter = null;
     this.sine = null;
     this.cluster = null;
+    this.pulseDecelMs = 0;
+    this.pulseHoldMs = 0;
+    this.pulseHoverSpeed = 0;
+    this.pulseBurstSpeed = 0;
+    this.pulseStartSpeed = 0;
+    this.pulseBaseTint = -1;
+    this.pulseBlinkOn = false;
+    this.pulseBursting = false;
     this.boomerangAtAge = 0;
     this.boomerangActive = false;
     this.homingDelayMs = 0;
@@ -232,10 +309,59 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
     // --- 子母分裂弹: burst into starlets once the shell has travelled far enough ---
     if (this.cluster && !this.clusterDone) {
       this.clusterTraveled += speed * dt;
-      if (this.clusterTraveled >= this.cluster.splitDist) {
+      const byDist = this.clusterTraveled >= this.cluster.splitDist;
+      const byTime = this.cluster.splitAtMs !== undefined && this.cluster.splitAtMs > 0 && this.age >= this.cluster.splitAtMs;
+      if (byDist || byTime) {
         this.clusterDone = true;
         (this.scene as unknown as GameScene).splitEnemyCluster(this);
         return;
+      }
+    }
+
+    // --- v3.4 变速脉冲波浪弹: 初速快 → 悬停充能闪白 → 二次猛然加速 ---
+    if (this.pulseHoldMs > 0) {
+      const d1 = this.pulseDecelMs;
+      const hold = this.pulseHoldMs;
+      const hover = this.pulseHoverSpeed;
+      const age = this.age;
+      if (age < d1) {
+        // smoothstep deceleration from launch speed to hover speed
+        const k = age / d1;
+        const s = k * k * (3 - 2 * k);
+        speed = this.pulseStartSpeed + (hover - this.pulseStartSpeed) * s;
+        vx = Math.cos(ang) * speed;
+        vy = Math.sin(ang) * speed;
+        this.setVelocity(vx, vy);
+      } else if (age < d1 + hold) {
+        // charge window: parked at hover speed, white flash blink
+        if (speed !== hover) {
+          speed = hover;
+          vx = Math.cos(ang) * speed;
+          vy = Math.sin(ang) * speed;
+          this.setVelocity(vx, vy);
+        }
+        const blink = Math.floor(age / 70) % 2 === 0;
+        if (blink !== this.pulseBlinkOn) {
+          this.pulseBlinkOn = blink;
+          if (blink) this.setTint(0xffffff);
+          else if (this.pulseBaseTint >= 0) this.setTint(this.pulseBaseTint);
+          else this.clearTint();
+        }
+      } else {
+        // burst: snap to the fast phase, restoring the base tint once
+        if (!this.pulseBursting) {
+          this.pulseBursting = true;
+          if (this.pulseBlinkOn) {
+            this.pulseBlinkOn = false;
+            if (this.pulseBaseTint >= 0) this.setTint(this.pulseBaseTint);
+            else this.clearTint();
+          }
+        }
+        const bk = clamp((age - d1 - hold) / 160, 0, 1);
+        speed = hover + (this.pulseBurstSpeed - hover) * bk;
+        vx = Math.cos(ang) * speed;
+        vy = Math.sin(ang) * speed;
+        this.setVelocity(vx, vy);
       }
     }
 

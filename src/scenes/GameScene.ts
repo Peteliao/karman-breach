@@ -31,7 +31,7 @@ import { Player } from '../entities/Player';
 import { Boss } from '../entities/Boss';
 import { MiniBoss } from '../entities/MiniBoss';
 import { BountyShip, type BountyKind } from '../entities/BountyShip';
-import { Bullet, type BulletClusterSpec, type HomingTarget } from '../entities/Bullet';
+import { Bullet, type BulletClusterSpec, type BulletPulseSpec, type HomingTarget } from '../entities/Bullet';
 import { Pickup } from '../entities/Pickup';
 import { BulletPool } from '../pools/BulletPool';
 import { PickupPool } from '../pools/PickupPool';
@@ -109,6 +109,9 @@ const ENDLESS_MODIFIERS: EndlessModifier[] = [
   { id: 'swift', name: '极速气流', desc: '卷轴速度 +12%' },
   { id: 'veteran', name: '精锐部队', desc: '敌机生命 +25%' },
 ];
+
+/** v3.4: clamp ceiling for the player-velocity term used in Boss lead-aim (px/s). */
+const PLAYER_LEAD_MAX_SPEED = 460;
 
 /** V3: Lv.1 red-vulcan baseline DPS — the "player power = 1.0×" anchor of the TTK closed loop. */
 const BASELINE_DPS = Math.max(1, (() => {
@@ -207,12 +210,33 @@ export interface BeamHazard {
    * swing stays slow enough (25..40° arc) to leave walkable gaps everywhere.
    */
   sweep?: { baseDeg: number; ampDeg: number; speedDegPerSec: number; len: number };
+  /**
+   * v3.4 夹击收缩激光: two beams from the Boss' left/right turrets converge
+   * downward toward a centre lane while ALWAYS keeping >= minGapPx between
+   * them (never a zero-width pinch). Far end is recomputed every frame from
+   * the live centre, and the minimum separation is guaranteed at the bottom
+   * (the tightest point), so a walkable safe lane always exists.
+   */
+  pincer?: {
+    side: -1 | 1;
+    startGapPx: number;
+    minGapPx: number;
+    shrinkMs: number;
+    centerGetter: () => number;
+  };
 }
 
 export interface BeamSpawnOptions {
   sourceGetter?: () => { x: number; y: number } | null;
   kind?: 'laser' | 'lava';
   sweep?: { baseDeg: number; ampDeg: number; speedDegPerSec: number; len: number };
+  pincer?: {
+    side: -1 | 1;
+    startGapPx: number;
+    minGapPx: number;
+    shrinkMs: number;
+    centerGetter: () => number;
+  };
 }
 
 interface LavaVent {
@@ -273,6 +297,15 @@ export class GameScene extends Phaser.Scene {
   player!: Player;
   boss!: Boss;
   miniBoss!: MiniBoss;
+  /** v3.4 smoothed player velocity (px/s) feeding Boss predictive lead-aim. */
+  playerVx = 0;
+  playerVy = 0;
+  private lastPlayerSampleX = GAME_WIDTH / 2;
+  private lastPlayerSampleY = GAME_HEIGHT * 0.8;
+  /** v3.4 last predictive-lead shot snapshot (F9 / QA). Mutated in place. */
+  readonly lastLeadAim = {
+    baseAngle: 0, leadAngle: 0, t: 0, aimX: 0, aimY: 0, lead: 0, speed: 0, predicted: false,
+  };
 
   fx!: FxManager;
   weather!: WeatherSystem;
@@ -1068,7 +1101,8 @@ export class GameScene extends Phaser.Scene {
     // AI artillery: mini-boss persistence is dynamically regulated
     // (liveSkill × flow phase × difficulty × per-act stance).
     aiDirector.setActContext(this.run.actNumber, ot, true);
-    const hp = baseHp * this.enemyHpMul() * aiDirector.artillery.bossHpMult;
+    // v3.4: mini-bosses inherit 60 % of the boss tier boost (artillery.miniBossHpMult).
+    const hp = baseHp * this.enemyHpMul() * aiDirector.artillery.miniBossHpMult;
     this.clearRemainingEnemies();
     this.clearEnemyBulletsToSparks();
     this.clearHazardsState();
@@ -2188,6 +2222,7 @@ export class GameScene extends Phaser.Scene {
       trailColor?: number;
       trailMs?: number;
       cluster?: BulletClusterSpec;
+      pulse?: BulletPulseSpec;
     },
   ): Bullet | null {
     if (!this.canSpawnEnemyBullets(1)) return null;
@@ -2231,6 +2266,7 @@ export class GameScene extends Phaser.Scene {
       trailColor: extra?.trailColor,
       trailMs: extra?.trailMs,
       cluster: extra?.cluster,
+      pulse: extra?.pulse,
     });
     if (b && this.lootSystem.isChronoActive()) b.setTimeScale(0.5);
     return b;
@@ -2312,13 +2348,25 @@ export class GameScene extends Phaser.Scene {
   /*  Boss-arsenal weapon library (5 distinct dodge experiences)       */
   /* ---------------------------------------------------------------- */
 
-  /** 子母分裂弹: heavy shell that bursts into 6 starlets after splitDist px. */
-  enemyClusterShell(x: number, y: number, angleDeg: number, speed: number, splitDist: number, tint?: number): Bullet | null {
+  /** 子母分裂弹: heavy shell that bursts into starlets after splitDist px (or splitAtMs). */
+  enemyClusterShell(
+    x: number, y: number, angleDeg: number, speed: number, splitDist: number, tint?: number,
+    opts?: { count?: number; nested?: BulletClusterSpec['nested']; splitAtMs?: number; fraction?: number },
+  ): Bullet | null {
+    const stars = clamp(Math.round(opts?.count ?? 6), 4, 10);
     const b = this.enemyShot(x, y, angleDeg, speed, true, {
       frame: 'eb_cluster_shell',
       radiusScale: 1.05,
       isMissile: true,
-      cluster: { splitDist: Math.max(120, splitDist), count: 6, frame: 'eb_starlet', speed: 168, tint },
+      cluster: {
+        splitDist: Math.max(120, splitDist),
+        count: stars,
+        frame: 'eb_starlet',
+        speed: 168,
+        tint,
+        splitAtMs: opts?.splitAtMs,
+        nested: opts?.nested,
+      },
       maxLife: 9000,
     });
     if (b) this.audio.playSfx('enemyShoot');
@@ -2326,12 +2374,17 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** 正弦波纹光带: glowing orb that snakes along a sine trajectory. */
-  enemySineShot(x: number, y: number, angleDeg: number, speed: number, amp: number, freqRad: number, phase: number, tint?: number): Bullet | null {
+  enemySineShot(
+    x: number, y: number, angleDeg: number, speed: number, amp: number, freqRad: number, phase: number, tint?: number,
+    opts?: { angVel?: number; accel?: number },
+  ): Bullet | null {
     const b = this.enemyShot(x, y, angleDeg, speed, false, {
       frame: 'eb_ribbon',
       radiusScale: 0.92,
       tint,
       sine: { amp: clamp(amp, 12, 90), freq: clamp(freqRad, 2, 12), phase },
+      angVel: opts?.angVel,
+      accel: opts?.accel,
       trailColor: tint ?? 0x7ef5ff,
       trailMs: 70,
       maxLife: 9000,
@@ -2376,6 +2429,144 @@ export class GameScene extends Phaser.Scene {
     this.audio.playSfx('enemyShoot');
   }
 
+  /* ---------------------------------------------------------------- */
+  /*  v3.4 Boss 高阶弹道库 (7 advanced dodgeable weapon algorithms)    */
+  /* ---------------------------------------------------------------- */
+
+  /**
+   * 一阶运动学拦截时间: smallest positive root of
+   * |(P + V·t) − M| = s·t (quadratic), clamped to 0..1.35 s.
+   */
+  solveLeadInterceptTime(px: number, py: number, vx: number, vy: number, mx: number, my: number, speed: number): number {
+    const dx = px - mx;
+    const dy = py - my;
+    const a = vx * vx + vy * vy - speed * speed;
+    const b = 2 * (dx * vx + dy * vy);
+    const c = dx * dx + dy * dy;
+    let t: number;
+    if (Math.abs(a) < 1e-4) {
+      t = speed > 1e-3 ? Math.sqrt(c) / speed : 0;
+    } else {
+      const disc = b * b - 4 * a * c;
+      if (disc < 0) {
+        t = speed > 1e-3 ? Math.sqrt(c) / speed : 0;
+      } else {
+        const sq = Math.sqrt(disc);
+        const t1 = (-b - sq) / (2 * a);
+        const t2 = (-b + sq) / (2 * a);
+        if (t1 > 0.02 && t2 > 0.02) t = Math.min(t1, t2);
+        else if (t1 > 0.02) t = t1;
+        else if (t2 > 0.02) t = t2;
+        else t = speed > 1e-3 ? Math.sqrt(c) / speed : 0;
+      }
+    }
+    return clamp(t, 0, 1.35);
+  }
+
+  /**
+   * ① 一阶运动学提前量拦截狙击: leads the player's smoothed velocity by
+   * `AIDirector.artillery.leadAimFactor`; optional hair-thin telegraph aim
+   * line (warning-only beam, activeMs = 0 → never deals damage) lets the
+   * player change direction at launch to shake the shot.
+   */
+  enemyLeadAimFan(
+    x: number, y: number, count: number, spreadDeg: number, speed: number,
+    heavy = false,
+    opts?: { telegraphMs?: number; anchor?: () => { x: number; y: number } | null; color?: number },
+  ): number {
+    const p = this.player;
+    const lead = clamp(aiDirector.artillery.leadAimFactor, 0, 1);
+    const vx = clamp(this.playerVx, -PLAYER_LEAD_MAX_SPEED, PLAYER_LEAD_MAX_SPEED);
+    const vy = clamp(this.playerVy, -PLAYER_LEAD_MAX_SPEED, PLAYER_LEAD_MAX_SPEED);
+    const spd = Math.max(40, speed * this.enemyBulletSpeedMul() * aiDirector.modifiers.bulletSpeedMult);
+    const t = this.solveLeadInterceptTime(p.x, p.y, vx, vy, x, y, spd);
+    const aimX = clamp(p.x + vx * t * lead, 10, GAME_WIDTH - 10);
+    const aimY = clamp(p.y + vy * t * lead, 10, GAME_HEIGHT - 10);
+    const baseAngle = radToDeg(Math.atan2(p.y - y, p.x - x));
+    const scatter = aiDirector.effectiveAimScatterDeg() * 0.5;
+    const jitter = (Math.random() - 0.5) * 2 * scatter;
+    const leadAngle = radToDeg(Math.atan2(aimY - y, aimX - x)) + jitter;
+    const snap = this.lastLeadAim;
+    snap.baseAngle = baseAngle;
+    snap.leadAngle = leadAngle;
+    snap.t = t;
+    snap.aimX = aimX;
+    snap.aimY = aimY;
+    snap.lead = lead;
+    snap.speed = spd;
+    snap.predicted = Math.abs(vx) + Math.abs(vy) > 24;
+    const tel = opts?.telegraphMs ?? 0;
+    if (tel > 0) {
+      // warning-only aim line: activeMs = 0 so it vanishes at warnMs before hit-testing
+      this.spawnEnemyBeam(x, y, aimX, aimY, tel, 0, 2.2, opts?.color ?? 0xffd76a, { sourceGetter: opts?.anchor });
+    }
+    if (!this.canSpawnEnemyBullets(count)) return leadAngle;
+    for (let i = 0; i < count; i++) {
+      const f = count === 1 ? 0.5 : i / (count - 1);
+      this.enemyShot(x, y, leadAngle + (f - 0.5) * spreadDeg, speed, heavy);
+    }
+    this.enemyMuzzleFlash(x, y, leadAngle, heavy);
+    this.audio.playSfx('enemyShoot');
+    return leadAngle;
+  }
+
+  /** ② 变速脉冲波浪扇弹: three-phase speed curve bullets (fast → hover/charge → burst). */
+  enemyPulseFan(
+    x: number, y: number, count: number, spreadDeg: number, aimDeg: number, speed: number,
+    pulse: BulletPulseSpec, opts?: { tint?: number; trailColor?: number },
+  ): number {
+    if (!this.canSpawnEnemyBullets(count)) return 0;
+    let n = 0;
+    for (let i = 0; i < count; i++) {
+      const f = count === 1 ? 0.5 : i / (count - 1);
+      const b = this.enemyShot(x, y, aimDeg + (f - 0.5) * spreadDeg, speed, false, {
+        frame: 'eb_ribbon',
+        radiusScale: 0.92,
+        tint: opts?.tint,
+        pulse,
+        trailColor: opts?.trailColor ?? opts?.tint ?? 0xffd76a,
+        trailMs: 58,
+        maxLife: 9000,
+      });
+      if (b) n++;
+    }
+    this.enemyMuzzleFlash(x, y, aimDeg, false);
+    this.audio.playSfx('enemyShoot');
+    return n;
+  }
+
+  /** ③ 双相位正弦/余弦编织光带: mirrored sin(ωt+φ) & sin(ωt+φ+π) pairs. */
+  enemyBraidShot(
+    x: number, y: number, pairs: number, amp: number, freqRad: number, phase: number, speed: number,
+    tint?: number, opts?: { angVel?: number },
+  ): number {
+    let n = 0;
+    for (let i = 0; i < pairs; i++) {
+      const ph = phase + i * 0.7;
+      const a = this.enemySineShot(x, y, 90, speed, amp, freqRad, ph, tint, opts);
+      const b = this.enemySineShot(x, y, 90, speed, amp * 0.94, freqRad * 0.97, ph + Math.PI, tint, opts);
+      if (a) n++;
+      if (b) n++;
+    }
+    return n;
+  }
+
+  /** ④ 曲率包夹钳击弹 single bullet: straight launch + constant angular velocity curve. */
+  enemyCurvingShot(
+    x: number, y: number, angleDeg: number, speed: number, angVel: number,
+    opts?: { tint?: number; trailColor?: number; scale?: number },
+  ): Bullet | null {
+    return this.enemyShot(x, y, angleDeg, speed, false, {
+      frame: 'eb_ribbon',
+      radiusScale: opts?.scale ?? 0.92,
+      tint: opts?.tint,
+      angVel,
+      trailColor: opts?.trailColor ?? opts?.tint ?? 0xffc857,
+      trailMs: 54,
+      maxLife: 9000,
+    });
+  }
+
   /** 延迟锁定导弹群: flung outward left/right, blinks red, then slow homing. */
   enemyBossMissileSalvo(x: number, y: number, angleDeg: number, speed: number, delayMs: number, turnBase: number, driftSign: number): void {
     this.enemyHomingShot(x, y, angleDeg, speed, {
@@ -2388,7 +2579,13 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
-  /** 子母分裂弹 mid-flight burst: shell flashes and cracks into 6 starlets. */
+  /**
+   * 子母分裂弹 mid-flight burst: shell flashes and cracks into starlets.
+   * v3.4: emits the artillery-regulated star count (6 / 8), attaches a nested
+   * second-stage cluster to the first `carriers` starlets on HARD, and never
+   * exceeds the active enemy-bullet soft cap (degrades to a single plain
+   * starlet / no-op when the budget is exhausted).
+   */
   splitEnemyCluster(shell: Bullet): void {
     const spec = shell.cluster;
     const x = shell.x;
@@ -2397,21 +2594,44 @@ export class GameScene extends Phaser.Scene {
     const count = Math.max(4, spec?.count ?? 6);
     const frame = spec?.frame ?? 'eb_starlet';
     const speed = spec?.speed ?? 168;
-    //爆闪裂解: white-hot flash + accent shock ring, then the radial starlets.
+    // 爆闪裂解: white-hot flash + accent shock ring, then radial starlets.
     this.fx.hitSpark(x, y, 0xffe8b0, 5);
     this.fx.pulseRing(x, y, tint ?? 0xffb347, 0.14, 1.7, 320, 0.8);
     this.fx.spawnExplosion(x, y, 0.55, false, tint ?? 0xffb347, true);
     this.audio.playSfx('enemyShoot');
     // Strict soft-cap compliance: never exceed the global active enemy bullet budget.
-    const room = Math.min(count, Math.max(0, aiDirector.enemyBulletCap - this.enemyBullets.countActive()));
-    for (let i = 0; i < room; i++) {
+    const room = Math.max(0, aiDirector.enemyBulletCap - this.enemyBullets.countActive());
+    const emit = Math.min(count, room);
+    const nested = spec?.nested;
+    const carriers = nested ? Math.max(1, nested.carriers ?? 1) : 0;
+    const starScale = spec?.scale ?? 0.62;
+    const starSpin = spec?.spin ?? 5.5;
+    for (let i = 0; i < emit; i++) {
       const a = i * (360 / count) + Phaser.Math.Between(0, 360 / count);
       this.enemyShot(x, y, a, speed, false, {
         frame,
-        radiusScale: 0.62,
-        spin: 5.5,
+        radiusScale: starScale,
+        spin: starSpin,
         tint,
         maxLife: 6500,
+        cluster: nested && i < carriers
+          ? {
+              splitDist: nested.splitDist ?? 72,
+              splitAtMs: nested.delayMs ?? 430,
+              count: nested.count,
+              frame: nested.frame,
+              speed: nested.speed,
+              tint,
+              scale: nested.scale ?? 0.5,
+              spin: nested.spin ?? 0,
+            }
+          : undefined,
+      });
+    }
+    // Budget already exhausted at burst time → degrade to one plain starlet when possible.
+    if (emit === 0 && room > 0) {
+      this.enemyShot(x, y, Phaser.Math.Between(0, 360), speed * 0.85, false, {
+        frame, radiusScale: starScale, spin: starSpin, tint, maxLife: 5000,
       });
     }
     shell.deactivate();
@@ -2434,6 +2654,7 @@ export class GameScene extends Phaser.Scene {
       sourceGetter: opts?.sourceGetter,
       kind: opts?.kind ?? 'laser',
       sweep: opts?.sweep,
+      pincer: opts?.pincer,
     });
   }
 
@@ -4131,7 +4352,19 @@ export class GameScene extends Phaser.Scene {
       }
       // Sweeping laser: recompute the far end from the live source every frame
       // (warning holds the centre line; the swing starts once the beam is live).
-      if (b.sweep) {
+      if (b.pincer) {
+        // v3.4 夹击收缩激光: shrink the lane smoothly during the active window,
+        // hard-clamped at minGapPx (>= 96px) so the central safe lane never closes.
+        const pn = b.pincer;
+        const el = Math.max(0, b.age - b.warnMs) / Math.max(1, pn.shrinkMs);
+        const k = Math.min(1, el);
+        const eased = 0.5 - 0.5 * Math.cos(k * Math.PI);
+        const minGap = Math.max(96, pn.minGapPx);
+        const gap = Math.max(minGap, pn.startGapPx + (minGap - pn.startGapPx) * eased);
+        const cx = pn.centerGetter();
+        b.x2 = cx + pn.side * gap * 0.5;
+        b.y2 = GAME_HEIGHT + 40;
+      } else if (b.sweep) {
         const elapsed = Math.max(0, b.age - b.warnMs) / 1000;
         const angDeg = b.sweep.baseDeg
           + b.sweep.ampDeg * Math.sin(elapsed * b.sweep.speedDegPerSec * (Math.PI / 180));
@@ -4442,8 +4675,13 @@ export class GameScene extends Phaser.Scene {
     if (maxHp <= 0) return 42000;
     const dps = this.estimatePlayerDps();
     // Armored parts reduce core damage to ~45-50% while alive; assume ~65% effective DPS.
-    const ms = (maxHp / (dps * 0.65)) * 1000;
-    return clamp(ms, 12000, 240000);
+    // v3.4: the artillery phase shield (segments × frac) soaks extra damage before the
+    // hull, and the tier-scaled HP already lives in maxHp — include the shield so the
+    // TTK closed loop never reads the boosted Boss as "too meaty" and over-corrects.
+    const art = aiDirector.artillery;
+    const shieldSeals = art.bossShieldSegments > 0 ? art.bossShieldSegments * art.bossShieldFrac : 0;
+    const ms = (maxHp * (1 + shieldSeals)) / (dps * 0.65) * 1000;
+    return clamp(ms, 12000, 360000);
   }
 
   private tickBounties(delta: number, _time: number): void {
@@ -4497,6 +4735,17 @@ export class GameScene extends Phaser.Scene {
 
     this.run.timeMs += delta;
     this.run.stageElapsedMs += delta;
+    // v3.4: smoothed player velocity for Boss predictive lead-aim (px/s).
+    {
+      const pdt = Math.max(1, delta) / 1000;
+      const instVx = clamp((this.player.x - this.lastPlayerSampleX) / pdt, -900, 900);
+      const instVy = clamp((this.player.y - this.lastPlayerSampleY) / pdt, -900, 900);
+      const k = Math.min(1, pdt * 12);
+      this.playerVx += (instVx - this.playerVx) * k;
+      this.playerVy += (instVy - this.playerVy) * k;
+      this.lastPlayerSampleX = this.player.x;
+      this.lastPlayerSampleY = this.player.y;
+    }
     if (this.run.combo > 0) {
       this.run.comboTimer -= delta;
       if (this.run.comboTimer <= 0) this.run.combo = 0;
