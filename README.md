@@ -13,6 +13,12 @@
 
 **在线试玩地址：** <https://peteliao.github.io/karman-breach/> · **开源协议：** [GNU GPL-3.0](LICENSE) · **运行平台：** 桌面浏览器、iOS、Android
 
+> **v3.8.1 · 修复 PC 端「← 官网」返回按钮压到游戏舞台边缘**
+>
+> - **根因**：桌面端 `#site-back` 的定位公式按 `min(100dvh * 540 / 960, 540px)` 推算舞台左边缘（假定舞台最宽 540px），而 `#stage-frame` 实际宽度是 `min(100vw, --kb-vh * 540 / 960)`，**没有 540px 上限**。当 CSS 视口高度超过 960px（高窗口、2K/4K 显示器、浏览器缩放 < 100%）时舞台会宽于 540px（如 1920 物理像素 @75% 缩放 → 舞台 715 CSS px），按钮仍按 540px 计算，结果向右滑进舞台左上角、骑在舞台边框上。
+> - **修复**：`src/style.css` 中 `@media (min-width: 760px) #site-back` 的 `left` 改为与 `#stage-frame` 完全一致的舞台宽度公式 `max(16px, calc((100vw - min(100vw, calc(var(--kb-vh, var(--kb-game-h)) * 540 / 960))) / 2 - 104px))`，按钮恒定停在真实舞台左边缘外侧约 38px；窄窗口无外侧空间时仍回退到 16px。移动端 / iOS 布局不受影响。
+> - 校验：`npx tsc --noEmit` 与 `npm run build` 通过；`npm run qa:site` 扩展至 18/18：新增 1440×1200、1920×1250、2560×1271 @75% 缩放（模拟 1920 物理像素）三组窗口，断言舞台宽 > 540px 时「官网」按钮右边缘仍在舞台左边缘外 ≥ 8px 且不溢出视口（修复前 1440×1200 会压入舞台 30px、@75% 缩放压入 12px）；`qa:ios` 45/45、`qa:i18n` 116/116 回归通过。
+
 > **v3.8.0 · 官网 iOS 桌面版状态栏避让 +「添加到主屏幕」引导**
 >
 > - **状态栏重叠根因**：`apple-mobile-web-app-status-bar-style = black-translucent` + `viewport-fit=cover` 让 iOS 主屏 Standalone 的官网从物理屏 y=0 开始绘制，而 `.site-nav` 固定 70px/60px 高、没有 `env(safe-area-inset-top)`，品牌 / 语言选择器 / 「立即开战」正好压在时钟、灵动岛与电量下方。

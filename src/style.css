@@ -148,7 +148,13 @@ body.kb-layer-open #site-back {
 
 @media (min-width: 760px) {
   #site-back {
-    left: max(16px, calc((100vw - min(100dvh * 540 / 960, 540px)) / 2 - 104px));
+    /* Park the pill 38px outside the stage's left edge. The stage width must
+       mirror #stage-frame exactly: min(100vw, --kb-vh * 540 / 960) with NO
+       540px cap. The old formula capped the stage at 540px, so whenever the
+       CSS viewport was taller than 960px (tall desktop windows, 2K/4K
+       monitors, browser zoom < 100%) the stage grew wider than 540px while
+       the pill kept the 540px assumption and slid over the stage border. */
+    left: max(16px, calc((100vw - min(100vw, calc(var(--kb-vh, var(--kb-game-h)) * 540 / 960))) / 2 - 104px));
   }
 }
 

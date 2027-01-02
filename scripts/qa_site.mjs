@@ -106,6 +106,40 @@ async function main() {
     }));
     check('返回官网按钮正常且游戏冻结', back.siteVisible && back.gameHidden && back.bodyClass.includes('kb-site'));
 
+    // ---------- 2b. 桌面端「← 官网」按钮不得压到舞台边缘 ----------
+    // 舞台宽度为 min(100vw, --kb-vh * 540 / 960) 且没有 540px 上限：窗口高于 960px
+    // （高窗口 / 2K·4K 屏 / 浏览器缩放 < 100%）时舞台会宽于 540px，返回按钮必须跟随真实舞台宽度。
+    console.log('\n--- desktop back pill vs stage width ---');
+    const backCases = [
+      { w: 1440, h: 1200, dpr: 1, label: '1440×1200 高窗口' },
+      { w: 1920, h: 1250, dpr: 1, label: '1920×1250 2K 窗口' },
+      { w: 2560, h: 1271, dpr: 0.75, label: '2560×1271 @75% 缩放' },
+    ];
+    for (const c of backCases) {
+      const bctx = await browser.newContext({ viewport: { width: c.w, height: c.h }, deviceScaleFactor: c.dpr });
+      const bp = await bctx.newPage();
+      bp.on('pageerror', (e) => errors.push(`${c.label} pageerror: ${e.message}`));
+      await bp.goto(`${url}?play=1&debug=1&splash=0`, { waitUntil: 'domcontentloaded' });
+      await bp.waitForFunction(() => !!window.__karmanGame && window.__karmanGame.scene.isActive('TitleScene'), null, { timeout: 40000 });
+      await sleep(900);
+      const b = await bp.evaluate(() => {
+        const btnEl = document.getElementById('site-back');
+        const btn = btnEl.getBoundingClientRect();
+        const stage = document.getElementById('stage-frame').getBoundingClientRect();
+        return {
+          visible: btnEl.classList.contains('is-visible'),
+          btnL: btn.left, btnR: btn.right, btnT: btn.top,
+          stageL: stage.left, stageR: stage.right, stageW: stage.width,
+          innerW: window.innerWidth,
+        };
+      });
+      check(`桌面 ${c.label}: 舞台宽于 540px 时「官网」按钮仍在舞台左侧且不溢出`,
+        b.visible && b.stageW > 540 && b.btnL >= 0 && b.btnR <= b.stageL - 8 && b.btnT >= 0,
+        `stage=${b.stageL.toFixed(1)}..${b.stageR.toFixed(1)} (w=${b.stageW.toFixed(1)}) btn=${b.btnL.toFixed(1)}..${b.btnR.toFixed(1)}`);
+      if (c.w === 2560) await bp.screenshot({ path: 'qa/desktop-back-75zoom.png' });
+      await bctx.close();
+    }
+
     // ---------- 3. mobile responsive ----------
     const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     const mp = await mobile.newPage();
