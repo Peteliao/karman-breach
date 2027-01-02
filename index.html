@@ -185,11 +185,45 @@
           </div>
           <div class="footer-links">
             <button class="btn btn-primary btn-sm" type="button" data-play data-i18n="site.foot.play">开始游戏</button>
+            <button class="btn btn-sm btn-ghost" id="footer-install" type="button" hidden>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m8 7 4-4 4 4"/><path d="M6 11H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-1"/></svg>
+              <span data-i18n="site.install.footer">添加到主屏幕</span>
+            </button>
             <a class="btn btn-sm btn-ghost" id="footer-repo" href="#" target="_blank" rel="noopener noreferrer" data-i18n="site.foot.repo">GitHub 仓库</a>
             <a class="btn btn-sm btn-ghost" href="#top" data-i18n="site.foot.top">返回顶部 ↑</a>
           </div>
         </div>
       </footer>
+
+      <!-- iOS「添加到主屏幕」引导：仅 iOS 且未以独立模式运行时由 src/site/installGuide.ts 激活 -->
+      <div class="install-guide" id="ios-install-guide" hidden>
+        <div class="install-guide-scrim" data-install-close></div>
+        <section class="install-guide-card" id="install-guide-card" role="region" aria-labelledby="install-guide-title" aria-describedby="install-guide-sub">
+          <button class="install-guide-close" type="button" data-install-close data-i18n-aria="site.install.close" aria-label="关闭">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+          <div class="install-guide-head">
+            <img class="install-guide-icon" src="./pwa-192x192.png" alt="" width="42" height="42" />
+            <div class="install-guide-head-text">
+              <h2 id="install-guide-title" data-i18n="site.install.title">把《卡门线突围》装到桌面</h2>
+              <p id="install-guide-sub" data-i18n="site.install.subtitle">像 App 一样全屏畅玩，离线也能开战</p>
+            </div>
+          </div>
+          <div class="install-guide-prompt-actions">
+            <button class="btn btn-primary install-guide-cta" type="button" data-install-open>
+              <span data-i18n="site.install.cta">查看步骤</span><span aria-hidden="true">→</span>
+            </button>
+          </div>
+          <div class="install-guide-steps-wrap">
+            <ol class="install-guide-steps" id="install-guide-steps"></ol>
+            <p class="install-guide-tip" data-i18n="site.install.tip">从桌面图标打开即为全屏模式，没有地址栏，体验更沉浸。</p>
+            <div class="install-guide-actions">
+              <button class="install-guide-never" type="button" data-install-never data-i18n="site.install.never">不再提示</button>
+              <button class="btn btn-primary install-guide-ok" type="button" data-install-ok data-i18n="site.install.ok">知道了</button>
+            </div>
+          </div>
+        </section>
+      </div>
     </div>
 
     <!-- ============================ 游戏 ============================ -->

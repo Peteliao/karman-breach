@@ -1,6 +1,13 @@
 import { SITE_CONFIG, SHARE_PLATFORMS, type SharePlatform } from './config';
 
-export type EventType = 'pageview' | 'play' | 'share' | 'back_to_site';
+export type EventType =
+  | 'pageview'
+  | 'play'
+  | 'share'
+  | 'back_to_site'
+  | 'install_prompt'
+  | 'install_open'
+  | 'install_dismiss';
 
 export interface SiteEvent {
   /** epoch ms */

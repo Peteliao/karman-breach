@@ -13,6 +13,14 @@
 
 **在线试玩地址：** <https://peteliao.github.io/karman-breach/> · **开源协议：** [GNU GPL-3.0](LICENSE) · **运行平台：** 桌面浏览器、iOS、Android
 
+> **v3.8.0 · 官网 iOS 桌面版状态栏避让 +「添加到主屏幕」引导**
+>
+> - **状态栏重叠根因**：`apple-mobile-web-app-status-bar-style = black-translucent` + `viewport-fit=cover` 让 iOS 主屏 Standalone 的官网从物理屏 y=0 开始绘制，而 `.site-nav` 固定 70px/60px 高、没有 `env(safe-area-inset-top)`，品牌 / 语言选择器 / 「立即开战」正好压在时钟、灵动岛与电量下方。
+> - **导航安全区修复**：`site.css` 中 `.site-nav` 改为 `height: calc(70px + env(safe-area-inset-top, 0px))`、`padding-top: env(safe-area-inset-top, 0px)`，半透明毛玻璃背景继续铺满状态栏背后、内容整体落在安全区下方；移动端（≤680px）为 `calc(60px + safeTop)`；左右内边距与 `.container/.hero` 宽度同步扣减 `env(safe-area-inset-left/right)` 兼容横屏刘海；`body.kb-site` 增加 `scroll-padding-top`，锚点跳转不再被吸顶导航遮挡；Safari 标签页中 `env()` 为 0px，浏览器内布局零变化；顺带清理重复的一份移动端头部样式块。
+> - **iOS 安装引导（`src/site/installGuide.ts`）**：仅在 iOS 且未以独立模式运行时激活。首屏约 1.6s 后弹出底部轻量提示条（无蒙层、不拦截滚动，标题「把《卡门线突围》装到桌面」+「查看步骤」），点开为三步图示面板：Safari 走「底部分享 → 添加到主屏幕 → 右上角添加」（分享按钮蓝色脉冲高亮），微信 / QQ / Chrome iOS 等非 Safari 环境自动切换为「右上角 ··· → 在 Safari 中打开 → 分享 → 添加到主屏幕」并提示先用 Safari 打开；iPadOS 桌面 UA 通过 `MacIntel + maxTouchPoints` 识别。
+> - **持久化与入口**：点 × 或蒙层 / Esc 暂缓 3 天，「知道了」暂缓 7 天，「不再提示」永久关闭并隐藏页脚入口；已从桌面图标启动（standalone）时不显示任何引导；页脚新增「添加到主屏幕」按钮（仅 iOS 非独立模式显示），暂缓期内可随时主动打开步骤；文案接入 6 语言 i18n（`site.install.*` 15 个 key × 6），切换语言实时刷新；埋点新增 `install_prompt / install_open / install_dismiss`。
+> - 校验：`npx tsc --noEmit` 与 `npm run build` 通过（PWA 预缓存 3869.98 KiB < 5 MiB）；新增 `npm run qa:ios`（`scripts/qa_ios_install.mjs`，CDP `Emulation.setSafeAreaInsetsOverride` 模拟 safe-area）45/45：Standalone 390×844（safeTop 47）导航高 107px、品牌/语言/开战按钮全部位于 47px 状态栏下方、Hero 自 107px 起、滚动吸顶仍避让；375×667（safeTop 20）与 844×390 横屏（左右 47px）通过；Safari 提示条→步骤→es 实时切换→7 天 / 3 天暂缓→页脚重开→永久关闭→刷新不再出现、微信 / Chrome iOS / iPadOS 识别、桌面与 Android 不显示全部通过；回归 `qa:site` 15/15、`qa:i18n` 116/116。
+
 > **v3.7.1 · 修复 iOS Standalone 底部 47px 黑条：html/body 不再被 879px 截断**
 >
 > - **真机根因**：iOS 18.7 Standalone PWA（428×926）中 `screen.height=100lvh=--kb-vh=926` 且 `#stage-frame/#game-container/canvas` 的 `rect.bottom=926`，但 `innerHeight=100dvh=879`（926−safeTop 47）；旧 CSS `html, body { height: 100%; overflow: hidden }` 把根盒解析为 879px 并裁掉 `y=879~926` 整段画布，形成纯黑底条；`--kb-game-h = calc(100dvh + safe-area-bottom) = 913` 也仍差 13px。
@@ -352,7 +360,7 @@ npm run qa:v19       # v1.9 平衡验收：逐弹种碰撞 / 爆率统计 / EVO 
 ## 常见问题
 
 **卡门线突围需要下载或安装吗？**
-不需要。游戏为纯浏览器运行，打开 <https://peteliao.github.io/karman-breach/> 点击「进入游戏」即可开玩；也可以通过「添加到主屏幕」以 PWA 方式离线使用。
+不需要。游戏为纯浏览器运行，打开 <https://peteliao.github.io/karman-breach/> 点击「进入游戏」即可开玩；也可以通过「添加到主屏幕」以 PWA 方式离线使用。iOS 打开官网约 1.6 秒后会弹出底部引导条，点「查看步骤」按图示操作即可（Safari：底部分享 → 添加到主屏幕 → 右上角添加；微信等内置浏览器会先引导用 Safari 打开），暂缓后仍可从页脚「添加到主屏幕」再次打开步骤。
 
 **手机可以玩吗？**
 可以。游戏按 540 × 960 竖屏逻辑分辨率设计，支持单指拖动操控与右下角 BOMB / AI AUTO 触屏按键，兼容 iOS 与 Android 主流浏览器的安全区。

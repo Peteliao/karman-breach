@@ -2,6 +2,7 @@ import './site.css';
 import { setupPwa } from '../pwa';
 import { FEATURES, SITE_CONFIG, STATS } from './config';
 import { getAttribution, track } from './analytics';
+import { setupInstallGuide } from './installGuide';
 import { syncDisplayModeClass } from '../utils/displayMode';
 import {
   bootstrapI18n,
@@ -204,6 +205,8 @@ function main(): void {
   }
   renderStaticSections();
   bindPlayButtons();
+  // iOS「添加到主屏幕」引导：非 iOS / 已安装为桌面 PWA 时内部直接跳过。
+  setupInstallGuide();
   track('pageview');
   // setupPwa() silently no-ops on non-secure LAN HTTP; this extra guard keeps
   // the boot path resilient even if a browser blocks other APIs.
