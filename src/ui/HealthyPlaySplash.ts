@@ -338,6 +338,10 @@ export function showHealthyPlaySplash(): Promise<HealthySplashExit> {
     root.addEventListener('pointerup', swallow);
     root.addEventListener('click', preventClick);
     root.addEventListener('touchstart', swallow, { passive: true });
+    // Phaser also listens for mousedown/mouseup on window — swallow so a skip
+    // click can never press a canvas zone of the fading title underneath.
+    root.addEventListener('mousedown', swallow, { passive: true });
+    root.addEventListener('mouseup', swallow, { passive: true });
     root.addEventListener('touchend', swallow, { passive: true });
     root.addEventListener('touchcancel', swallow, { passive: true });
     root.addEventListener('contextmenu', preventClick);
@@ -361,6 +365,8 @@ export function showHealthyPlaySplash(): Promise<HealthySplashExit> {
       root.removeEventListener('pointerup', swallow);
       root.removeEventListener('click', preventClick);
       root.removeEventListener('touchstart', swallow);
+      root.removeEventListener('mousedown', swallow);
+      root.removeEventListener('mouseup', swallow);
       root.removeEventListener('touchend', swallow);
       root.removeEventListener('touchcancel', swallow);
       root.removeEventListener('contextmenu', preventClick);

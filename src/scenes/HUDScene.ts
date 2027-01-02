@@ -1617,9 +1617,10 @@ export class HUDScene extends Phaser.Scene {
           this.gs?.restartCurrentFromPause();
         },
         onExit: () => {
+          // Do NOT resume the paused GameScene here: exitToTitle tears both
+          // gameplay scenes down synchronously and boots TitleScene directly.
           this.hidePauseOverlay(false);
           audio.resumeBgm();
-          this.scene.resume('GameScene');
           this.gs?.exitToTitle();
         },
         onToggleMute: () => this.toggleMute(),

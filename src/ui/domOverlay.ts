@@ -25,6 +25,35 @@ import { hdTextMirror } from './hdText';
 
 let root: HTMLElement | null = null;
 
+/**
+ * Window-level input shield for DOM dialogs.
+ *
+ * Phaser's TouchManager / MouseManager listen on `window` for
+ * touchstart/mousedown/touchend/mouseup (so canvas pointers can be released
+ * outside the canvas) and dispatch TOUCH_START to the active scenes
+ * synchronously. A press that originates inside a DOM overlay therefore also
+ * hit-tests the Phaser scene underneath: tapping the ⚙ settings help text once
+ * fired the title's hidden「出征关卡」zone and opened the 15-stage grid on top
+ * of the settings card, and every overlay tap also allocated a Phaser touch
+ * pointer. Stopping those events at the overlay root keeps every overlay press
+ * inside the DOM layer — scroll/pan inside scrollable cards still works because
+ * propagation is stopped, not the default action.
+ */
+const SHIELDED_INPUT_EVENTS = [
+  'touchstart', 'touchmove', 'touchend', 'touchcancel',
+  'mousedown', 'mousemove', 'mouseup',
+  'pointerdown', 'pointermove', 'pointerup', 'pointercancel',
+] as const;
+
+function installInputShield(node: HTMLElement): void {
+  const shield = (event: Event) => {
+    event.stopPropagation();
+  };
+  for (const type of SHIELDED_INPUT_EVENTS) node.addEventListener(type, shield, { passive: true });
+}
+
+let rootShielded = false;
+
 function ensureRoot(): HTMLElement {
   if (root && root.isConnected) return root;
   const host = document.getElementById('game-container');
@@ -32,6 +61,10 @@ function ensureRoot(): HTMLElement {
   root = document.createElement('div');
   root.id = 'kb-overlay';
   host.appendChild(root);
+  if (!rootShielded) {
+    installInputShield(root);
+    rootShielded = true;
+  }
   syncOverlayScale();
   return root;
 }
@@ -585,10 +618,11 @@ function updateStageSelectSelected(selected: number): void {
 
 /**
  * 「15 关航线选择」full-screen frosted modal: a 3-column grid of every
- * campaign stage. Tapping a card picks it immediately (the caller updates the
- * title selector and closes the modal); 「直接出发」 launches the highlighted
- * stage right away. All 15 stages are freely selectable — uncleared ones just
- * carry a「挑战」badge instead of being locked out.
+ * campaign stage. Tapping a card highlights it as the pending selection
+ * (the modal stays open so the player can keep browsing) and updates the
+ * title selector behind it; 「直接出发」 launches the highlighted stage,
+ * 「关闭返回」 / ✕ / backdrop / Esc dismisses. All 15 stages are freely
+ * selectable — uncleared ones just carry a「挑战」badge instead of being locked.
  */
 export function showStageSelect(
   payload: StageSelectPayload,
@@ -624,7 +658,7 @@ export function showStageSelect(
       <div class="kb-stage-head">
         <div>
           <h2>15 关航线选择</h2>
-          <p>点选任意关卡即可出征 · ★已通关 · 挑战可自由进入</p>
+          <p>点选关卡 → 「直接出发」进入 · ★已通关 · 挑战可自由进入</p>
         </div>
         <button type="button" class="kb-stage-close" data-act="stage-close" aria-label="关闭">✕</button>
       </div>
@@ -685,6 +719,16 @@ export function showStageSelect(
       event.preventDefault();
       event.stopPropagation();
     });
+  }
+
+  // Bring the selected stage into view — deeper stages sit below the fold.
+  const selBtn = node.querySelector<HTMLElement>('.kb-stage-item.is-selected');
+  if (selBtn) {
+    try {
+      selBtn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    } catch {
+      /* older engines: no options support */
+    }
   }
 }
 

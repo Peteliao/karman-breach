@@ -243,50 +243,65 @@ async function runTitleChecks(page, vp, tag) {
   check(`${tag} stage modal fits viewport & launch btn ≥44px`, !!grid && grid.gridFits && grid.launchH >= 44, `fits=${grid?.gridFits} launchH=${grid?.launchH}`);
   await page.screenshot({ path: path.join(SHOT_DIR, `${tag}-stage-grid.png`) });
 
-  // pick 03 枫城 → modal closes, title selector updates
+  // pick 03 枫城 → the modal STAYS OPEN; card highlights + footer / title update
   await page.locator('#kb-layer-stage-select .kb-stage-item[data-stage="2"]').click();
-  await sleep(450);
+  await sleep(420);
   const after03 = await page.evaluate(() => {
     const ts = window.__karmanGame.scene.getScene('TitleScene');
+    const sel = document.querySelector('#kb-layer-stage-select .kb-stage-item.is-selected');
     return {
       layer: !!document.getElementById('kb-layer-stage-select'),
       selected: ts.selectedStage,
       selector: ts.selectorText.text,
       badge: ts.campaignStageNo.text,
       badgeName: ts.campaignStageName.text,
+      cardSelected: sel ? Number(sel.dataset.stage) : -1,
+      current: document.querySelector('#kb-layer-stage-select [data-role="current"]')?.textContent ?? '',
+      launchStage: document.querySelector('#kb-layer-stage-select [data-act="stage-launch"]')?.dataset.stage ?? '',
     };
   });
-  check(`${tag} pick stage 03 updates title & closes modal`, !after03.layer && after03.selected === 2 && /STAGE 03/.test(after03.selector) && /枫城/.test(after03.selector) && after03.badge === '03', JSON.stringify(after03));
+  check(`${tag} pick stage 03 keeps modal open & highlights card`, after03.layer && after03.selected === 2 && after03.cardSelected === 2 && after03.launchStage === '2' && /03/.test(after03.current) && /枫城/.test(after03.current), JSON.stringify(after03));
+  check(`${tag} pick stage 03 updates title selector (behind modal)`, /STAGE 03/.test(after03.selector) && /枫城/.test(after03.selector) && after03.badge === '03', JSON.stringify(after03));
 
-  // reopen → pick 08 水晶
-  await tapAt(stageBtn);
-  await sleep(400);
+  // pick 08 水晶 in the same open modal → still open, selection moves
   await page.locator('#kb-layer-stage-select .kb-stage-item[data-stage="7"]').click();
-  await sleep(400);
+  await sleep(420);
   const after08 = await page.evaluate(() => {
     const ts = window.__karmanGame.scene.getScene('TitleScene');
-    return { selected: ts.selectedStage, selector: ts.selectorText.text, badgeName: ts.campaignStageName.text, layer: !!document.getElementById('kb-layer-stage-select') };
+    const sel = document.querySelector('#kb-layer-stage-select .kb-stage-item.is-selected');
+    return {
+      selected: ts.selectedStage, selector: ts.selectorText.text, badgeName: ts.campaignStageName.text,
+      layer: !!document.getElementById('kb-layer-stage-select'), cardSelected: sel ? Number(sel.dataset.stage) : -1,
+      current: document.querySelector('#kb-layer-stage-select [data-role="current"]')?.textContent ?? '',
+    };
   });
-  check(`${tag} pick stage 08 (水晶) updates title & closes modal`, !after08.layer && after08.selected === 7 && /STAGE 08/.test(after08.selector) && /水晶/.test(after08.selector), JSON.stringify(after08));
+  check(`${tag} pick stage 08 (水晶) keeps modal open & moves highlight`, after08.layer && after08.selected === 7 && after08.cardSelected === 7 && /水晶/.test(after08.current) && /STAGE 08/.test(after08.selector), JSON.stringify(after08));
+  await page.screenshot({ path: path.join(SHOT_DIR, `${tag}-stage-grid-selected.png`) });
+
+  // 关闭返回 dismisses without launching; title keeps the picked stage (08)
+  await page.locator('#kb-layer-stage-select .kb-stage-btn.ghost').click();
+  await sleep(420);
+  const closed = await page.evaluate(() => {
+    const ts = window.__karmanGame.scene.getScene('TitleScene');
+    return { layer: !!document.getElementById('kb-layer-stage-select'), selected: ts.selectedStage, selector: ts.selectorText.text, modalOpen: ts.stageModalOpen, inGame: window.__karmanGame.scene.isActive('GameScene') };
+  });
+  check(`${tag} 关闭返回 closes modal without launching, selection persists`, !closed.layer && !closed.modalOpen && !closed.inGame && closed.selected === 7 && /STAGE 08/.test(closed.selector), JSON.stringify(closed));
   await page.screenshot({ path: path.join(SHOT_DIR, `${tag}-title-after-pick.png`) });
 
-  // reopen → pick 15 矩阵 → 直接出发 → enters stage_matrix
+  // reopen → pick 15 矩阵 → modal stays open → 直接出发 launches the highlighted stage
   await tapAt(stageBtn);
-  await sleep(400);
-  const picked15 = await page.evaluate(() => {
-    const item = document.querySelector('#kb-layer-stage-select .kb-stage-item[data-stage="14"]');
-    return item ? item.textContent.replace(/\s+/g, ' ').trim() : null;
-  });
-  // select 15 by keyboard? no: tap 15, but that closes; so tap 15 then verify title, reopen and launch the current selection (15).
+  await sleep(420);
   await page.locator('#kb-layer-stage-select .kb-stage-item[data-stage="14"]').click();
-  await sleep(400);
+  await sleep(420);
   const after15 = await page.evaluate(() => {
     const ts = window.__karmanGame.scene.getScene('TitleScene');
-    return { selected: ts.selectedStage, selector: ts.selectorText.text, badgeName: ts.campaignStageName.text };
+    return {
+      selected: ts.selectedStage, selector: ts.selectorText.text,
+      layer: !!document.getElementById('kb-layer-stage-select'),
+      launchStage: document.querySelector('#kb-layer-stage-select [data-act="stage-launch"]')?.dataset.stage ?? '',
+    };
   });
-  check(`${tag} pick stage 15 (矩阵空间) updates title`, after15.selected === 14 && /STAGE 15/.test(after15.selector) && /矩阵/.test(after15.selector), `${picked15} → ${JSON.stringify(after15)}`);
-  await tapAt(stageBtn);
-  await sleep(400);
+  check(`${tag} pick stage 15 (矩阵空间) keeps modal open & updates target`, after15.layer && after15.selected === 14 && after15.launchStage === '14' && /STAGE 15/.test(after15.selector) && /矩阵/.test(after15.selector), JSON.stringify(after15));
   await page.locator('#kb-layer-stage-select [data-act="stage-launch"]').click();
   await sleep(2600);
   const launched = await page.evaluate(() => {

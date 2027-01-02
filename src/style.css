@@ -1074,10 +1074,25 @@ body.kb-game .kb-pwa-toast {
   align-items: center;
   justify-content: center;
   padding: calc(10px + env(safe-area-inset-top, 0px)) 10px calc(10px + env(safe-area-inset-bottom, 0px));
-  background: rgba(2, 4, 12, 0.72);
-  backdrop-filter: blur(9px);
-  -webkit-backdrop-filter: blur(9px);
+  /* Opaque-ish veil instead of a full-screen backdrop blur: on DPR-3 phones a
+     blurred snapshot of the whole WebGL canvas costs a large offscreen buffer
+     (iOS can drop the GL context when scenes switch right after) — the dark
+     gradient reads as frosted glass at a fraction of the GPU memory. */
+  background:
+    radial-gradient(120% 80% at 50% 0%, rgba(16, 30, 58, 0.9), rgba(2, 4, 12, 0.94) 70%),
+    rgba(2, 4, 12, 0.94);
   overscroll-behavior: contain;
+}
+
+@media (min-width: 900px) and (min-height: 620px) {
+  /* Desktop GPUs handle the real frosted blur trivially — keep the premium
+     glass look where it is cheap. */
+  .kb-stage-layer,
+  .kb-set-layer {
+    background: rgba(2, 4, 12, 0.72);
+    backdrop-filter: blur(9px);
+    -webkit-backdrop-filter: blur(9px);
+  }
 }
 
 .kb-stage-card,

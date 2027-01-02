@@ -558,6 +558,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   create(): void {
+    this.exitingToTitle = false;
     const resume = this.resumeData;
     const prof = quality.profile;
     audio.setReverbEnabled(prof.reverb);
@@ -4218,10 +4219,46 @@ export class GameScene extends Phaser.Scene {
     } satisfies GameStartData);
   }
 
+  /** Guards against a double 返回首页 press firing the switch twice. */
+  private exitingToTitle = false;
+
+  /**
+   * Leaves the run and returns to the title screen.
+   *
+   * Hardened against the historic 「返回首页卡死」 failure mode. This runs from
+   * a DOM pointer callback while GameScene is PAUSED, so instead of resuming
+   * the paused scene (the old flow queued resume() + stop() + start() into the
+   * same scene-queue batch) we tear down synchronously through the Scene
+   * Manager inside try/catch blocks — a failure in any teardown step can no
+   * longer abort the switch and strand the player on a frozen battlefield.
+   * TitleScene is started directly (SceneManager.start boots it immediately),
+   * so even a title-boot error is caught here instead of escaping into
+   * Phaser's rAF step (which would kill the render loop).
+   */
   exitToTitle(): void {
-    this.audio.clearBgm();
-    this.scene.stop('HUDScene');
-    this.scene.start('TitleScene');
+    if (this.exitingToTitle) return;
+    this.exitingToTitle = true;
+    try {
+      this.audio.clearBgm();
+    } catch (err) {
+      console.error('[kb] exitToTitle: clearBgm failed', err);
+    }
+    const sm = this.game.scene;
+    try {
+      sm.stop('HUDScene');
+    } catch (err) {
+      console.error('[kb] exitToTitle: stop HUDScene failed', err);
+    }
+    try {
+      sm.stop('GameScene');
+    } catch (err) {
+      console.error('[kb] exitToTitle: stop GameScene failed', err);
+    }
+    try {
+      sm.start('TitleScene');
+    } catch (err) {
+      console.error('[kb] exitToTitle: start TitleScene failed', err);
+    }
   }
 
   /* ================================================================ */

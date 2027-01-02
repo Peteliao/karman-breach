@@ -403,7 +403,7 @@ async function flowSkips(browser, base, vp, tag, errors) {
   await page.waitForSelector('#kb-layer-stage-select .kb-stage-item[data-stage="2"]', { timeout: 3000 });
   await page.locator('#kb-layer-stage-select .kb-stage-item[data-stage="2"]').click();
   await sleep(350);
-  await tapAt(page, vp, p2.stageSel);
+  // The stage grid stays open after a card pick — confirm with 直接出发.
   await page.waitForSelector('#kb-layer-stage-select [data-act="stage-launch"]', { timeout: 3000 });
   await page.locator('#kb-layer-stage-select [data-act="stage-launch"]').click();
   await page.waitForSelector('#kb-hp', { timeout: 3000 });

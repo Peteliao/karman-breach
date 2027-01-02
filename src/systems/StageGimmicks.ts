@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { DEPTH, EVENTS, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
+import { DEPTH, EVENTS, GAME_HEIGHT, GAME_WIDTH, clamp, playerCeilY, playerFloorY } from '../constants';
 import type { GameScene } from '../scenes/GameScene';
 import { aiDirector } from './AIDirector';
 
@@ -19,11 +19,11 @@ import { aiDirector } from './AIDirector';
 export type GimmickStage = 'autumn' | 'abyss' | 'crystal' | 'biomech' | 'horizon' | 'matrix';
 
 interface Lantern { x: number; y: number; alive: boolean; respawnAt: number; seed: number; }
-interface CrystalNode { x: number; y: number; hp: number; maxHp: number; alive: boolean; respawnAt: number; hitCd: number; flash: number; }
+interface CrystalNode { x: number; y: number; hp: number; maxHp: number; alive: boolean; respawnAt: number; hitCd: number; bumpCd: number; flash: number; }
 interface Bubble { x: number; y: number; r: number; vy: number; sway: number; seed: number; }
 interface TumorNode {
   x: number; y: number; hp: number; maxHp: number; alive: boolean; regenAt: number;
-  fireCd: number; nerve: boolean; flash: number; seed: number;
+  fireCd: number; nerve: boolean; bumpCd: number; flash: number; seed: number;
 }
 interface Spore { x: number; y: number; vy: number; sway: number; seed: number; }
 interface Mist { x: number; y: number; r: number; until: number; tickAt: number; }
@@ -69,12 +69,14 @@ export class StageGimmicks {
 
   // ---- crystal ----
   private crystals: CrystalNode[] = [];
+  private crystalBumps = 0;
   private refractFx: { x: number; y: number; a: number; until: number }[] = [];
 
   // ---- biomech ----
   private tumors: TumorNode[] = [];
   private spores: Spore[] = [];
   private mists: Mist[] = [];
+  private tumorBumps = 0;
   private sporeTimer = 0;
 
   // ---- horizon ----
@@ -158,19 +160,19 @@ export class StageGimmicks {
         break;
       case 'crystal':
         this.crystals = [
-          { x: 96, y: 360, hp: 26, maxHp: 26, alive: true, respawnAt: 0, hitCd: 0, flash: 0 },
-          { x: 444, y: 440, hp: 26, maxHp: 26, alive: true, respawnAt: 0, hitCd: 0, flash: 0 },
-          { x: 270, y: 640, hp: 30, maxHp: 30, alive: true, respawnAt: 0, hitCd: 0, flash: 0 },
-          { x: 128, y: 790, hp: 22, maxHp: 22, alive: true, respawnAt: 0, hitCd: 0, flash: 0 },
-          { x: 420, y: 840, hp: 22, maxHp: 22, alive: true, respawnAt: 0, hitCd: 0, flash: 0 },
+          { x: 96, y: 360, hp: 26, maxHp: 26, alive: true, respawnAt: 0, hitCd: 0, bumpCd: 0, flash: 0 },
+          { x: 444, y: 440, hp: 26, maxHp: 26, alive: true, respawnAt: 0, hitCd: 0, bumpCd: 0, flash: 0 },
+          { x: 270, y: 640, hp: 30, maxHp: 30, alive: true, respawnAt: 0, hitCd: 0, bumpCd: 0, flash: 0 },
+          { x: 128, y: 790, hp: 22, maxHp: 22, alive: true, respawnAt: 0, hitCd: 0, bumpCd: 0, flash: 0 },
+          { x: 420, y: 840, hp: 22, maxHp: 22, alive: true, respawnAt: 0, hitCd: 0, bumpCd: 0, flash: 0 },
         ];
         break;
       case 'biomech':
         this.tumors = [
-          { x: 110, y: 310, hp: 16, maxHp: 16, alive: true, regenAt: 0, fireCd: 2.2, nerve: false, flash: 0, seed: 0.4 },
-          { x: 432, y: 340, hp: 16, maxHp: 16, alive: true, regenAt: 0, fireCd: 3.1, nerve: false, flash: 0, seed: 1.8 },
-          { x: 270, y: 670, hp: 20, maxHp: 20, alive: true, regenAt: 0, fireCd: 2.7, nerve: false, flash: 0, seed: 3.2 },
-          { x: 270, y: 470, hp: 34, maxHp: 34, alive: true, regenAt: 0, fireCd: 0, nerve: true, flash: 0, seed: 5.0 },
+          { x: 110, y: 310, hp: 16, maxHp: 16, alive: true, regenAt: 0, fireCd: 2.2, nerve: false, bumpCd: 0, flash: 0, seed: 0.4 },
+          { x: 432, y: 340, hp: 16, maxHp: 16, alive: true, regenAt: 0, fireCd: 3.1, nerve: false, bumpCd: 0, flash: 0, seed: 1.8 },
+          { x: 270, y: 670, hp: 20, maxHp: 20, alive: true, regenAt: 0, fireCd: 2.7, nerve: false, bumpCd: 0, flash: 0, seed: 3.2 },
+          { x: 270, y: 470, hp: 34, maxHp: 34, alive: true, regenAt: 0, fireCd: 0, nerve: true, bumpCd: 0, flash: 0, seed: 5.0 },
         ];
         this.sporeTimer = 2.0;
         break;
@@ -468,13 +470,16 @@ export class StageGimmicks {
 
   private updateCrystal(time: number, dt: number, gA: Phaser.GameObjects.Graphics, gN: Phaser.GameObjects.Graphics, active: boolean): void {
     const sc = this.scene;
+    const p = sc.player;
     for (const c of this.crystals) {
       c.hitCd = Math.max(0, c.hitCd - dt);
+      c.bumpCd = Math.max(0, c.bumpCd - dt);
       c.flash = Math.max(0, c.flash - dt * 3);
       if (!c.alive) {
         if (time >= c.respawnAt) {
           c.alive = true;
           c.hp = c.maxHp;
+          c.bumpCd = 0;
           sc.fx.pulseRing(c.x, c.y, 0x9a7bff, 0.2, 1.6, 420, 0.7);
         }
         continue;
@@ -499,16 +504,39 @@ export class StageGimmicks {
       gN.fillRect(c.x - 18, c.y + 42, 36 * frac, 4);
       if (!active) continue;
 
-      // ---- 1) 我方蓝激光命中 → 真实折反射分叉 ----
+      // ---- 1) 我方子弹命中 ----
+      // v3.6: EVERY weapon now damages the crystal (previously only blue
+      // lasers registered — red spread / purple / missiles looked completely
+      // dead against a 26 HP pillar with a visible HP bar). Blue lasers keep
+      // their signature refraction split as a bonus on top of the damage.
+      let directHits = 0;
       const blueHits: { x: number; y: number; damage: number; frame: string; dx: number; dy: number; deactivate: () => void }[] = [];
       sc.playerBullets.forEachActive((b) => {
+        if (Math.hypot(b.x - c.x, b.y - c.y) >= 30) return;
         const isBlue = b.visualId === 'laser' || b.texture.key.toLowerCase().includes('laser') || b.texture.key === 'pb_blue';
-        if (!isBlue) return;
-        if (Math.hypot(b.x - c.x, b.y - c.y) < 28) {
-          blueHits.push({ x: b.x, y: b.y, damage: b.damage, frame: b.texture.key, dx: (b.body as Phaser.Physics.Arcade.Body | null)?.velocity.x ?? 0, dy: (b.body as Phaser.Physics.Arcade.Body | null)?.velocity.y ?? -600, deactivate: () => b.deactivate() });
+        if (isBlue) {
+          if (c.hitCd <= 0) {
+            blueHits.push({
+              x: b.x, y: b.y, damage: b.damage, frame: b.texture.key,
+              dx: (b.body as Phaser.Physics.Arcade.Body | null)?.velocity.x ?? 0,
+              dy: (b.body as Phaser.Physics.Arcade.Body | null)?.velocity.y ?? -600,
+              deactivate: () => b.deactivate(),
+            });
+          }
+          return;
         }
+        // any non-refractive weapon: real damage + visible impact feedback
+        directHits += 1;
+        c.hp -= Math.max(1, b.damage * 0.7);
+        c.flash = 1;
+        b.deactivate();
+        if (directHits <= 3) sc.fx.hitSpark(b.x, b.y, 0xa8e8ff, 2);
       });
-      if (blueHits.length > 0 && c.hitCd <= 0) {
+      if (directHits > 0 && c.bumpCd <= 0) {
+        c.bumpCd = 0.08;
+        sc.audio.playSfx('hit');
+      }
+      if (blueHits.length > 0) {
         c.hitCd = 0.09;
         for (const h of blueHits) {
           h.deactivate();
@@ -527,7 +555,10 @@ export class StageGimmicks {
           this.refractFx.push({ x: c.x, y: c.y, a: -0.5, until: time + 130 }, { x: c.x, y: c.y, a: 0.5, until: time + 130 });
           sc.fx.hitSpark(c.x, c.y - 10, 0x7fe8ff, 3);
         }
-        if (c.hp <= 0) this.shatterCrystal(c, time);
+      }
+      if (c.hp <= 0) {
+        this.shatterCrystal(c, time);
+        continue;
       }
 
       // ---- 2) 敌方激光照射完好水晶 → 折反射弹幕 ----
@@ -547,6 +578,31 @@ export class StageGimmicks {
           sc.fx.hitSpark(c.x, c.y, 0x6fe8ff, 4);
           if (c.hp <= 0) this.shatterCrystal(c, time);
           break;
+        }
+        if (!c.alive) continue;
+      }
+
+      // ---- 3) 战机撞上水晶柱：实体推挤 + 碰撞反馈（不扣血，避免无预警致死）----
+      if (!p.dead) {
+        const pdx = p.x - c.x;
+        const pdy = p.y - c.y;
+        const pd = Math.hypot(pdx, pdy);
+        const contact = 34;
+        if (pd < contact) {
+          const nx = pd > 0.01 ? pdx / pd : 0;
+          const ny = pd > 0.01 ? pdy / pd : 1;
+          p.x = clamp(c.x + nx * contact, 18, GAME_WIDTH - 18);
+          p.y = clamp(c.y + ny * contact, playerCeilY(), playerFloorY());
+          if (c.bumpCd <= 0) {
+            c.bumpCd = 0.42;
+            c.flash = 1;
+            this.crystalBumps += 1;
+            sc.fx.hitSpark(p.x, p.y, 0xa8e8ff, 6);
+            sc.fx.pulseRing(c.x, c.y, 0x9a7bff, 0.16, 1.35, 260, 0.7);
+            sc.audio.playSfx('iceCrack');
+          } else {
+            c.flash = Math.max(c.flash, 0.6);
+          }
         }
       }
     }
@@ -595,6 +651,7 @@ export class StageGimmicks {
     // ---- 肉瘤炮台 ----
     for (const t of this.tumors) {
       t.flash = Math.max(0, t.flash - dt * 3);
+      t.bumpCd = Math.max(0, t.bumpCd - dt);
       if (!t.alive) {
         if (!t.nerve && nerveAlive && t.regenAt > 0 && time >= t.regenAt) {
           t.alive = true;
@@ -673,6 +730,30 @@ export class StageGimmicks {
               sc.events.emit(EVENTS.TOAST, { text: '肉瘤被击碎 · 25 秒内摧毁神经节可阻止再生！', color: '#ff8ab0' });
             }
             sc.pickups.spawn('MEDAL', t.x, t.y, { value: 200, launchVy: -160, fallSpeed: 130 });
+          }
+        }
+      }
+
+      // ---- 战机撞上肉瘤：实体推挤 + 碰撞反馈（不扣血）----
+      if (!p.dead) {
+        const pdx = p.x - t.x;
+        const pdy = p.y - t.y;
+        const pd = Math.hypot(pdx, pdy);
+        const contact = 22 * pulse + 8;
+        if (pd < contact) {
+          const nx = pd > 0.01 ? pdx / pd : 0;
+          const ny = pd > 0.01 ? pdy / pd : 1;
+          p.x = clamp(t.x + nx * contact, 18, GAME_WIDTH - 18);
+          p.y = clamp(t.y + ny * contact, playerCeilY(), playerFloorY());
+          if (t.bumpCd <= 0) {
+            t.bumpCd = 0.42;
+            t.flash = 1;
+            this.tumorBumps += 1;
+            sc.fx.hitSpark(p.x, p.y, 0xff8ab0, 6);
+            sc.fx.pulseRing(t.x, t.y, 0xff6a9a, 0.16, 1.35, 260, 0.7);
+            sc.audio.playSfx('hit');
+          } else {
+            t.flash = Math.max(t.flash, 0.6);
           }
         }
       }
@@ -927,6 +1008,9 @@ export class StageGimmicks {
       bubbles: this.bubbles.length,
       sonar: now < this.sonarUntil,
       crystalsAlive: this.crystals.filter((c) => c.alive).length,
+      crystalHp: this.crystals.map((c) => (c.alive ? Math.max(0, Math.round(c.hp)) : 0)),
+      crystalBumps: this.crystalBumps,
+      tumorBumps: this.tumorBumps,
       tumorsAlive: this.tumors.filter((t) => t.alive).length,
       mists: this.mists.length,
       tide: this.tidePhase,

@@ -880,15 +880,21 @@ export class TitleScene extends Phaser.Scene {
     domUi.hideStageSelect();
   }
 
-  /** Card tap in the 15-stage grid: adopt the stage, update the title badge, close. */
+  /**
+   * Card tap in the 15-stage grid: adopt the stage as the pending selection.
+   * The modal deliberately STAYS OPEN so the player can browse / compare and
+   * then confirm with 「直接出发 →」 (or leave with 「关闭返回」). The title
+   * selector and stage badge behind the modal update live, and the grid
+   * highlights the chosen card + updates the footer's 「当前选中」 label.
+   */
   private pickStageFromModal(index: number): void {
-    this.stageModalOpen = false;
-    domUi.hideStageSelect();
-    if (this.starting) return;
+    if (!this.stageModalOpen || this.starting) return;
     audio.unlock();
     audio.playSfx('click');
-    this.selectedStage = clamp(index, 0, CAMPAIGN_STAGES.length - 1);
+    const next = clamp(index, 0, CAMPAIGN_STAGES.length - 1);
+    this.selectedStage = next;
     this.refreshStageSelector();
+    domUi.setStageSelectSelected(next);
     if (this.selectorText?.scene) {
       this.tweens.add({ targets: [this.selectorText, this.campaignStageNo], scale: 1.06, duration: 90, yoyo: true });
     }
