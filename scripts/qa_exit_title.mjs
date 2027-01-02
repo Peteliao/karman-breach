@@ -93,7 +93,7 @@ async function main() {
       return { type: go.type, wx: m.tx, wy: m.ty, w: Math.round(go.width * m.scaleX), h: Math.round(go.height * m.scaleY) };
     });
   });
-  check('二次标题页交互热区完整（≥10 个）', zones.length >= 10, `count=${zones.length}`);
+  check('二次标题页交互热区完整（≥8 个）', zones.length >= 8, `count=${zones.length}`);
 
   const toCss = (wx, wy) => page.evaluate(([wx2, wy2]) => {
     const g = window.__karmanGame;
@@ -105,8 +105,8 @@ async function main() {
   }, [wx, wy]);
 
   // ---- 覆盖确认框（运行后产生了检查点）----
-  const card = zones.find((z) => z.type === 'Rectangle' && z.w === 472 && Math.abs(z.wy - 426) < 40)
-    ?? zones.find((z) => z.type === 'Rectangle' && z.w === 472);
+  const card = zones.find((z) => z.type === 'Rectangle' && z.w === 508 && z.h === 100)
+    ?? zones.filter((z) => z.type === 'Rectangle' && z.w >= 500).sort((a, b) => b.w - a.w)[0];
   const cardCss = await toCss(card.wx, card.wy);
   await page.mouse.click(cardCss.x, cardCss.y);
   await sleep(400);

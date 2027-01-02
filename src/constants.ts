@@ -1,5 +1,5 @@
 /** Shown on the title screen and pause menu so players can confirm the live build. Keep in sync with package.json. */
-export const APP_VERSION = '3.2.0';
+export const APP_VERSION = '3.3.0';
 
 export const GAME_WIDTH = 540;
 /**
@@ -38,6 +38,26 @@ export const TEXT_RESOLUTION = Math.min(
 );
 /** Base manual flight speed (px/s); AI pilots may exceed it by up to 15%. */
 export const PLAYER_SPEED = 370;
+
+/**
+ * Combat vertical field bounds (game-space px).
+ *
+ * The old floor sat 98px above the home-indicator inset, which left a large
+ * dead zone at the bottom of tall phones. The bottom HUD is now a translucent
+ * floating panel (~92px tall) so the ship may dive through it: the floor drops
+ * to `GAME_HEIGHT - 34`, opening ~110px of extra vertical dodge space on
+ * iPhone-class viewports while enemy bullets stay live until fully off-screen.
+ */
+export function playerFloorY(): number {
+  return GAME_HEIGHT - 34;
+}
+export function playerCeilY(): number {
+  return 100 + SAFE_TOP;
+}
+/** Enemy bullets / pickups are only recycled once fully below the real bottom edge. */
+export function bulletCullY(): number {
+  return GAME_HEIGHT + 80;
+}
 
 export const DEPTH = {
   BG_FAR: 0,

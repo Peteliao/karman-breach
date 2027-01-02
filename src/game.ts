@@ -56,6 +56,43 @@ function readSafeAreaInsets(): { top: number; bottom: number } {
 }
 
 /**
+ * Pins the game frame to the REAL full-screen height.
+ *
+ * iOS standalone PWAs (and some in-app webviews) report a `100dvh` that is
+ * ~40-50px shorter than the physical screen, which used to leave a dead
+ * #02030c band below the bottom HUD / title background. We publish the height
+ * as `--kb-vh` (consumed by `#app` / `#stage-frame` in style.css):
+ *   - standalone: the large viewport (100lvh, full screen incl. home bar area);
+ *   - browser:    the live visible viewport (innerHeight / visualViewport).
+ */
+function readLargeViewportHeight(): number {
+  try {
+    const probe = document.createElement('div');
+    probe.style.cssText =
+      'position:fixed;top:0;left:0;width:1px;height:100vh;height:100lvh;visibility:hidden;pointer-events:none;';
+    document.body.appendChild(probe);
+    const h = probe.getBoundingClientRect().height;
+    probe.remove();
+    return h;
+  } catch {
+    return 0;
+  }
+}
+
+function syncAppHeightVar(): void {
+  try {
+    const standalone =
+      window.matchMedia?.('(display-mode: standalone)').matches === true
+      || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+    const visible = Math.max(window.innerHeight || 0, window.visualViewport?.height || 0);
+    const h = standalone ? Math.max(visible, readLargeViewportHeight()) : visible;
+    if (h > 0) document.documentElement.style.setProperty('--kb-vh', `${Math.round(h)}px`);
+  } catch {
+    /* never block boot on a CSS var */
+  }
+}
+
+/**
  * Compute the live view metrics from the stage container: logical width stays
  * 540 while height follows the container aspect ratio, so iPhone-class screens
  * (390x844 -> 540x1170) fill the full viewport with no letterbox bands, and
@@ -63,6 +100,7 @@ function readSafeAreaInsets(): { top: number; bottom: number } {
  * game-space pixels so HUDs can dodge the notch / home indicator.
  */
 function computeViewMetrics(): void {
+  syncAppHeightVar();
   const container = document.getElementById('game-container');
   let cssW = window.innerWidth;
   let cssH = window.innerHeight;

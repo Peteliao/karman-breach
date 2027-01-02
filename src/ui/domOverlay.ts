@@ -56,6 +56,9 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+/** Timestamp of the last layer creation: ignores the ghost click of the opening press. */
+let layerOpenedAt = -Infinity;
+
 /** Full-screen layer; `kind` doubles as the DOM id and the lock key. */
 function layer(kind: string): HTMLElement {
   ensureRoot();
@@ -64,11 +67,24 @@ function layer(kind: string): HTMLElement {
   const node = el('div', `kb-layer kb-layer-${kind}`);
   node.id = `kb-layer-${kind}`;
   root!.appendChild(node);
+  // A layer opened from a canvas pointerdown (e.g. 出征关卡 / ⚙ 设置) receives
+  // the trailing compatibility `click` of that very press on the fresh DOM at
+  // the same coordinates — treat it as a ghost click, never as a card tap.
+  layerOpenedAt = performance.now();
+  lastPointerActionAt = layerOpenedAt;
+  syncLayerFlag();
   return node;
+}
+
+/** Toggles a body flag so fixed page chrome (← 官网 pill) hides under modals. */
+function syncLayerFlag(): void {
+  const open = !!root && root.childElementCount > 0;
+  document.body.classList.toggle('kb-layer-open', open);
 }
 
 function removeLayer(kind: string): void {
   document.getElementById(`kb-layer-${kind}`)?.remove();
+  syncLayerFlag();
 }
 
 function hasLayer(kind: string): boolean {
@@ -226,6 +242,8 @@ export function hideResult(): void {
 export interface PauseInfo {
   score: number;
   stageLine: string;
+  /** Long-form status moved off the live HUD (AI phase, GEN, perk hint). */
+  debugLine?: string;
   auto: boolean;
   muted: boolean;
   quality: 'flagship' | 'balanced' | 'saver';
@@ -261,6 +279,7 @@ export function showPause(
         <b class="kb-score-value">${info.score.toLocaleString('en-US')}</b>
       </div>
       <div class="kb-pause-stage">${info.stageLine}</div>
+      ${info.debugLine ? `<div class="kb-pause-debug">${info.debugLine}</div>` : ''}
       <div class="kb-quality-row" role="group" aria-label="画质">
         <span class="kb-quality-label">画质</span>
         ${qBtn('flagship', '旗舰 · 全光效')}
@@ -510,4 +529,333 @@ export function hideContextRecovery(): void {
 export function hideAll(): void {
   if (!root) return;
   root.innerHTML = '';
+  syncLayerFlag();
+}
+
+/* ------------------------------------------------------------------ */
+/*  Title screen modals: 15-stage route select + settings / help       */
+/* ------------------------------------------------------------------ */
+
+const escHtml = (text: string): string =>
+  text.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] || ch));
+
+export interface StageSelectItem {
+  index: number;
+  /** Two-digit stage number, e.g. `01`. */
+  no: string;
+  /** Short display name, e.g. `绯红枫城`. */
+  name: string;
+  /** Latin subtitle, e.g. `CRIMSON MAPLE CAPITAL`. */
+  en: string;
+  /** Per-stage ecological accent colour (CSS hex). */
+  accent: string;
+  /** cleared → ★已通关 · fresh → ◆新 (highest unlocked) · challenge → 挑战 (not cleared yet). */
+  state: 'cleared' | 'fresh' | 'challenge';
+}
+
+export interface StageSelectPayload {
+  selected: number;
+  items: StageSelectItem[];
+}
+
+let stageSelectEl: HTMLElement | null = null;
+
+function stageTagHtml(item: StageSelectItem): string {
+  if (item.state === 'cleared') return '<span class="kb-stage-tag is-cleared">★ 已通关</span>';
+  if (item.state === 'fresh') return '<span class="kb-stage-tag is-fresh">◆ 新</span>';
+  return '<span class="kb-stage-tag is-challenge">挑战</span>';
+}
+
+function updateStageSelectSelected(selected: number): void {
+  const node = stageSelectEl;
+  if (!node || !node.isConnected) return;
+  let label = '';
+  node.querySelectorAll<HTMLElement>('.kb-stage-item').forEach((btn) => {
+    const idx = Number(btn.dataset.stage);
+    const on = idx === selected;
+    btn.classList.toggle('is-selected', on);
+    btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    if (on) label = `${btn.dataset.label ?? ''}`;
+  });
+  const cur = node.querySelector<HTMLElement>('[data-role="current"]');
+  if (cur) cur.textContent = label || '—';
+  const launch = node.querySelector<HTMLElement>('[data-act="stage-launch"]');
+  if (launch) launch.dataset.stage = String(selected);
+}
+
+/**
+ * 「15 关航线选择」full-screen frosted modal: a 3-column grid of every
+ * campaign stage. Tapping a card picks it immediately (the caller updates the
+ * title selector and closes the modal); 「直接出发」 launches the highlighted
+ * stage right away. All 15 stages are freely selectable — uncleared ones just
+ * carry a「挑战」badge instead of being locked out.
+ */
+export function showStageSelect(
+  payload: StageSelectPayload,
+  actions: {
+    onPick: (index: number) => void;
+    onLaunch: (index: number) => void;
+    onClose: () => void;
+  },
+): void {
+  const node = layer('stage-select');
+  node.classList.add('kb-stage-layer');
+  stageSelectEl = node;
+
+  const cards = payload.items
+    .map((it) => {
+      const selected = it.index === payload.selected;
+      const label = `${it.no} ${it.name}`;
+      return `
+        <button type="button" class="kb-stage-item is-${it.state}${it.state === 'challenge' ? ' is-challenge-state' : ''}${selected ? ' is-selected' : ''}"
+          data-stage="${it.index}" data-label="${escHtml(label)}" aria-selected="${selected ? 'true' : 'false'}"
+          style="--accent:${it.accent}">
+          <span class="kb-stage-top"><span class="kb-stage-no">${it.no}</span>${stageTagHtml(it)}</span>
+          <span class="kb-stage-name">${escHtml(it.name)}</span>
+          <span class="kb-stage-en">${escHtml(it.en)}</span>
+          <span class="kb-stage-line"></span>
+        </button>`;
+    })
+    .join('');
+
+  const selItem = payload.items[payload.selected];
+  node.innerHTML = `
+    <div class="kb-stage-card" role="dialog" aria-modal="true" aria-label="15 关航线选择">
+      <div class="kb-stage-head">
+        <div>
+          <h2>15 关航线选择</h2>
+          <p>点选任意关卡即可出征 · ★已通关 · 挑战可自由进入</p>
+        </div>
+        <button type="button" class="kb-stage-close" data-act="stage-close" aria-label="关闭">✕</button>
+      </div>
+      <div class="kb-stage-grid" role="grid">${cards}</div>
+      <div class="kb-stage-foot">
+        <span class="kb-stage-current">当前选中<b data-role="current">${selItem ? escHtml(`${selItem.no} ${selItem.name}`) : '—'}</b></span>
+        <div class="kb-stage-actions">
+          <button type="button" class="kb-stage-btn ghost" data-act="stage-close">关闭返回</button>
+          <button type="button" class="kb-stage-btn primary" data-act="stage-launch" data-stage="${payload.selected}">直接出发 →</button>
+        </div>
+      </div>
+    </div>`;
+
+  // Stop presses inside the card from leaking to the canvas / backdrop.
+  node.querySelector('.kb-stage-card')?.addEventListener('pointerdown', (event) => {
+    event.stopPropagation();
+  });
+  // Tapping the dim backdrop closes the modal.
+  node.addEventListener('pointerdown', (event) => {
+    if (event.target === node) actions.onClose();
+  });
+
+  for (const it of payload.items) {
+    bindAction(node, `[data-stage="${it.index}"].kb-stage-item`, () => actions.onPick(it.index));
+  }
+  node.querySelectorAll<HTMLElement>('[data-act="stage-close"]').forEach((btn) => {
+    btn.addEventListener('pointerdown', (event) => event.stopPropagation());
+    let armed: number | null = null;
+    btn.addEventListener('pointerdown', (event) => { armed = (event as PointerEvent).pointerId; });
+    btn.addEventListener('pointerup', (event) => {
+      if (armed !== (event as PointerEvent).pointerId) return;
+      armed = null;
+      event.preventDefault();
+      event.stopPropagation();
+      window.setTimeout(() => actions.onClose(), 0);
+    });
+    btn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      // Ignore the ghost click of the press that opened the modal.
+      if (performance.now() - layerOpenedAt < CLICK_AFTER_POINTER_MS) return;
+      actions.onClose();
+    });
+  });
+  const launch = node.querySelector<HTMLElement>('[data-act="stage-launch"]');
+  if (launch) {
+    let armed: number | null = null;
+    launch.addEventListener('pointerdown', (event) => { armed = (event as PointerEvent).pointerId; });
+    launch.addEventListener('pointerup', (event) => {
+      if (armed !== (event as PointerEvent).pointerId) return;
+      armed = null;
+      event.preventDefault();
+      event.stopPropagation();
+      const idx = Number(launch.dataset.stage ?? payload.selected);
+      window.setTimeout(() => actions.onLaunch(idx), 0);
+    });
+    launch.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+  }
+}
+
+export function hideStageSelect(): void {
+  stageSelectEl = null;
+  removeLayer('stage-select');
+}
+
+/** Keyboard navigation helper while the stage grid is open. */
+export function setStageSelectSelected(index: number): void {
+  updateStageSelectSelected(index);
+}
+
+/* ---- Title「⚙ 设置 / 说明」modal ---- */
+
+export interface TitleSettingsState {
+  preset: string;
+  durationHint: string;
+  quality: string;
+  lockedCurve: boolean;
+  gen: number;
+}
+
+const SET_QUALITY_DEFS: { tier: string; label: string; color: string }[] = [
+  { tier: 'flagship', label: '旗舰 全光效', color: '#ffc857' },
+  { tier: 'balanced', label: '均衡 六灯', color: '#5fe8ff' },
+  { tier: 'saver', label: '省电 零光', color: '#5cff9d' },
+];
+
+const SET_DURATION_DEFS: { id: string; label: string; color: string }[] = [
+  { id: 'min15', label: '15 MIN', color: '#5fe8ff' },
+  { id: 'min20', label: '20 MIN', color: '#a78bfa' },
+  { id: 'min25', label: '25 MIN', color: '#ffc857' },
+  { id: 'infinite', label: '无限延战', color: '#ff7a6a' },
+];
+
+let settingsEl: HTMLElement | null = null;
+
+export function updateTitleSettings(state: TitleSettingsState): void {
+  const node = settingsEl;
+  if (!node || !node.isConnected) return;
+  node.querySelectorAll<HTMLElement>('[data-preset]').forEach((b) => {
+    b.classList.toggle('is-active', b.dataset.preset === state.preset);
+  });
+  node.querySelectorAll<HTMLElement>('[data-q]').forEach((b) => {
+    b.classList.toggle('is-active', b.dataset.q === state.quality);
+  });
+  const lock = node.querySelector<HTMLElement>('[data-act="set-lock"]');
+  if (lock) {
+    lock.classList.toggle('is-active', state.lockedCurve);
+    lock.textContent = state.lockedCurve ? '已锁定' : '未锁定';
+  }
+  const hint = node.querySelector<HTMLElement>('[data-role="duration-hint"]');
+  if (hint) hint.textContent = state.durationHint;
+  const gen = node.querySelector<HTMLElement>('[data-role="gen"]');
+  if (gen) gen.textContent = `GEN #${state.gen} · 清空 AI 导演对本机的学习记录`;
+}
+
+/**
+ * Compact「⚙ 设置 / 说明」modal: low-frequency title options (duration preset,
+ * quality tier, curve lock, controls help, AI profile reset) live here so the
+ * main title screen only keeps the high-frequency, thumb-friendly buttons.
+ */
+export function showTitleSettings(
+  state: TitleSettingsState,
+  actions: {
+    onPreset: (id: string) => void;
+    onQuality: (tier: string) => void;
+    onToggleLock: () => void;
+    onResetAi: () => void;
+    onClose: () => void;
+  },
+): void {
+  const node = layer('title-settings');
+  node.classList.add('kb-set-layer');
+  settingsEl = node;
+
+  const durBtns = SET_DURATION_DEFS.map(
+    (d) => `<button type="button" class="kb-pill${d.id === state.preset ? ' is-active' : ''}" data-preset="${d.id}" style="--pill:${d.color}">${d.label}</button>`,
+  ).join('');
+  const qBtns = SET_QUALITY_DEFS.map(
+    (q) => `<button type="button" class="kb-pill${q.tier === state.quality ? ' is-active' : ''}" data-q="${q.tier}" style="--pill:${q.color}">${q.label}</button>`,
+  ).join('');
+
+  node.innerHTML = `
+    <div class="kb-set-card" role="dialog" aria-modal="true" aria-label="设置与说明">
+      <div class="kb-set-head">
+        <div>
+          <h2>⚙ 设置 / 说明</h2>
+          <p>低频设置收纳于此 · 主界面只保留高频出征按钮</p>
+        </div>
+        <button type="button" class="kb-set-close" data-act="set-close" aria-label="关闭">✕</button>
+      </div>
+      <div class="kb-set-body">
+        <section class="kb-set-sec">
+          <h3>目标时长</h3>
+          <div class="kb-set-pills">${durBtns}</div>
+          <p class="kb-set-hint" data-role="duration-hint">${escHtml(state.durationHint)}</p>
+        </section>
+        <section class="kb-set-sec">
+          <h3>画质</h3>
+          <div class="kb-set-pills">${qBtns}</div>
+        </section>
+        <section class="kb-set-sec">
+          <div class="kb-set-toggle-row">
+            <div>
+              <b>锁定 AI 曲线</b>
+              <small>锁定当前 AI 导演强度，不再随表现自动调压</small>
+            </div>
+            <button type="button" class="kb-pill${state.lockedCurve ? ' is-active' : ''}" data-act="set-lock" style="--pill:#ffc857">${state.lockedCurve ? '已锁定' : '未锁定'}</button>
+          </div>
+        </section>
+        <section class="kb-set-sec kb-set-help">
+          <h3>操作说明</h3>
+          <p><b>PC</b>WASD / 方向键移动 · 自动连射 · 空格 / X 炸弹 · E 战术托管 · P 暂停 · M 静音</p>
+          <p><b>触屏</b>任意位置相对拖拽 · 右下 BOMB / AI AUTO · 强化卡与抉择点击选择</p>
+          <p class="dim">小判定点 · 擦弹充能炸弹 · 变色水晶满 Lv.6 后继续充能武器觉醒 MK-I~III</p>
+          <p class="dim">每幕击破中 Boss 自动保存检查点 · 点击任意位置开启声音</p>
+        </section>
+        <section class="kb-set-sec">
+          <div class="kb-set-toggle-row">
+            <div>
+              <b>重置 AI 学习档案</b>
+              <small data-role="gen">GEN #${state.gen} · 清空 AI 导演对本机的学习记录</small>
+            </div>
+            <button type="button" class="kb-pill" data-act="set-reset" style="--pill:#ff6a7a">重置</button>
+          </div>
+        </section>
+      </div>
+      <div class="kb-set-foot">
+        <button type="button" class="kb-stage-btn primary" data-act="set-close">完成</button>
+      </div>
+    </div>`;
+
+  node.querySelector('.kb-set-card')?.addEventListener('pointerdown', (event) => event.stopPropagation());
+  node.addEventListener('pointerdown', (event) => {
+    if (event.target === node) actions.onClose();
+  });
+
+  for (const d of SET_DURATION_DEFS) {
+    bindAction(node, `[data-preset="${d.id}"]`, () => actions.onPreset(d.id));
+  }
+  for (const q of SET_QUALITY_DEFS) {
+    bindAction(node, `[data-q="${q.tier}"]`, () => actions.onQuality(q.tier));
+  }
+  bindAction(node, '[data-act="set-lock"]', () => actions.onToggleLock());
+  bindAction(node, '[data-act="set-reset"]', () => actions.onResetAi());
+  node.querySelectorAll<HTMLElement>('[data-act="set-close"]').forEach((btn) => {
+    let armed: number | null = null;
+    btn.addEventListener('pointerdown', (event) => {
+      event.stopPropagation();
+      armed = (event as PointerEvent).pointerId;
+    });
+    btn.addEventListener('pointerup', (event) => {
+      if (armed !== (event as PointerEvent).pointerId) return;
+      armed = null;
+      event.preventDefault();
+      event.stopPropagation();
+      lastPointerActionAt = performance.now();
+      window.setTimeout(() => actions.onClose(), 0);
+    });
+    btn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (performance.now() - lastPointerActionAt < CLICK_AFTER_POINTER_MS) return;
+      actions.onClose();
+    });
+  });
+}
+
+export function hideTitleSettings(): void {
+  settingsEl = null;
+  removeLayer('title-settings');
 }

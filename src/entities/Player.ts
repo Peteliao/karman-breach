@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { DEPTH, GAME_HEIGHT, GAME_WIDTH, PLAYER_SPEED, SAFE_BOTTOM, SAFE_TOP, clamp } from '../constants';
+import { DEPTH, GAME_WIDTH, PLAYER_SPEED, clamp, playerCeilY, playerFloorY } from '../constants';
 import { MAX_WEAPON_LEVEL, WEAPONS, type WeaponType } from '../config/weapons';
 import { AWAKEN_LABEL, AWAKEN_MAX_TIER, AWAKEN_NEED } from '../config/perks';
 import { disablePooledBody, setWorldCircleBody } from '../core/PhysicsLifecycle';
@@ -225,8 +225,8 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     );
     this.dragTargetY = clamp(
       this.dragStartPlayerY + (pointer.y - this.dragStartPointerY) * TOUCH_SCALE,
-      120 + SAFE_TOP,
-      GAME_HEIGHT - SAFE_BOTTOM - 98,
+      playerCeilY(),
+      playerFloorY(),
     );
   }
 
@@ -454,7 +454,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     if (wind !== 0) this.x += wind * dt;
 
     this.x = clamp(this.x, 24, GAME_WIDTH - 24);
-    this.y = clamp(this.y, 120 + SAFE_TOP, GAME_HEIGHT - SAFE_BOTTOM - 98);
+    this.y = clamp(this.y, playerCeilY(), playerFloorY());
 
     // bank into movement
     const vx = (this.x - this.lastX) / Math.max(0.001, dt);

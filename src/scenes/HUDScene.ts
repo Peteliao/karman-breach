@@ -37,8 +37,25 @@ import type {
 import { audio } from '../systems/AudioManager';
 import { aiDirector, type DirectorDebugState } from '../systems/AIDirector';
 import type { PerkChoice } from '../systems/PerkSystem';
+import { shortStageNameByNumber } from '../config/stageShortNames';
 
 const HUD_DEPTH = { panel: 10, content: 12, button: 14, banner: 30, warning: 35, toast: 40, overlay: 60, result: 70 } as const;
+
+/* ---- compact HUD metrics (game-space px; 540 game px ≈ 393 css px) ---- */
+/** Slim two-line top HUD + double progress rails: safeTop + 76. */
+const TOP_HUD_H = 76;
+/** Floating translucent bottom panel height (≈64 css px on a 390px-wide phone). */
+const BOTTOM_HUD_H = 88;
+/** Gap between the panel and the home-indicator safe area (≈6 css px). */
+const BOTTOM_HUD_GAP = 8;
+/** Bottom HUD button geometry (local to the bottomHud container). */
+const AI_BTN_X = 410;
+const BOMB_BTN_X = 488;
+const BTN_CY = 44;
+const AI_BTN_R = 30;
+const BOMB_BTN_R = 39;
+/** Boss / mini-boss bar top (local to SAFE_TOP container), right under the slim top HUD. */
+const BOSS_BAR_Y = 82;
 
 export class HUDScene extends Phaser.Scene {
   private gs!: GameScene;
@@ -49,18 +66,12 @@ export class HUDScene extends Phaser.Scene {
   private resultShown = false;
 
   private scoreText!: Phaser.GameObjects.Text;
-  private comboText!: Phaser.GameObjects.Text;
-  private grazeText!: Phaser.GameObjects.Text;
-  private stageLabelText!: Phaser.GameObjects.Text;
+  private multText!: Phaser.GameObjects.Text;
+  private infoText!: Phaser.GameObjects.Text;
   private stageNameText!: Phaser.GameObjects.Text;
-  private stageSubText!: Phaser.GameObjects.Text;
   private timeText!: Phaser.GameObjects.Text;
   private actLabelText!: Phaser.GameObjects.Text;
-  private phaseLabelText!: Phaser.GameObjects.Text;
-  private perkText!: Phaser.GameObjects.Text;
   private phaseFill!: Phaser.GameObjects.Rectangle;
-  private progressFill!: Phaser.GameObjects.Rectangle;
-  private progressDot!: Phaser.GameObjects.Image;
 
   private bossContainer!: Phaser.GameObjects.Container;
   private bossNameText!: Phaser.GameObjects.Text;
@@ -86,7 +97,6 @@ export class HUDScene extends Phaser.Scene {
   private weaponBadge!: Phaser.GameObjects.Rectangle;
   private weaponText!: Phaser.GameObjects.Text;
   private awakenText!: Phaser.GameObjects.Text;
-  private weaponPips: Phaser.GameObjects.Rectangle[] = [];
   private boostText!: Phaser.GameObjects.Text;
   private bombChargeFill!: Phaser.GameObjects.Rectangle;
   private bombChargeText!: Phaser.GameObjects.Text;
@@ -99,12 +109,11 @@ export class HUDScene extends Phaser.Scene {
   private aiAutoStatus!: Phaser.GameObjects.Text;
   private aiAutoHint!: Phaser.GameObjects.Text;
 
-  // v2.0 SCORE reward HUD (milestone bar / rank badge / REQ badge)
+  // v2.0 SCORE reward HUD (milestone bar / rank badge / REQ in info line)
   private milestoneBarBg!: Phaser.GameObjects.Rectangle;
   private milestoneBarFill!: Phaser.GameObjects.Rectangle;
   private rankBadgeGfx!: Phaser.GameObjects.Graphics;
   private rankBadgeText!: Phaser.GameObjects.Text;
-  private reqBadgeText!: Phaser.GameObjects.Text;
   private shopPayload: ShopPayload | null = null;
 
   private muteButtonText!: Phaser.GameObjects.Text;
@@ -145,7 +154,6 @@ export class HUDScene extends Phaser.Scene {
   private pauseMuteLabel: Phaser.GameObjects.Text | null = null;
   private resultContainer: Phaser.GameObjects.Container | null = null;
 
-  private aiPhaseText!: Phaser.GameObjects.Text;
   private aiDebugContainer: Phaser.GameObjects.Container | null = null;
   private aiDebugHead: Phaser.GameObjects.Text | null = null;
   private aiDebugText: Phaser.GameObjects.Text | null = null;
@@ -181,7 +189,6 @@ export class HUDScene extends Phaser.Scene {
     this.shopPayload = null;
     this.state = null;
     this.livesIcons = [];
-    this.weaponPips = [];
     this.bound = [];
     this.keyHandlers = [];
     this.bannerDeadline = 0;
@@ -194,7 +201,6 @@ export class HUDScene extends Phaser.Scene {
     this.buildBanner();
     this.buildToast();
     this.buildWarning();
-    this.buildLootStatus();
     this.buildRadioBanner();
     this.buildAiDebug();
 
@@ -213,12 +219,18 @@ export class HUDScene extends Phaser.Scene {
     });
   }
 
+  /** Top of the floating bottom HUD panel in scene coordinates. */
+  private bottomHudTop(): number {
+    return GAME_HEIGHT - SAFE_BOTTOM - BOTTOM_HUD_GAP - BOTTOM_HUD_H;
+  }
+
   private onViewResize(): void {
     this.topHud?.setY(SAFE_TOP);
     this.bossContainer?.setY(SAFE_TOP);
     this.miniBossContainer?.setY(SAFE_TOP);
-    this.bottomHud?.setY(GAME_HEIGHT - SAFE_BOTTOM - BASE_HEIGHT);
-    this.radioContainer?.setY(GAME_HEIGHT - SAFE_BOTTOM - 186);
+    const hudTop = this.bottomHudTop();
+    this.bottomHud?.setY(hudTop);
+    this.radioContainer?.setY(hudTop - 58);
     domUi.syncOverlayScale();
   }
 
@@ -237,28 +249,28 @@ export class HUDScene extends Phaser.Scene {
     g.clear();
     const loot = this.state?.loot;
     if (!loot) return;
-    const ax = 392;
-    const ay = 918;
-    const r = 28.5;
+    const ax = AI_BTN_X;
+    const ay = BTN_CY;
+    const r = AI_BTN_R - 4.5;
     const maxMs = Math.max(1, loot.batteryMaxMs);
     const frac = clamp(loot.batteryMs / maxMs, 0, 1);
     const state = loot.batteryState;
-    g.lineStyle(2.2, 0x142238, 0.95);
+    g.lineStyle(2.4, 0x142238, 0.95);
     g.strokeCircle(ax, ay, r);
     // Battery ring (aiBatteryMs / maxBatteryMs)
     if (state === 'active' || state === 'manual') {
-      g.lineStyle(3.2, state === 'manual' ? 0xffc857 : 0x56f7ff, 0.95);
+      g.lineStyle(3.4, state === 'manual' ? 0xffc857 : 0x56f7ff, 0.95);
       g.beginPath();
       g.arc(ax, ay, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac, false);
       g.strokePath();
     } else if (state === 'ready') {
       const pulse = 0.65 + 0.35 * Math.sin(time * 0.006);
-      g.lineStyle(2.8, 0x5cff9d, pulse);
+      g.lineStyle(3.2, 0x5cff9d, pulse);
       g.beginPath();
       g.arc(ax, ay, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac, false);
       g.strokePath();
     } else {
-      g.lineStyle(1.6, 0x4a3a4a, 0.65);
+      g.lineStyle(1.8, 0x4a3a4a, 0.65);
       g.beginPath();
       g.arc(ax, ay, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac, false);
       g.strokePath();
@@ -266,7 +278,7 @@ export class HUDScene extends Phaser.Scene {
     // Inner charge-progress arc toward the next +1s battery increment.
     const chargeFrac = clamp(loot.batteryChargeFraction, 0, 1);
     if (chargeFrac > 0.01) {
-      g.lineStyle(1.4, 0xffd76a, 0.55);
+      g.lineStyle(1.5, 0xffd76a, 0.55);
       g.beginPath();
       g.arc(ax, ay, r - 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * chargeFrac, false);
       g.strokePath();
@@ -317,101 +329,68 @@ export class HUDScene extends Phaser.Scene {
     if (t.text !== value) t.setText(value);
   }
 
+  /**
+   * Slim two-line top HUD (safeTop + 76px) with flex-style columns instead of
+   * hard-coded absolute collisions:
+   *   row 1: [score + rank badge + ×mult]   [ACT x/y + mm:ss]   [01 荒漠  ||  ♪]
+   *   row 2: one single-line info strip (COMBO · 擦弹 · REQ · 强化 · 本关)
+   *   bottom edge: full-width cyan act-progress rail + thin gold milestone rail
+   * Debug / long-form text (AI phase, perk hints) lives in the F9 panel / pause.
+   */
   private buildTopHud(): void {
-    // Wrap the whole top block in a container shifted by the notch inset (#2).
     const c = this.add.container(0, SAFE_TOP).setDepth(0);
     this.topHud = c;
     const parts: Phaser.GameObjects.GameObject[] = [];
-    // top translucent panel
-    parts.push(this.add.rectangle(0, 0, GAME_WIDTH, 112, 0x050814, 0.58).setOrigin(0, 0).setDepth(HUD_DEPTH.panel));
+
+    // Translucent slim panel + hairline
+    parts.push(this.add.rectangle(0, 0, GAME_WIDTH, TOP_HUD_H, 0x050814, 0.56).setOrigin(0, 0).setDepth(HUD_DEPTH.panel));
     const g = this.add.graphics().setDepth(HUD_DEPTH.panel + 1);
-    g.fillStyle(0x5fe8ff, 0.35);
-    g.fillRect(18, 9, 3, 20);
-    g.fillStyle(0x5fe8ff, 0.18);
-    g.fillRect(0, 112, GAME_WIDTH, 1);
+    g.fillStyle(0x5fe8ff, 0.32);
+    g.fillRect(10, 8, 3, 22);
+    g.fillStyle(0x5fe8ff, 0.16);
+    g.fillRect(0, TOP_HUD_H - 1, GAME_WIDTH, 1);
     parts.push(g);
 
-    parts.push(this.text(28, 7, 'SCORE', 9, '#7d9bbd', { bold: true, letterSpacing: 2 }).setDepth(HUD_DEPTH.content));
-    this.scoreText = this.text(18, 16, '0', 24, '#f2fbff', {
+    /* ---- row 1 · left: score + rank badge + multiplier ---- */
+    this.scoreText = this.text(16, 7, '0', 24, '#f2fbff', {
       bold: true, mono: true, stroke: '#050814', strokeThickness: 4,
     }).setDepth(HUD_DEPTH.content);
     parts.push(this.scoreText);
 
-    // v2.0: extreme-thin golden milestone progress bar under SCORE
-    this.milestoneBarBg = this.add.rectangle(18, 49, 112, 4, 0x1a2438, 0.95).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content);
-    this.milestoneBarFill = this.add.rectangle(18, 49, 112, 4, 0xffd76a, 1).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content + 1);
-    this.milestoneBarFill.setScale(0.0001, 1);
-    // compact rank badge (C/B/A/S/SS) with soft highlight for S/SS
     this.rankBadgeGfx = this.add.graphics().setDepth(HUD_DEPTH.content);
-    this.rankBadgeText = this.text(147, 46, 'C', 14, '#8aa2bd', {
-      bold: true, mono: true, origin: [0.5, 0],
+    this.rankBadgeText = this.text(0, 24, 'C', 13, '#8aa2bd', {
+      bold: true, mono: true, origin: [0.5, 0.5],
     }).setDepth(HUD_DEPTH.content + 1);
-    this.reqBadgeText = this.text(165, 48, 'REQ 0 +0%', 9, '#ffd76a', {
-      bold: true, mono: true, origin: [0, 0],
+    this.multText = this.text(0, 24.5, '×1.0', 12.5, '#9fd8ff', {
+      bold: true, mono: true, origin: [0, 0.5],
     }).setDepth(HUD_DEPTH.content);
-    parts.push(this.milestoneBarBg, this.milestoneBarFill, this.rankBadgeGfx, this.rankBadgeText, this.reqBadgeText);
+    parts.push(this.rankBadgeGfx, this.rankBadgeText, this.multText);
 
-    this.comboText = this.text(18, 56, 'COMBO 0', 12, '#8aa2bd', { bold: true, mono: true }).setDepth(HUD_DEPTH.content);
-    this.grazeText = this.text(18, 72, '擦弹 GRAZE 0', 10, '#8fe8ff', { bold: false }).setDepth(HUD_DEPTH.content);
-    this.perkText = this.text(270, 72, '强化卡 ×0', 10, '#ffd76a', {
-      bold: true, origin: [0.5, 0], letterSpacing: 0.5,
-    }).setDepth(HUD_DEPTH.content);
-
-    this.stageLabelText = this.text(522, 7, 'STAGE 01 / 15', 11, '#5fe8ff', {
-      bold: true, origin: [1, 0], letterSpacing: 1,
-    }).setDepth(HUD_DEPTH.content);
-    this.stageNameText = this.text(522, 23, '烈日荒漠前线', 15, '#ffffff', {
-      bold: true, origin: [1, 0],
-    }).setDepth(HUD_DEPTH.content);
-    this.stageSubText = this.text(522, 43, 'DESERT OUTPOST', 8, '#8aa2bd', {
-      origin: [1, 0], letterSpacing: 1,
-    }).setDepth(HUD_DEPTH.content);
-
-    this.aiPhaseText = this.text(270, 6, 'AI: BUILD_UP', 8, '#7d9bbd', {
-      mono: true, bold: true, origin: [0.5, 0], letterSpacing: 0.5,
-    }).setDepth(HUD_DEPTH.content);
-    this.actLabelText = this.text(270, 17, 'ACT 1 / 5', 16, '#5fe8ff', {
+    /* ---- row 1 · center: ACT x/y + current stage clock ---- */
+    this.actLabelText = this.text(270, 3, 'ACT 1 / 5', 16.5, '#5fe8ff', {
       bold: true, mono: true, origin: [0.5, 0], stroke: '#050814', strokeThickness: 3, letterSpacing: 0.5,
     }).setDepth(HUD_DEPTH.content);
-    this.phaseLabelText = this.text(270, 40, '幕段 侦察铺垫 · 00:00 / 03:00', 9, '#9fc4e8', {
-      mono: true, bold: true, origin: [0.5, 0], letterSpacing: 0.3,
+    this.timeText = this.text(270, 27, '00:00', 12, '#d6e4f4', {
+      bold: true, mono: true, origin: [0.5, 0],
     }).setDepth(HUD_DEPTH.content);
-    this.timeText = this.text(270, 55, '本关 00:00 / 15:00+', 10, '#d6e4f4', {
-      mono: true, bold: true, origin: [0.5, 0],
+    parts.push(this.actLabelText, this.timeText);
+
+    /* ---- row 1 · right: compact stage name + pause / mute ---- */
+    this.stageNameText = this.text(420, 27, '01 荒漠', 14, '#f2fbff', {
+      bold: true, origin: [1, 0.5], stroke: '#050814', strokeThickness: 3,
     }).setDepth(HUD_DEPTH.content);
-    parts.push(
-      this.comboText, this.grazeText, this.perkText,
-      this.stageLabelText, this.stageNameText, this.stageSubText,
-      this.aiPhaseText, this.actLabelText, this.phaseLabelText, this.timeText,
-    );
+    parts.push(this.stageNameText);
 
-    // Act phase progress bar (0:00 → 3:00) with beat ticks at 0:35 / 1:50 / 2:25
-    parts.push(this.add.rectangle(18, 88, 504, 4, 0x0c1a30, 0.95).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content));
-    this.phaseFill = this.add.rectangle(18, 88, 504, 4, 0x5fe8ff, 1).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content + 1);
-    this.phaseFill.setScale(0.0001, 1);
-    parts.push(this.phaseFill);
-    const ticks = this.add.graphics().setDepth(HUD_DEPTH.content + 2);
-    ticks.fillStyle(0x050814, 0.9);
-    for (const frac of [35 / 180, 110 / 180, 145 / 180]) {
-      ticks.fillRect(18 + 504 * frac - 1, 85, 2, 6);
-    }
-    parts.push(ticks);
-
-    // overall stage progress bar
-    parts.push(this.add.rectangle(18, 100, 504, 5, 0x0c1a30, 0.95).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content));
-    this.progressFill = this.add.rectangle(18, 100, 504, 5, 0x5fe8ff, 1).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content);
-    this.progressFill.setScale(0, 1);
-    this.progressDot = this.add.image(18, 100, 'dot').setDepth(HUD_DEPTH.content + 2).setScale(0.5).setBlendMode(Phaser.BlendModes.ADD);
-    parts.push(this.progressFill, this.progressDot);
-
-    // top-right small buttons: pause & mute
-    parts.push(this.add.circle(446, 75, 16, 0x0b1a30, 0.9).setStrokeStyle(1.5, 0x5fe8ff, 0.5).setDepth(HUD_DEPTH.content));
+    const pauseX = 450;
+    const muteX = 506;
+    const btnY = 27;
+    parts.push(this.add.circle(pauseX, btnY, 19, 0x0b1a30, 0.9).setStrokeStyle(1.6, 0x5fe8ff, 0.5).setDepth(HUD_DEPTH.content));
     const pauseG = this.add.graphics().setDepth(HUD_DEPTH.content + 1);
     pauseG.fillStyle(0xdff4ff, 0.95);
-    pauseG.fillRoundedRect(440.5, 69, 4, 12, 1.5);
-    pauseG.fillRoundedRect(447.5, 69, 4, 12, 1.5);
+    pauseG.fillRoundedRect(pauseX - 6, btnY - 7, 4.4, 14, 1.6);
+    pauseG.fillRoundedRect(pauseX + 1.6, btnY - 7, 4.4, 14, 1.6);
     parts.push(pauseG);
-    const pauseHit = this.add.rectangle(446, 75, 40, 40, 0xffffff, 0.001).setDepth(HUD_DEPTH.button).setInteractive({ useHandCursor: true });
+    const pauseHit = this.add.rectangle(pauseX, btnY, 56, 56, 0xffffff, 0.001).setDepth(HUD_DEPTH.button).setInteractive({ useHandCursor: true });
     pauseHit.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => {
       event.stopPropagation();
       audio.playSfx('click');
@@ -419,18 +398,55 @@ export class HUDScene extends Phaser.Scene {
     });
     parts.push(pauseHit);
 
-    parts.push(this.add.circle(484, 75, 16, 0x0b1a30, 0.9).setStrokeStyle(1.5, 0x5fe8ff, 0.5).setDepth(HUD_DEPTH.content));
-    this.muteButtonText = this.text(484, 74, '♪', 19, '#dff4ff', { bold: true, origin: [0.5, 0.5] }).setDepth(HUD_DEPTH.content + 1);
+    parts.push(this.add.circle(muteX, btnY, 19, 0x0b1a30, 0.9).setStrokeStyle(1.6, 0x5fe8ff, 0.5).setDepth(HUD_DEPTH.content));
+    this.muteButtonText = this.text(muteX, btnY - 1, '♪', 21, '#dff4ff', { bold: true, origin: [0.5, 0.5] }).setDepth(HUD_DEPTH.content + 1);
     this.muteSlash = this.add.graphics().setDepth(HUD_DEPTH.content + 2);
     parts.push(this.muteButtonText, this.muteSlash);
-    const muteHit = this.add.rectangle(484, 75, 40, 40, 0xffffff, 0.001).setDepth(HUD_DEPTH.button).setInteractive({ useHandCursor: true });
+    const muteHit = this.add.rectangle(muteX, btnY, 56, 56, 0xffffff, 0.001).setDepth(HUD_DEPTH.button).setInteractive({ useHandCursor: true });
     muteHit.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => {
       event.stopPropagation();
       this.toggleMute();
     });
     parts.push(muteHit);
     this.refreshMuteVisual();
+
+    /* ---- row 2: single-line info strip, evenly spaced as one string ---- */
+    this.infoText = this.text(270, 55.5, '', 11, '#a9c4e2', {
+      bold: true, origin: [0.5, 0.5], letterSpacing: 0.2,
+    }).setDepth(HUD_DEPTH.content);
+    parts.push(this.infoText);
+
+    /* ---- bottom edge: full-width double rails ---- */
+    parts.push(this.add.rectangle(0, 66, GAME_WIDTH, 4, 0x0c1a30, 0.92).setOrigin(0, 0).setDepth(HUD_DEPTH.content));
+    this.phaseFill = this.add.rectangle(0, 66, GAME_WIDTH, 4, 0x5fe8ff, 1).setOrigin(0, 0).setDepth(HUD_DEPTH.content + 1);
+    this.phaseFill.setScale(0.0001, 1);
+    parts.push(this.phaseFill);
+    const ticks = this.add.graphics().setDepth(HUD_DEPTH.content + 2);
+    ticks.fillStyle(0x050814, 0.9);
+    for (const frac of [35 / 180, 110 / 180, 145 / 180]) {
+      ticks.fillRect(GAME_WIDTH * frac - 1, 65, 2, 6);
+    }
+    parts.push(ticks);
+
+    this.milestoneBarBg = this.add.rectangle(0, 71.5, GAME_WIDTH, 2.5, 0x1a2438, 0.95).setOrigin(0, 0).setDepth(HUD_DEPTH.content);
+    this.milestoneBarFill = this.add.rectangle(0, 71.5, GAME_WIDTH, 2.5, 0xffd76a, 1).setOrigin(0, 0).setDepth(HUD_DEPTH.content + 1);
+    this.milestoneBarFill.setScale(0.0001, 1);
+    parts.push(this.milestoneBarBg, this.milestoneBarFill);
+
     c.add(parts);
+    this.layoutTopRow();
+  }
+
+  /** Positions the left cluster (rank badge + multiplier) right after the score. */
+  private layoutTopRow(): void {
+    const bx = 16 + this.scoreText.width + 7;
+    this.rankBadgeGfx.clear();
+    this.rankBadgeGfx.fillStyle(0x18202f, 0.92);
+    this.rankBadgeGfx.fillRoundedRect(bx, 14, 26, 20, 5);
+    this.rankBadgeGfx.lineStyle(1.2, 0x4a5a70, 0.65);
+    this.rankBadgeGfx.strokeRoundedRect(bx, 14, 26, 20, 5);
+    this.rankBadgeText.setPosition(bx + 13, 24.5);
+    this.multText.setPosition(bx + 33, 24.5);
   }
 
   private refreshMuteVisual(): void {
@@ -439,10 +455,10 @@ export class HUDScene extends Phaser.Scene {
     this.muteButtonText.setColor(muted ? '#74879f' : '#dff4ff');
     this.muteSlash.clear();
     if (muted) {
-      this.muteSlash.lineStyle(2.2, 0xff5a6a, 0.95);
+      this.muteSlash.lineStyle(2.4, 0xff5a6a, 0.95);
       this.muteSlash.beginPath();
-      this.muteSlash.moveTo(477, 84);
-      this.muteSlash.lineTo(491, 66);
+      this.muteSlash.moveTo(497, 36);
+      this.muteSlash.lineTo(515, 18);
       this.muteSlash.strokePath();
     }
   }
@@ -457,26 +473,27 @@ export class HUDScene extends Phaser.Scene {
   }
 
   private buildBossBar(): void {
+    const y0 = BOSS_BAR_Y;
     const c = this.add.container(0, SAFE_TOP).setDepth(HUD_DEPTH.content + 3).setVisible(false);
     const g = this.add.graphics();
     g.fillStyle(0x080b1c, 0.82);
-    g.fillRoundedRect(18, 117, 504, 42, 10);
+    g.fillRoundedRect(18, y0, 504, 42, 10);
     g.lineStyle(1.4, 0xff5a6e, 0.55);
-    g.strokeRoundedRect(18, 117, 504, 42, 10);
+    g.strokeRoundedRect(18, y0, 504, 42, 10);
     c.add(g);
 
-    this.bossNameText = this.text(30, 121, '', 14, '#ffe9ec', { bold: true }).setDepth(0);
-    this.bossTitleText = this.text(30, 140, '', 8, '#9a7f8a', { letterSpacing: 1 }).setDepth(0);
-    this.bossPhaseText = this.text(510, 121, 'PHASE 1 / 2', 10, '#ffc857', { bold: true, origin: [1, 0], mono: true }).setDepth(0);
+    this.bossNameText = this.text(30, y0 + 4, '', 14, '#ffe9ec', { bold: true }).setDepth(0);
+    this.bossTitleText = this.text(30, y0 + 23, '', 8, '#9a7f8a', { letterSpacing: 1 }).setDepth(0);
+    this.bossPhaseText = this.text(510, y0 + 4, 'PHASE 1 / 2', 10, '#ffc857', { bold: true, origin: [1, 0], mono: true }).setDepth(0);
     c.add([this.bossNameText, this.bossTitleText, this.bossPhaseText]);
 
     // bar background
-    const barBg = this.add.rectangle(30, 150, 480, 7, 0x1a0c16, 0.95).setOrigin(0, 0.5);
+    const barBg = this.add.rectangle(30, y0 + 33, 480, 7, 0x1a0c16, 0.95).setOrigin(0, 0.5);
     c.add(barBg);
-    this.bossBarFill = this.add.rectangle(30, 150, 480, 7, 0xff5a6e, 1).setOrigin(0, 0.5);
+    this.bossBarFill = this.add.rectangle(30, y0 + 33, 480, 7, 0xff5a6e, 1).setOrigin(0, 0.5);
     c.add(this.bossBarFill);
     // little highlight for gradient feel
-    const shine = this.add.rectangle(30, 148.3, 480, 1.6, 0xffffff, 0.18).setOrigin(0, 0.5);
+    const shine = this.add.rectangle(30, y0 + 31.3, 480, 1.6, 0xffffff, 0.18).setOrigin(0, 0.5);
     c.add(shine);
     this.bossBarMaskFx = this.add.graphics();
     c.add(this.bossBarMaskFx);
@@ -484,93 +501,106 @@ export class HUDScene extends Phaser.Scene {
   }
 
   private buildMiniBossBar(): void {
+    const y0 = BOSS_BAR_Y;
     const c = this.add.container(0, SAFE_TOP).setDepth(HUD_DEPTH.content + 4).setVisible(false);
     const g = this.add.graphics();
     g.fillStyle(0x0e0a14, 0.86);
-    g.fillRoundedRect(18, 117, 504, 42, 10);
+    g.fillRoundedRect(18, y0, 504, 42, 10);
     g.lineStyle(1.5, 0xffc857, 0.7);
-    g.strokeRoundedRect(18, 117, 504, 42, 10);
+    g.strokeRoundedRect(18, y0, 504, 42, 10);
     g.fillStyle(0xffc857, 0.14);
-    g.fillRoundedRect(18, 117, 504, 14, 6);
+    g.fillRoundedRect(18, y0, 504, 14, 6);
     c.add(g);
 
-    this.miniBossNameText = this.text(30, 121, '', 14, '#fff3d6', { bold: true }).setDepth(0);
-    this.miniBossTitleText = this.text(30, 140, '', 8, '#b9a37a', { letterSpacing: 1 }).setDepth(0);
-    this.miniBossPhaseText = this.text(510, 121, 'MINI-BOSS', 9, '#ffd76a', { bold: true, origin: [1, 0], mono: true }).setDepth(0);
+    this.miniBossNameText = this.text(30, y0 + 4, '', 14, '#fff3d6', { bold: true }).setDepth(0);
+    this.miniBossTitleText = this.text(30, y0 + 23, '', 8, '#b9a37a', { letterSpacing: 1 }).setDepth(0);
+    this.miniBossPhaseText = this.text(510, y0 + 4, 'MINI-BOSS', 9, '#ffd76a', { bold: true, origin: [1, 0], mono: true }).setDepth(0);
     c.add([this.miniBossNameText, this.miniBossTitleText, this.miniBossPhaseText]);
 
-    const barBg = this.add.rectangle(30, 150, 480, 7, 0x1c1408, 0.95).setOrigin(0, 0.5);
+    const barBg = this.add.rectangle(30, y0 + 33, 480, 7, 0x1c1408, 0.95).setOrigin(0, 0.5);
     c.add(barBg);
-    this.miniBossBarFill = this.add.rectangle(30, 150, 480, 7, 0xffc857, 1).setOrigin(0, 0.5);
+    this.miniBossBarFill = this.add.rectangle(30, y0 + 33, 480, 7, 0xffc857, 1).setOrigin(0, 0.5);
     c.add(this.miniBossBarFill);
-    const shine = this.add.rectangle(30, 148.3, 480, 1.6, 0xffffff, 0.2).setOrigin(0, 0.5);
+    const shine = this.add.rectangle(30, y0 + 31.3, 480, 1.6, 0xffffff, 0.2).setOrigin(0, 0.5);
     c.add(shine);
-    const tick = this.add.rectangle(270, 150, 2, 9, 0x050814, 0.85);
+    const tick = this.add.rectangle(270, y0 + 33, 2, 9, 0x050814, 0.85);
     c.add(tick);
     this.miniBossContainer = c;
   }
 
+  /**
+   * Floating translucent bottom HUD: glued to `safe-area-inset-bottom + 8px`
+   * (≈6 css px), only 88px tall (≈64 css px), semi-transparent so the scrolling
+   * terrain shows through instead of an opaque slab eating the battlefield.
+   *   left:  mini life-ship icons + weapon name / awaken tag
+   *          ultra-thin bomb charge bar + %   ·   compact loot capsules
+   *   right: AI AUTO ring button (60px hit) + BOMB main button (88px hit)
+   * Both buttons stopPropagation so tapping them never starts a ship drag.
+   */
   private buildBottomHud(): void {
-    // Bottom block anchored to (dynamic height − home-indicator inset) (#2).
-    const c = this.add.container(0, GAME_HEIGHT - SAFE_BOTTOM - BASE_HEIGHT).setDepth(0);
+    const c = this.add.container(0, this.bottomHudTop()).setDepth(0);
     this.bottomHud = c;
     const parts: Phaser.GameObjects.GameObject[] = [];
-    parts.push(this.add.rectangle(0, 876, GAME_WIDTH, 84, 0x050814, 0.64).setOrigin(0, 0).setDepth(HUD_DEPTH.panel));
-    const g = this.add.graphics().setDepth(HUD_DEPTH.panel + 1);
-    g.fillStyle(0x5fe8ff, 0.16);
-    g.fillRect(0, 876, GAME_WIDTH, 1);
+
+    // Light frosted panel (52% opaque -> desert / starfield terrain stays visible).
+    const g = this.add.graphics().setDepth(HUD_DEPTH.panel);
+    g.fillStyle(0x040914, 0.52);
+    g.fillRoundedRect(8, 0, 524, BOTTOM_HUD_H, 20);
+    g.lineStyle(1.2, 0x5fe8ff, 0.2);
+    g.strokeRoundedRect(8, 0, 524, BOTTOM_HUD_H, 20);
+    g.fillStyle(0x5fe8ff, 0.14);
+    g.fillRect(26, 0.5, 488, 1);
     parts.push(g);
 
-    // lives
-    parts.push(this.text(18, 892, '机体', 10, '#7d9bbd', { origin: [0, 0.5], bold: true }).setDepth(HUD_DEPTH.content));
+    /* ---- left block · row 1: lives + weapon name + awaken tag ---- */
     for (let i = 0; i < 5; i++) {
-      const icon = this.add.image(66 + i * 25, 892, 'hud_ship').setScale(0.72).setDepth(HUD_DEPTH.content);
+      const icon = this.add.image(26 + i * 20, 25, 'hud_ship').setScale(0.62).setDepth(HUD_DEPTH.content);
       icon.setVisible(i < 3);
       this.livesIcons.push(icon);
       parts.push(icon);
     }
-
-    // weapon row
-    this.weaponBadge = this.add.rectangle(26, 915, 10, 10, 0xff6a3d, 1).setAngle(45).setDepth(HUD_DEPTH.content);
-    this.weaponText = this.text(40, 915, '烈焰散弹 Lv.1', 13, '#ff8a5c', {
+    this.weaponBadge = this.add.rectangle(126, 25, 9, 9, 0xff6a3d, 1).setAngle(45).setDepth(HUD_DEPTH.content);
+    this.weaponText = this.text(136, 25, '烈焰散弹 Lv.1', 13.5, '#ff8a5c', {
       bold: true, origin: [0, 0.5], stroke: '#050814', strokeThickness: 3,
     }).setDepth(HUD_DEPTH.content);
-    parts.push(this.weaponBadge, this.weaponText);
-    for (let i = 0; i < MAX_WEAPON_LEVEL; i++) {
-      const pip = this.add.rectangle(162 + i * 13, 915, 9, 5, 0x243550, 1).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content);
-      this.weaponPips.push(pip);
-      parts.push(pip);
-    }
-    this.awakenText = this.text(240, 915, '', 10, '#ffd76a', {
+    this.awakenText = this.text(240, 25, '', 10.5, '#ffd76a', {
       bold: true, mono: true, origin: [0, 0.5], stroke: '#050814', strokeThickness: 3,
     }).setDepth(HUD_DEPTH.content).setVisible(false);
-    this.boostText = this.text(326, 915, 'OVERDRIVE', 9, '#7ef5ff', {
+    this.boostText = this.text(300, 25, 'OVERDRIVE', 9.5, '#7ef5ff', {
       bold: true, mono: true, origin: [0, 0.5], letterSpacing: 0.5,
     }).setDepth(HUD_DEPTH.content).setVisible(false);
-    parts.push(this.awakenText, this.boostText);
+    parts.push(this.weaponBadge, this.weaponText, this.awakenText, this.boostText);
 
-    // bomb charge row
-    parts.push(this.add.rectangle(40, 935, 150, 5, 0x12223c, 1).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content));
-    this.bombChargeFill = this.add.rectangle(40, 935, 150, 5, 0x5fe8ff, 1).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content);
+    /* ---- left block · row 2: ultra-thin bomb charge bar ---- */
+    parts.push(this.add.rectangle(24, 49, 132, 4, 0x12223c, 0.95).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content));
+    this.bombChargeFill = this.add.rectangle(24, 49, 132, 4, 0x5fe8ff, 1).setOrigin(0, 0.5).setDepth(HUD_DEPTH.content);
     this.bombChargeFill.setScale(0, 1);
-    this.bombChargeText = this.text(198, 935, '炸弹充能 0%', 10, '#8aa2bd', {
+    this.bombChargeText = this.text(164, 49, '充能 0%', 10.5, '#8aa2bd', {
       origin: [0, 0.5],
     }).setDepth(HUD_DEPTH.content);
     parts.push(this.bombChargeFill, this.bombChargeText);
 
-    // BOMB button
-    const bx = 474;
-    const by = 914;
-    this.bombButtonCircle = this.add.circle(bx, by, 35, 0x081a34, 0.94).setStrokeStyle(2.5, 0x5fe8ff, 0.85).setDepth(HUD_DEPTH.content);
-    this.bombButtonRing = this.add.circle(bx, by, 29, 0x000000, 0).setStrokeStyle(1, 0x5fe8ff, 0.32).setDepth(HUD_DEPTH.content);
+    /* ---- left block · row 3: compact loot / buff capsules ---- */
+    this.lootStatusBars = this.add.graphics().setDepth(HUD_DEPTH.content);
+    this.lootStatusText = this.text(24, 70, '', 10.5, '#9fd8ff', {
+      bold: true, origin: [0, 0.5],
+    }).setDepth(HUD_DEPTH.content + 1);
+    parts.push(this.lootStatusBars, this.lootStatusText);
+
+    /* ---- right · BOMB main round button (78px visual / 88px hit) ---- */
+    const bx = BOMB_BTN_X;
+    const by = BTN_CY;
+    this.bombButtonCircle = this.add.circle(bx, by, BOMB_BTN_R, 0x081a34, 0.9).setStrokeStyle(2.6, 0x5fe8ff, 0.88).setDepth(HUD_DEPTH.content);
+    this.bombButtonRing = this.add.circle(bx, by, BOMB_BTN_R - 7, 0x000000, 0).setStrokeStyle(1, 0x5fe8ff, 0.32).setDepth(HUD_DEPTH.content);
     parts.push(this.bombButtonCircle, this.bombButtonRing);
-    parts.push(this.text(bx, by - 23, 'BOMB', 9, '#7dbbd0', { bold: true, mono: true, origin: [0.5, 0.5], letterSpacing: 1 }).setDepth(HUD_DEPTH.content + 1));
-    this.bombCountText = this.text(bx, by + 3, '×3', 23, '#f2fbff', {
+    parts.push(this.text(bx, by - 23, 'BOMB', 10, '#7dbbd0', { bold: true, mono: true, origin: [0.5, 0.5], letterSpacing: 1 }).setDepth(HUD_DEPTH.content + 1));
+    this.bombCountText = this.text(bx, by + 4, '×3', 24, '#f2fbff', {
       bold: true, mono: true, origin: [0.5, 0.5], stroke: '#04101f', strokeThickness: 3,
     }).setDepth(HUD_DEPTH.content + 1);
     parts.push(this.bombCountText);
-    const bombHit = this.add.circle(bx, by, 41, 0xffffff, 0.001).setDepth(HUD_DEPTH.button).setInteractive({ useHandCursor: true });
+    const bombHit = this.add.circle(bx, by, 44, 0xffffff, 0.001).setDepth(HUD_DEPTH.button).setInteractive({ useHandCursor: true });
     bombHit.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => {
+      // Must stop propagation so tapping BOMB never starts a player touch-drag.
       event.stopPropagation();
       if (this.pauseShown || this.resultShown) return;
       this.gs?.tryBombFromHud();
@@ -578,15 +608,15 @@ export class HUDScene extends Phaser.Scene {
     });
     parts.push(bombHit);
 
-    // Compact AI AUTO active-skill slot, tucked beside BOMB without overlapping its hit area.
-    const ax = 392;
-    const ay = 918;
+    /* ---- right · AI AUTO ring button (60px visual ring / 68px hit) ---- */
+    const ax = AI_BTN_X;
+    const ay = BTN_CY;
     this.aiAutoGfx = this.add.graphics().setDepth(HUD_DEPTH.content + 1);
-    this.aiAutoCircle = this.add.circle(ax, ay, 25, 0x0a1120, 0.94).setStrokeStyle(2, 0x3a4a60, 0.75).setDepth(HUD_DEPTH.content);
-    this.aiAutoLabel = this.text(ax, 889, 'AI AUTO', 8, '#7dbbd0', { bold: true, mono: true, origin: [0.5, 0.5], letterSpacing: 0.5 }).setDepth(HUD_DEPTH.content + 1);
-    this.aiAutoStatus = this.text(ax, ay, '空槽', 9, '#6f829b', { bold: true, origin: [0.5, 0.5] }).setDepth(HUD_DEPTH.content + 1);
-    this.aiAutoHint = this.text(ax, ay + 13, '', 7, '#7dbbd0', { bold: true, mono: true, origin: [0.5, 0.5] }).setDepth(HUD_DEPTH.content + 1);
-    const autoHit = this.add.circle(ax, ay, 30, 0xffffff, 0.001).setDepth(HUD_DEPTH.button).setInteractive({ useHandCursor: true });
+    this.aiAutoCircle = this.add.circle(ax, ay, AI_BTN_R, 0x0a1120, 0.9).setStrokeStyle(2, 0x3a4a60, 0.75).setDepth(HUD_DEPTH.content);
+    this.aiAutoLabel = this.text(ax, ay - 15, 'AI AUTO', 8.5, '#7dbbd0', { bold: true, mono: true, origin: [0.5, 0.5], letterSpacing: 0.4 }).setDepth(HUD_DEPTH.content + 1);
+    this.aiAutoStatus = this.text(ax, ay + 1, '0.0/0.0', 9.5, '#6f829b', { bold: true, mono: true, origin: [0.5, 0.5] }).setDepth(HUD_DEPTH.content + 1);
+    this.aiAutoHint = this.text(ax, ay + 14, '', 8.5, '#7dbbd0', { bold: true, origin: [0.5, 0.5] }).setDepth(HUD_DEPTH.content + 1);
+    const autoHit = this.add.circle(ax, ay, 34, 0xffffff, 0.001).setDepth(HUD_DEPTH.button).setInteractive({ useHandCursor: true });
     autoHit.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => {
       // Must stop propagation so clicking this HUD button never starts a player touch-drag.
       event.stopPropagation();
@@ -705,17 +735,8 @@ export class HUDScene extends Phaser.Scene {
     this.bound.push({ event, fn });
   }
 
-  private buildLootStatus(): void {
-    this.lootStatusBars = this.add.graphics().setDepth(HUD_DEPTH.content + 1);
-    this.lootStatusText = this.text(18, 856, '', 9, '#a9c4e2', {
-      mono: true, bold: true, origin: [0, 0.5],
-    }).setDepth(HUD_DEPTH.content + 2);
-    // Part of the bottom HUD block so safe-area / dynamic-height offsets apply.
-    this.bottomHud.add([this.lootStatusBars, this.lootStatusText]);
-  }
-
   private buildRadioBanner(): void {
-    const c = this.add.container(270, GAME_HEIGHT - SAFE_BOTTOM - 186).setDepth(HUD_DEPTH.toast + 2).setVisible(false);
+    const c = this.add.container(270, this.bottomHudTop() - 58).setDepth(HUD_DEPTH.toast + 2).setVisible(false);
     this.radioBg = this.add.graphics();
     c.add(this.radioBg);
     this.radioCallsign = this.text(-222, -11, '', 10, '#5fe8ff', { mono: true, bold: true, letterSpacing: 1 });
@@ -738,7 +759,7 @@ export class HUDScene extends Phaser.Scene {
     this.radioBg.fillRect(-236, -20, 472, 14);
     this.radioCallsign.setText(`◈ RADIO // ${p.callsign}`).setColor(p.color);
     this.radioDetail.setText(p.detail);
-    this.radioContainer.setPosition(270 - 90, GAME_HEIGHT - SAFE_BOTTOM - 186);
+    this.radioContainer.setPosition(270 - 90, this.bottomHudTop() - 58);
     this.radioContainer.setVisible(true).setAlpha(1);
     this.tweens.killTweensOf(this.radioContainer);
     this.tweens.add({ targets: this.radioContainer, x: 270, duration: 180, ease: 'Back.easeOut' });
@@ -772,35 +793,22 @@ export class HUDScene extends Phaser.Scene {
     this.hideRadio();
   }
 
+  /** Compact buff / loot capsules shown on the bottom HUD's third row. */
   private renderLootStatus(s: HudState): void {
     const l = s.loot;
     const parts: string[] = [];
     if (l.shield > 0) parts.push(`盾×${l.shield}`);
-    if (l.missilePodLevel > 0) parts.push(`导弹舱 Lv.${l.missilePodLevel}`);
     if (l.lifeShards > 0) parts.push(`残机 ${l.lifeShards}/3`);
-    if (l.medalChain > 0) parts.push(`勋章连击 ×${l.medalChain + 1} (${l.medalValue})`);
+    if (l.missilePodLevel > 0) parts.push(`导弹 Lv.${l.missilePodLevel}`);
+    if (l.medalChain > 0) parts.push(`勋章 ×${l.medalChain + 1}`);
     if (l.overdriveSec > 0) parts.push(`超载 ${l.overdriveSec.toFixed(1)}s`);
     if (l.wingmanSec > 0) parts.push(`僚机 ${l.wingmanSec.toFixed(1)}s`);
     if (l.copilotSec > 0) parts.push(`副驾 ${l.copilotSec.toFixed(1)}s`);
     if (l.magnetSec > 0) parts.push(`强磁 ${l.magnetSec.toFixed(1)}s`);
     if (l.chronoSec > 0) parts.push(`子弹时间 ${l.chronoSec.toFixed(1)}s`);
-    this.setText(this.lootStatusText, parts.join('  |  '));
-    const g = this.lootStatusBars;
-    g.clear();
-    let x = 18;
-    const bars: [number, number, number][] = [];
-    if (l.lifeShards > 0) bars.push([l.lifeShards / 3, 0x5cff9d, 62]);
-    if (l.overdriveSec > 0) bars.push([l.overdriveSec / 10, 0xffd76a, 62]);
-    if (l.wingmanSec > 0) bars.push([l.wingmanSec / 16, 0x5fe8ff, 62]);
-    if (l.copilotSec > 0) bars.push([l.copilotSec / Math.max(1, l.copilotMaxSec), 0x56f7ff, 62]);
-    if (l.chronoSec > 0) bars.push([l.chronoSec / 3.5, 0x7ef5ff, 62]);
-    for (const [frac, color, w] of bars) {
-      g.fillStyle(0x142238, 0.9);
-      g.fillRect(x, 866, w, 4);
-      g.fillStyle(color, 0.95);
-      g.fillRect(x, 866, w * clamp(frac, 0, 1), 4);
-      x += w + 6;
-    }
+    this.setText(this.lootStatusText, parts.join('  ·  '));
+    this.lootStatusText.setColor(parts.length > 0 ? '#9fd8ff' : '#5f7fa8');
+    this.lootStatusBars.clear();
   }
 
   private buildAiDebug(): void {
@@ -974,17 +982,11 @@ export class HUDScene extends Phaser.Scene {
   }
 
   private renderHud(s: HudState): void {
-    const phaseColor = s.aiPhase === 'RESCUE' ? '#8dffc4' : s.aiPhase === 'PEAK' ? '#ff8a7a' : s.aiPhase === 'RELAX' ? '#ffd76a' : '#7d9bbd';
-    this.setText(this.aiPhaseText, `AI:${s.aiPhase} · GEN #${s.aiGen}`);
-    this.aiPhaseText.setColor(phaseColor);
     this.renderLootStatus(s);
+
+    /* ---- row 1 · left: score + rank badge + ×multiplier ---- */
     this.setText(this.scoreText, s.score.toLocaleString('en-US'));
-    // v2.0 SCORE-driven HUD: golden milestone bar / rank badge / REQ hoard badge
     const sr = s.scoreRewards;
-    const msNext = Math.max(1, sr.milestoneNext);
-    const msFrac = clamp(sr.milestoneProgress / msNext, 0, 1);
-    this.milestoneBarFill.setScale(Math.max(0.0001, msFrac), 1);
-    this.milestoneBarFill.setFillStyle(sr.rank === 'SS' ? 0xfff0b8 : 0xffd76a, 1);
     const rankColor = sr.rank === 'SS' ? '#fff0b8' : sr.rank === 'S' ? '#ffd76a' : sr.rank === 'A' ? '#ffc857' : sr.rank === 'B' ? '#7ef5ff' : '#8aa2bd';
     const rankBorder = sr.rank === 'SS' ? 0xffe9a8 : sr.rank === 'S' ? 0xffd76a : sr.rank === 'A' ? 0xffb347 : sr.rank === 'B' ? 0x5fe8ff : 0x4a5a70;
     const rankBg = sr.rank === 'SS' ? 0x3a2410 : sr.rank === 'S' ? 0x2c220e : sr.rank === 'A' ? 0x2a200c : sr.rank === 'B' ? 0x0c2634 : 0x18202f;
@@ -995,122 +997,111 @@ export class HUDScene extends Phaser.Scene {
     } else {
       this.rankBadgeText.setShadow(0, 0, '#000000', 0, false, false);
     }
+    // Re-anchor the left cluster after the score width changed, then draw the badge.
+    const bx = 16 + this.scoreText.width + 7;
     const rg = this.rankBadgeGfx;
     rg.clear();
     rg.fillStyle(rankBg, 0.92);
-    rg.fillRoundedRect(133, 45, 28, 18, 5);
+    rg.fillRoundedRect(bx, 14, 26, 20, 5);
     rg.lineStyle(sr.rank === 'SS' ? 1.8 : 1.2, rankBorder, sr.rank === 'S' || sr.rank === 'SS' ? 0.95 : 0.65);
-    rg.strokeRoundedRect(133, 45, 28, 18, 5);
-    this.setText(this.reqBadgeText, `REQ ${sr.reqPoints} +${sr.hoardPct}%`);
-    this.reqBadgeText.setColor(sr.reqPoints > 0 ? '#ffd76a' : '#7d8fa8');
-    this.setText(this.stageLabelText, s.stageLabel);
-    this.setText(this.stageNameText, s.stageName);
-    const sub = s.modifier ? `词缀「${s.modifier}」` : s.stageSubtitle;
-    this.setText(this.stageSubText, sub);
+    rg.strokeRoundedRect(bx, 14, 26, 20, 5);
+    this.rankBadgeText.setPosition(bx + 13, 24.5);
+    this.multText.setPosition(bx + 33, 24.5);
+    this.multText.setText(`×${s.multiplier.toFixed(1)}`);
+    this.multText.setColor(s.multiplier >= 2 ? '#ff7ad9' : s.multiplier > 1 ? '#ffc857' : '#9fd8ff');
 
-    // ---- Long-run act HUD: ACT x/y or OT-n / 延战, elapsed / 15:00+, phase bar, perk count ----
+    /* ---- row 1 · center: ACT x/y + stage clock ---- */
     const act = s.act;
     this.setText(this.actLabelText, act.label);
+    this.actLabelText.setFontSize(act.label.length > 12 ? 13 : 16.5);
     this.actLabelText.setColor(act.isOvertime ? '#ff9a6a' : act.phase === 'miniboss' ? '#ff7ad9' : act.phase === 'elite' ? '#ffc857' : '#5fe8ff');
-    const phaseCol = act.phase === 'scout' ? '#8fe8ff' : act.phase === 'melee' ? '#6fb8ff' : act.phase === 'elite' ? '#ffc857' : '#ff7ad9';
+    this.setText(this.timeText, this.fmtMMSS(act.stageElapsedMs));
+    this.timeText.setColor(act.stageElapsedMs >= act.guaranteedMs ? '#ffd76a' : '#d6e4f4');
+
+    /* ---- row 1 · right: compact stage name (01 荒漠 …) ---- */
+    let stageTitle = s.stageName;
+    if (s.mode === 'campaign') {
+      const m = /STAGE\s+(\d+)/.exec(s.stageLabel);
+      const no = m ? m[1].padStart(2, '0') : s.stageLabel;
+      const short = shortStageNameByNumber(no);
+      stageTitle = `${no} ${short || s.stageName.split(' · ')[0].slice(0, 6)}`;
+    } else if (s.mode === 'bossRush') {
+      const m = /(\d+)\s*\/\s*(\d+)/.exec(s.stageLabel);
+      stageTitle = m ? `连战 ${m[1]}/${m[2]}` : '首领连战';
+    } else {
+      stageTitle = s.stageLabel.split(' · ')[1] ?? '无尽远征';
+    }
+    this.setText(this.stageNameText, stageTitle);
+
+    /* ---- row 2: single-line info strip (never collides — one string) ---- */
+    const reqPart = `REQ ${sr.reqPoints} (+${sr.hoardPct}%)`;
+    const perkPart = s.perks.stacks > 0 ? `强化 ${s.perks.count}(${s.perks.stacks}层)` : `强化 ${s.perks.count}`;
+    const stagePart = s.mode === 'bossRush' ? `本关 ${this.fmtMMSS(act.stageElapsedMs)}` : `本关 ${act.durationLabel}`;
+    const infoLine = [s.combo > 0 ? `COMBO ${s.combo}` : 'COMBO 0', `擦弹 ${s.graze}`, reqPart, perkPart, stagePart].join('  ·  ');
+    this.setText(this.infoText, infoLine);
+    this.infoText.setColor(s.combo >= 10 ? '#ffd9a8' : '#a9c4e2');
+
+    /* ---- bottom edge rails: act progress (cyan) + milestone progress (gold) ---- */
+    const msNext = Math.max(1, sr.milestoneNext);
+    const msFrac = clamp(sr.milestoneProgress / msNext, 0, 1);
+    this.milestoneBarFill.setScale(Math.max(0.0001, msFrac), 1);
+    this.milestoneBarFill.setFillStyle(sr.rank === 'SS' ? 0xfff0b8 : 0xffd76a, 1);
+
     if (s.mode === 'bossRush') {
-      this.setText(this.phaseLabelText, '十五大首领连战 · 终极试炼');
-      this.phaseLabelText.setColor('#ffc857');
-      this.setText(this.timeText, `本关 ${this.fmtMMSS(act.stageElapsedMs)} / BOSS RUSH`);
-      this.timeText.setColor('#d6e4f4');
       this.phaseFill.setScale(Math.max(0.0001, clamp(act.actProgress, 0, 1)), 1);
       this.phaseFill.setFillStyle(0xffc857, 1);
     } else if (s.boss && !s.miniBoss) {
-      this.setText(this.phaseLabelText, `幕段 最终决战 · ${s.boss.name}`);
-      this.phaseLabelText.setColor('#ff8a9a');
-      this.setText(this.timeText, `本关 ${this.fmtMMSS(act.stageElapsedMs)} / ${act.durationLabel}`);
-      this.timeText.setColor('#ffd76a');
       this.phaseFill.setScale(1, 1);
       this.phaseFill.setFillStyle(0xff5a6e, 1);
     } else {
-      this.setText(
-        this.phaseLabelText,
-        `幕段 ${act.phaseLabel} · ${this.fmtMMSS(act.actTimeMs)} / 03:00${act.isOvertime ? ` · 延战 ×${act.overtimeMult.toFixed(1)}` : ''}`,
-      );
-      this.phaseLabelText.setColor(phaseCol);
-      this.setText(
-        this.timeText,
-        `本关 ${this.fmtMMSS(act.stageElapsedMs)} / ${act.durationLabel}`,
-      );
-      this.timeText.setColor(act.stageElapsedMs >= act.guaranteedMs ? '#ffd76a' : '#d6e4f4');
       const phaseFillColor = act.phase === 'scout' ? 0x5fe8ff : act.phase === 'melee' ? 0x3d9bff : act.phase === 'elite' ? 0xffb347 : 0xff5ad8;
       this.phaseFill.setScale(Math.max(0.0001, clamp(act.actProgress, 0, 1)), 1);
-      this.phaseFill.setFillStyle(phaseFillColor, 1);
+      this.phaseFill.setFillStyle(s.speedBoost ? 0xffc857 : act.isOvertime ? 0xff8a6a : phaseFillColor, 1);
     }
-    this.setText(
-      this.perkText,
-      s.perks.stacks > 0 ? `强化卡 ×${s.perks.count} · 叠加 ${s.perks.stacks} 层` : '强化卡 ×0 · 击破中 Boss 三选一',
-    );
-    this.perkText.setColor(s.perks.stacks > 0 ? '#ffd76a' : '#6f8db0');
 
-    if (s.combo > 0) {
-      this.setText(this.comboText, `COMBO ${s.combo}  ×${s.multiplier.toFixed(1)}`);
-      this.comboText.setColor(s.multiplier >= 2 ? '#ff7ad9' : '#ffc857');
-    } else {
-      this.setText(this.comboText, 'COMBO 0');
-      this.comboText.setColor('#6f8db0');
-    }
-    this.setText(this.grazeText, `擦弹 GRAZE ${s.graze}`);
-
-    // progress
-    const prog = clamp(s.progress, 0, 1);
-    this.progressFill.setScale(Math.max(0.0001, prog), 1);
-    const pColor = s.speedBoost ? 0xffc857 : act.isOvertime ? 0xff8a6a : s.exDoubled ? 0xffd76a : 0x5fe8ff;
-    this.progressFill.setFillStyle(pColor, 1);
-    this.progressDot.setPosition(18 + 504 * prog, 100).setTint(pColor);
-    this.progressDot.setVisible(prog > 0.005);
-
-    // lives
+    /* ---- bottom HUD · lives + weapon + awaken + bomb charge ---- */
     for (let i = 0; i < this.livesIcons.length; i++) {
       const icon = this.livesIcons[i];
       const alive = i < s.lives;
       icon.setVisible(alive);
       if (alive) icon.setAlpha(1);
     }
-
-    // weapon + awakening
     const wc = WEAPON_COLORS[s.weaponType];
     const wcfg = WEAPONS[s.weaponType];
     this.weaponBadge.setFillStyle(wc.hex, 1);
     this.setText(this.weaponText, `${wcfg.name} Lv.${s.weaponLevel}`);
     this.weaponText.setColor(wc.css);
-    for (let i = 0; i < this.weaponPips.length; i++) {
-      this.weaponPips[i].setFillStyle(i < s.weaponLevel ? wc.hex : 0x243550, 1);
-    }
     const aw = s.awaken;
+    let awLabel = '';
     if (aw.tier > 0) {
-      this.awakenText.setVisible(true);
-      this.setText(this.awakenText, aw.label);
+      awLabel = aw.label || `MK-${aw.tier}`;
       this.awakenText.setColor('#ffd76a');
     } else if (s.weaponLevel >= MAX_WEAPON_LEVEL && aw.need > 0) {
-      this.awakenText.setVisible(true);
-      this.setText(this.awakenText, `觉醒 ${aw.charge}/${aw.need}`);
+      awLabel = `觉醒 ${aw.charge}/${aw.need}`;
       this.awakenText.setColor('#ffe9b0');
+    }
+    if (awLabel) {
+      this.awakenText.setVisible(true);
+      this.setText(this.awakenText, awLabel);
+      this.awakenText.setPosition(136 + this.weaponText.width + 6, 25);
     } else {
       this.awakenText.setVisible(false);
     }
     this.boostText.setVisible(s.powerBoost);
     if (s.powerBoost) this.boostText.setAlpha(0.7 + 0.3 * Math.abs(Math.sin(this.time.now * 0.01)));
 
-    // bomb charge
     this.bombChargeFill.setScale(clamp(s.bombCharge / 100, 0, 1), 1);
     this.bombChargeFill.setFillStyle(s.powerBoost ? 0x9dffcf : 0x5fe8ff, 1);
-    this.setText(this.bombChargeText, `炸弹充能 ${Math.round(s.bombCharge)}%`);
+    this.setText(this.bombChargeText, `充能 ${Math.round(s.bombCharge)}%`);
 
-    // bomb button
+    /* ---- bottom HUD · BOMB + AI AUTO buttons ---- */
     this.setText(this.bombCountText, `×${s.bombs}`);
     const empty = s.bombs <= 0;
     this.bombCountText.setColor(empty ? '#6f829b' : '#f2fbff');
-    this.bombButtonCircle.setFillStyle(empty ? 0x0a1120 : 0x081a34, 0.94);
-    this.bombButtonCircle.setStrokeStyle(2.5, empty ? 0x3a4a60 : 0x5fe8ff, empty ? 0.6 : 0.9 + 0.1 * Math.sin(this.time.now * 0.006));
+    this.bombButtonCircle.setFillStyle(empty ? 0x0a1120 : 0x081a34, 0.9);
+    this.bombButtonCircle.setStrokeStyle(2.6, empty ? 0x3a4a60 : 0x5fe8ff, empty ? 0.6 : 0.9 + 0.1 * Math.sin(this.time.now * 0.006));
     this.bombButtonRing.setStrokeStyle(1, empty ? 0x3a4a60 : 0x5fe8ff, empty ? 0.25 : 0.35);
 
-    // AI AUTO battery pool button: shows aiBatteryMs / maxBatteryMs + state label
     const auto = s.loot;
     const battSec = Math.max(0, auto.batteryMs / 1000).toFixed(1);
     const battMaxSec = Math.max(1, auto.batteryMaxMs / 1000).toFixed(1);
@@ -1145,13 +1136,12 @@ export class HUDScene extends Phaser.Scene {
     }
     this.setText(this.aiAutoStatus, autoStatus);
     this.aiAutoStatus.setColor(autoColor);
-    if (this.aiAutoStatus.style.fontSize !== '8px') this.aiAutoStatus.setFontSize(8);
-    this.aiAutoCircle.setFillStyle(autoFill, 0.94);
+    this.aiAutoCircle.setFillStyle(autoFill, 0.9);
     this.aiAutoCircle.setStrokeStyle(2, autoStroke, autoAlpha);
     this.setText(this.aiAutoHint, autoHint);
     this.aiAutoHint.setColor(hintColor);
 
-    // boss bar / mini-boss bar
+    /* ---- boss / mini-boss bar ---- */
     if (s.miniBoss) {
       const b = s.miniBoss;
       this.bossContainer.setVisible(false);
@@ -1179,7 +1169,7 @@ export class HUDScene extends Phaser.Scene {
         this.bossBarMaskFx.clear();
         this.bossBarMaskFx.fillStyle(0x050814, 0.85);
         for (let i = 1; i < b.phases; i++) {
-          this.bossBarMaskFx.fillRect(30 + (480 * i) / b.phases - 1, 146, 2, 9);
+          this.bossBarMaskFx.fillRect(30 + (480 * i) / b.phases - 1, BOSS_BAR_Y + 29, 2, 9);
         }
       } else {
         this.bossContainer.setVisible(false);
@@ -1311,19 +1301,19 @@ export class HUDScene extends Phaser.Scene {
     const color = Phaser.Display.Color.HexStringToColor(colorCss).color;
     this.toastText.setColor('#eef8ff');
     this.toastText.setText(payload.text);
-    this.toastText.setWordWrapWidth(466, true);
-    const w = clamp(Math.max(180, this.toastText.width + 56), 180, 512);
-    const h = Math.max(34, this.toastText.height + 16);
+    this.toastText.setWordWrapWidth(300, true);
+    const w = clamp(Math.max(160, this.toastText.width + 46), 160, 344);
+    const h = Math.max(32, this.toastText.height + 14);
     const g = this.toastBg;
     g.clear();
-    g.fillStyle(0x06101f, 0.9);
+    g.fillStyle(0x06101f, 0.88);
     g.fillRoundedRect(-w / 2, -h / 2, w, h, 14);
     g.lineStyle(1.4, color, 0.75);
     g.strokeRoundedRect(-w / 2, -h / 2, w, h, 14);
     g.fillStyle(color, 0.95);
-    g.fillCircle(-w / 2 + 16, 0, 3.6);
-    // Anchor just above the bottom HUD (which sits at height−inset−84) with a 20px gap.
-    this.toastContainer.setPosition(270, GAME_HEIGHT - SAFE_BOTTOM - 84 - 20 - h / 2).setVisible(true).setAlpha(1).setScale(0.94);
+    g.fillCircle(-w / 2 + 16, 0, 3.4);
+    // Anchor just above the floating bottom HUD with a compact 12px gap.
+    this.toastContainer.setPosition(270, this.bottomHudTop() - 12 - h / 2).setVisible(true).setAlpha(1).setScale(0.94);
     this.toastTween = this.tweens.add({
       targets: this.toastContainer,
       scale: 1,
@@ -1605,8 +1595,12 @@ export class HUDScene extends Phaser.Scene {
     const stageLine = st
       ? `${this.modeDisplay(st.mode)} · ${st.stageLabel} · ${st.act.label} · 本关 ${this.fmtMMSS(st.act.stageElapsedMs)} / ${st.act.durationLabel}`
       : '';
+    // Long debug / coaching strings moved off the live combat HUD live here.
+    const debugLine = st
+      ? `AI:${st.aiPhase} · GEN #${st.aiGen} · 强化卡 ×${st.perks.count}（叠加 ${st.perks.stacks} 层）· 击破中 Boss 三选一`
+      : '';
     domUi.showPause(
-      { score: st?.score ?? 0, stageLine, auto, muted: audio.muted, quality: quality.tier },
+      { score: st?.score ?? 0, stageLine, debugLine, auto, muted: audio.muted, quality: quality.tier },
       {
         onResume: () => this.hidePauseOverlay(true),
         onRestart: () => {

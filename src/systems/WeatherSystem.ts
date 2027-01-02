@@ -77,7 +77,7 @@ export class WeatherSystem {
 
     switch (this.type) {
       case 'sandstorm': {
-        this.overlay = this.scene.add.rectangle(270, 480, GAME_WIDTH, GAME_HEIGHT, 0xd9823c, 0.05).setDepth(overlayDepth);
+        this.overlay = this.scene.add.rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, 0xd9823c, 0.05).setDepth(overlayDepth);
         add(
           this.scene.add.particles(GAME_WIDTH + 30, 0, 'spark_h', {
             x: 0,
@@ -119,7 +119,7 @@ export class WeatherSystem {
       }
       case 'rain':
       case 'lightning': {
-        this.overlay = this.scene.add.rectangle(270, 480, GAME_WIDTH, GAME_HEIGHT, 0x0a1e3c, 0.1).setDepth(overlayDepth);
+        this.overlay = this.scene.add.rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, 0x0a1e3c, 0.1).setDepth(overlayDepth);
         add(
           this.scene.add.particles(0, -20, 'spark', {
             x: { min: 0, max: GAME_WIDTH + 60 },
@@ -163,7 +163,7 @@ export class WeatherSystem {
         break;
       }
       case 'blizzard': {
-        this.overlay = this.scene.add.rectangle(270, 480, GAME_WIDTH, GAME_HEIGHT, 0xb8dcf0, 0.06).setDepth(overlayDepth);
+        this.overlay = this.scene.add.rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, 0xb8dcf0, 0.06).setDepth(overlayDepth);
         add(
           this.scene.add.particles(0, -10, 'spark', {
             x: { min: -80, max: GAME_WIDTH + 80 },
@@ -222,7 +222,7 @@ export class WeatherSystem {
         break;
       }
       case 'embers': {
-        this.overlay = this.scene.add.rectangle(270, 480, GAME_WIDTH, GAME_HEIGHT, 0xff7a2a, 0.045).setDepth(overlayDepth);
+        this.overlay = this.scene.add.rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, 0xff7a2a, 0.045).setDepth(overlayDepth);
         add(
           this.scene.add.particles(0, GAME_HEIGHT + 16, 'dot', {
             x: { min: 0, max: GAME_WIDTH },
@@ -352,7 +352,7 @@ export class WeatherSystem {
         break;
       }
       case 'searchlights': {
-        this.overlay = this.scene.add.rectangle(270, 480, GAME_WIDTH, GAME_HEIGHT, 0xff5a3c, 0.03).setDepth(overlayDepth);
+        this.overlay = this.scene.add.rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, 0xff5a3c, 0.03).setDepth(overlayDepth);
         this.graphics = this.scene.add.graphics().setDepth(DEPTH.BG_WEATHER - 2);
         this.graphics.setBlendMode(Phaser.BlendModes.ADD);
         this.scheduleDistantFlak();

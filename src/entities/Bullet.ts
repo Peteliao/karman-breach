@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { DEPTH, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
+import { DEPTH, GAME_HEIGHT, GAME_WIDTH, bulletCullY, clamp } from '../constants';
 import { disablePooledBody, enablePooledBody, setWorldCircleBody } from '../core/PhysicsLifecycle';
 import { getAwakeningVisual, WEAPON_VISUAL_PROFILES, type WeaponVisualId } from '../systems/weapons/WeaponVisualProfile';
 import type { GameScene } from '../scenes/GameScene';
@@ -377,7 +377,7 @@ export class Bullet extends Phaser.Physics.Arcade.Image {
       }
     }
 
-    if (this.x < -60 || this.x > GAME_WIDTH + 60 || this.y < -100 || this.y > GAME_HEIGHT + 80) {
+    if (this.x < -60 || this.x > GAME_WIDTH + 60 || this.y < -100 || this.y > bulletCullY()) {
       this.deactivate();
     }
   }
