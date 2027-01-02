@@ -259,4 +259,81 @@ export function ensureFxTextures(scene: Phaser.Scene): void {
     c.ellipse(cx, cy, 34, 27, 0.1, 0, TAU);
     c.stroke();
   });
+
+  /* 7. fx_tier_v — wing-hugging luminous V chevron for T2 / T3 / EVO hulls.
+   *    Pure white alpha (tinted at runtime by the stage accent); no ring, no frame. */
+  tex(scene, 'fx_tier_v', 72, 26, (c) => {
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+    // soft halo pass
+    c.strokeStyle = 'rgba(255,255,255,0.26)';
+    c.lineWidth = 5.2;
+    c.beginPath();
+    c.moveTo(5, 5);
+    c.lineTo(36, 20);
+    c.lineTo(67, 5);
+    c.stroke();
+    // crisp core chevron
+    c.strokeStyle = 'rgba(255,255,255,0.96)';
+    c.lineWidth = 1.9;
+    c.beginPath();
+    c.moveTo(5, 5);
+    c.lineTo(36, 20);
+    c.lineTo(67, 5);
+    c.stroke();
+    // inner echo (lighter)
+    c.strokeStyle = 'rgba(255,255,255,0.5)';
+    c.lineWidth = 1.1;
+    c.beginPath();
+    c.moveTo(21, 7.5);
+    c.lineTo(36, 15.5);
+    c.lineTo(51, 7.5);
+    c.stroke();
+    // wingtip beads + apex core
+    c.fillStyle = 'rgba(255,255,255,0.95)';
+    for (const [x, y, r] of [[5, 5, 1.6], [67, 5, 1.6], [36, 20, 1.9]] as [number, number, number][]) {
+      c.beginPath();
+      c.arc(x, y, r, 0, TAU);
+      c.fill();
+    }
+  });
+
+  /* 8. fx_entry_arc — hair-thin nose bow-shock crescent for the arena-entry
+   *    armour state (soft translucent flow film, never a box). */
+  tex(scene, 'fx_entry_arc', 52, 22, (c) => {
+    const grad = c.createLinearGradient(2, 0, 50, 0);
+    grad.addColorStop(0, 'rgba(255,255,255,0)');
+    grad.addColorStop(0.26, 'rgba(255,255,255,0.85)');
+    grad.addColorStop(0.5, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.74, 'rgba(255,255,255,0.85)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    c.strokeStyle = grad;
+    c.lineCap = 'round';
+    // halo
+    c.globalAlpha = 0.3;
+    c.lineWidth = 4.4;
+    c.beginPath();
+    c.arc(26, 62, 50, -Math.PI / 2 - 0.5, -Math.PI / 2 + 0.5);
+    c.stroke();
+    // crisp film
+    c.globalAlpha = 0.95;
+    c.lineWidth = 1.5;
+    c.beginPath();
+    c.arc(26, 62, 50, -Math.PI / 2 - 0.5, -Math.PI / 2 + 0.5);
+    c.stroke();
+    c.globalAlpha = 1;
+  });
+
+  /* 9. fx_entry_veil — soft additive fade-in veil behind a hull entering the
+   *    arena (radial only; transparent at the bounding box corners). */
+  tex(scene, 'fx_entry_veil', 72, 72, (c) => {
+    const g = c.createRadialGradient(36, 36, 4, 36, 36, 35);
+    g.addColorStop(0, 'rgba(255,255,255,0.42)');
+    g.addColorStop(0.5, 'rgba(255,255,255,0.16)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(36, 36, 35, 0, TAU);
+    c.fill();
+  });
 }

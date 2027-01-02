@@ -178,10 +178,10 @@ export class StageVisualManager {
       }
     }
 
-    // ---------- 2) 敌机生态部件叠加 ----------
+    /* ---------- 2) 敌机生态翼饰（仅空中单位，贴合轮廓的细线光饰） ---------- */
     const enemies = this.scene.enemies?.getChildren?.() ?? null;
     const es = id.enemyStyle;
-    const maxOv = saver ? 10 : MAX_OVERLAYS;
+    const maxOv = saver ? 8 : MAX_OVERLAYS;
     const bucket = Math.floor(time / 110);
     if (es.glitch && bucket !== this.glitchBucket) {
       this.glitchBucket = bucket;
@@ -191,7 +191,10 @@ export class StageVisualManager {
     if (enemies) {
       for (let i = 0; i < enemies.length && used < maxOv; i++) {
         const e = enemies[i] as Enemy;
-        if (!e.active || e.dying) continue;
+        // Ground / sea units blend into the terrain via their own art + contact
+        // shadow — they never wear air-frame accents. Hidden (stealth) hulls and
+        // dying wrecks are skipped so no accent ever floats without a ship.
+        if (!e.active || e.dying || !e.isAir || e.alpha < 0.4) continue;
         let img = this.overlays[used];
         if (!img) {
           if (this.overlays.length >= MAX_OVERLAYS) break;
@@ -203,15 +206,19 @@ export class StageVisualManager {
           img.setTint(es.accent);
           this.overlays.push(img);
         }
-        const size = Math.max(e.displayWidth || 30, e.displayHeight || 30);
-        const scale = clamp(size / 46, 0.55, 2.1);
+        // Normalise every accent texture to a consistent on-screen width that
+        // hugs the hull: ~1.0× the ship width (clamped 34..110px).
+        const texW = img.width || 64;
+        const targetW = clamp((e.displayWidth || 30) * 1.02, 34, 110);
+        const scale = targetW / texW;
+        const yOff = es.overlay === 'tendril' ? (e.displayHeight || 30) * 0.3 : (e.displayHeight || 30) * 0.04;
         const gx = es.glitch ? this.glitchOffset : 0;
-        const bob = Math.sin(time * 0.006 + i * 1.7) * 1.5;
+        const bob = Math.sin(time * 0.006 + i * 1.7) * 1.1;
         img.setActive(true).setVisible(true)
-          .setPosition(e.x + gx, e.y - 2 + bob)
+          .setPosition(e.x + gx, e.y - yOff + bob)
           .setRotation(e.rotation || 0)
           .setScale(scale)
-          .setAlpha(e.alpha < 0.5 ? e.alpha * 0.9 : 0.78 + 0.16 * Math.sin(time * 0.008 + i));
+          .setAlpha(e.alpha < 0.85 ? e.alpha * 0.62 : 0.52 + 0.14 * Math.sin(time * 0.008 + i));
         used += 1;
       }
     }

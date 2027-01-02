@@ -98,11 +98,12 @@ export function sobelNormalCanvas(
       const idx = y * w + x;
       const p = idx * 4;
       if (!solid[idx]) {
-        // Flat normal (0.5, 0.5, 1.0) for transparent pixels.
+        // Transparent texel: flat normal AND zero alpha, so normal-map sampling
+        // can never light a transparent bounding-box region (防法线发光框).
         o[p] = 128;
         o[p + 1] = 128;
         o[p + 2] = 255;
-        o[p + 3] = 255;
+        o[p + 3] = 0;
         continue;
       }
       const x0 = xm(x - 1);
@@ -125,7 +126,8 @@ export function sobelNormalCanvas(
       o[p] = Math.round((nx * inv * 0.5 + 0.5) * 255);
       o[p + 1] = Math.round((ny * inv * 0.5 + 0.5) * 255);
       o[p + 2] = Math.round((inv * 0.5 + 0.5) * 255);
-      o[p + 3] = 255;
+      // Preserve the diffuse alpha (solid texels keep their own coverage).
+      o[p + 3] = d[p + 3];
     }
   }
   const res = document.createElement('canvas');

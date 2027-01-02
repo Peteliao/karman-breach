@@ -58,7 +58,7 @@ export class ShieldHalo {
         .setBlendMode(Phaser.BlendModes.ADD)
         .setVisible(false);
     }
-    this.sprite.setTint(tint).setVisible(true).setAlpha(0.7).setScale(1);
+    this.sprite.setTint(tint).setVisible(true).setAlpha(0.45).setScale(1);
   }
 
   /** Absorbs damage; returns the leftover amount that reaches the hull. */
@@ -85,7 +85,7 @@ export class ShieldHalo {
     this.sprite.setPosition(x, y);
     this.sprite.setScale(scale * (1 + Math.sin(time * 0.006) * 0.05));
     this.sprite.setRotation(time * 0.0006);
-    this.sprite.setAlpha(0.4 + 0.14 * Math.sin(time * 0.01) + 0.24 * (this.hp / this.maxHp));
+    this.sprite.setAlpha(0.24 + 0.07 * Math.sin(time * 0.01) + 0.22 * (this.hp / this.maxHp));
   }
 
   /** Shatters the shield: crisp SFX + shard particles + shock ring, then notifies the owner. */

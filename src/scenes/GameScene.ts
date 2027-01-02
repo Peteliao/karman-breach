@@ -4388,14 +4388,15 @@ export class GameScene extends Phaser.Scene {
       const e = list[i] as Enemy;
       if (!e.active || e.dying || e.hp >= e.maxHp) continue;
       if (e.y < 10 || e.y > GAME_HEIGHT - 20) continue;
-      const w = e.width > 60 ? 44 : 30;
+      const w = e.isAir ? (e.width > 54 ? 38 : 26) : (e.width > 60 ? 40 : 28);
       const x = e.x - w / 2;
-      const y = e.y - e.height / 2 - 9;
+      const y = e.y - e.height / 2 - 8;
       const ratio = clamp(e.hp / e.maxHp, 0, 1);
-      g.fillStyle(0x040814, 0.7);
-      g.fillRect(x - 1, y - 1, w + 2, 5);
-      g.fillStyle(ratio > 0.5 ? 0x5cff9d : ratio > 0.25 ? 0xffc857 : 0xff5a5a, 0.95);
-      g.fillRect(x, y, w * ratio, 3);
+      // sleek hairline bar: soft dark underline + thin colored fill (no boxy plate)
+      g.fillStyle(0x040814, 0.42);
+      g.fillRoundedRect(x - 1.5, y + 1.5, w + 3, 3, 1.5);
+      g.fillStyle(ratio > 0.5 ? 0x5cff9d : ratio > 0.25 ? 0xffc857 : 0xff5a5a, 0.92);
+      g.fillRoundedRect(x, y, Math.max(2, w * ratio), 2.4, 1.2);
     }
   }
 

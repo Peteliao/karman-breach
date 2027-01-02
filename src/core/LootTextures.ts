@@ -248,27 +248,45 @@ export function ensureLootTextures(scene: Phaser.Scene): void {
     glowHex(c, 23, 23, 11, 0xffe066, 0.7, 'lighter');
   });
 
-  // Player hexagonal shield bubble
+  // Soft energy bubble (hex-cut rim, tintable): pure white alpha so tinting by
+  // stage accent / shield tier yields clean colours. No spokes, no solid plate.
   tex(scene, 'fx_hex_shield', 108, 108, (c) => {
     const cx = 54;
     const cy = 54;
-    c.fillStyle = rgrad(c, cx, cy, 28, 52, [
-      [0, 'rgba(90,220,255,0)'],
-      [0.62, 'rgba(90,220,255,0.13)'],
-      [0.88, 'rgba(130,240,255,0.32)'],
-      [1, 'rgba(130,240,255,0)'],
+    // soft inner atmosphere — fades to zero well before the texture border
+    c.fillStyle = rgrad(c, cx, cy, 18, 52, [
+      [0, 'rgba(255,255,255,0)'],
+      [0.58, 'rgba(255,255,255,0.05)'],
+      [0.82, 'rgba(255,255,255,0.13)'],
+      [0.93, 'rgba(255,255,255,0.22)'],
+      [1, 'rgba(255,255,255,0)'],
     ]);
     c.beginPath();
     c.arc(cx, cy, 52, 0, TAU);
     c.fill();
-    hexOutline(c, cx, cy, 44, 'rgba(150,240,255,0.85)', 2.4);
-    hexOutline(c, cx, cy, 38, 'rgba(90,210,255,0.35)', 1.1);
+    // thin luminous hex rim (six soft arcs with gaps at the corners)
     for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * TAU - Math.PI / 2;
-      const x = cx + Math.cos(a) * 44;
-      const y = cy + Math.sin(a) * 44;
-      line(c, cx, cy, x, y, 'rgba(120,225,255,0.18)', 1);
-      circle(c, x, y, 2.4, '#e8fbff');
+      const a0 = (i / 6) * TAU - Math.PI / 2 + 0.16;
+      const a1 = a0 + TAU / 6 - 0.32;
+      c.strokeStyle = 'rgba(255,255,255,0.78)';
+      c.lineWidth = 2;
+      c.lineCap = 'round';
+      c.beginPath();
+      c.arc(cx, cy, 45, a0, a1);
+      c.stroke();
+      // soft outer bloom along the same arc
+      c.strokeStyle = 'rgba(255,255,255,0.2)';
+      c.lineWidth = 6;
+      c.beginPath();
+      c.arc(cx, cy, 45, a0, a1);
+      c.stroke();
     }
+    // specular glint at the upper-left shoulder
+    c.strokeStyle = 'rgba(255,255,255,0.55)';
+    c.lineWidth = 2.4;
+    c.lineCap = 'round';
+    c.beginPath();
+    c.arc(cx, cy, 39, -Math.PI * 0.86, -Math.PI * 0.68);
+    c.stroke();
   });
 }

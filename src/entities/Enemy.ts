@@ -39,6 +39,10 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
   /** V2: brief stun after shield break (white flash + delayed next shot). */
   private stunnedUntil = 0;
   private emblem: Phaser.GameObjects.Image | null = null;
+  /** Arena-entry armour film: hair-thin nose bow-shock arc + soft radial veil. */
+  private entryArc: Phaser.GameObjects.Image | null = null;
+  private entryVeil: Phaser.GameObjects.Image | null = null;
+  private entryFxHidden = false;
   /**
    * V3 入屏保护: false until the unit has fully flown into the safe arena.
    * While false the hull wears entry armour (damage-immune, dim armor sparks)
@@ -143,6 +147,9 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     this.setScale(1);
     this.setRotation(0);
     this.setAlpha(1);
+    this.entryFxHidden = false;
+    this.entryArc?.setVisible(false);
+    this.entryVeil?.setVisible(false);
     this.resetV2State();
     enablePooledBody(this, x, y);
     this.setDepth(stats.depth ?? (stats.air ? DEPTH.ENEMY_AIR : DEPTH.ENEMY_GROUND));
@@ -321,21 +328,81 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     if (this.emblem) this.emblem.setVisible(false);
   }
 
+  /** Stage-adaptive tier tint: T2 = stage accent, T3 = accent pushed white-hot. */
+  private tierTint(tier: 2 | 3): number {
+    const accent = this.scene.stageVisuals?.identity?.enemyStyle?.accent ?? 0xffc857;
+    if (tier === 2) return accent;
+    const r = Math.min(255, ((accent >> 16) & 0xff) + 92);
+    const g = Math.min(255, ((accent >> 8) & 0xff) + 78);
+    const b = Math.min(255, (accent & 0xff) + 96);
+    return (r << 16) | (g << 8) | b;
+  }
+
   /**
-   * V2 #6: promotes this fighter to a reinforced tier with an at-a-glance
-   * glowing energy emblem (T2 amber twin-link, T3 magenta heavy).
+   * V2 #6: promotes this fighter to a reinforced tier. v3.3.1 art pass: the
+   * old floating shock-ring is replaced by a hair-thin luminous V chevron that
+   * hugs the wing line (tinted by the stage accent; T3 adds a brighter core).
    */
   applyWeaponTier(tier: 1 | 2 | 3): void {
     if (tier <= 1) return;
     this.tier = tier;
     this.setScale(1 + 0.06 * (tier - 1));
     if (!this.emblem) {
-      this.emblem = this.scene.add.image(this.x, this.y, 'fx_ring')
+      this.emblem = this.scene.add.image(this.x, this.y, 'fx_tier_v')
         .setDepth(this.isAir ? DEPTH.ENEMY_AIR + 1 : DEPTH.ENEMY_GROUND + 1)
         .setBlendMode(Phaser.BlendModes.ADD)
         .setVisible(false);
     }
-    this.emblem.setTint(tier === 3 ? 0xff4fd8 : 0xffc857).setScale(tier === 3 ? 0.62 : 0.4).setVisible(true);
+    this.emblem.setTint(this.tierTint(tier === 3 ? 3 : 2)).setAlpha(tier === 3 ? 0.74 : 0.62).setVisible(true);
+  }
+
+  /**
+   * Arena-entry armour film: a soft translucency fade-in (radial veil) plus a
+   * hair-thin bow-shock arc across the nose — never a rectangular frame.
+   * Visible only while the hull still wears entry armour (!enteredArena, or
+   * inside the entrance grace window); all objects are pooled per hull.
+   */
+  private updateEntryVisual(time: number): void {
+    const now = this.scene.time.now;
+    const grace = this.enteredAtMs > 0 ? now - this.enteredAtMs : 0;
+    const armored = !this.enteredArena || (this.enteredAtMs > 0 && grace < ENTRY_GRACE_MS);
+    if (!armored) {
+      if (!this.entryFxHidden) {
+        this.entryFxHidden = true;
+        this.entryArc?.setVisible(false);
+        this.entryVeil?.setVisible(false);
+      }
+      return;
+    }
+    this.entryFxHidden = false;
+    const accent = this.scene.stageVisuals?.identity?.enemyStyle?.accent ?? 0x9fd8ff;
+    const w = this.displayWidth || 30;
+    const h = this.displayHeight || 30;
+    const fade = this.enteredArena ? clamp(1 - grace / Math.max(1, ENTRY_GRACE_MS), 0, 1) : 1;
+    if (!this.entryArc) {
+      this.entryArc = this.scene.add.image(this.x, this.y, 'fx_entry_arc')
+        .setDepth((this.isAir ? DEPTH.ENEMY_AIR : DEPTH.ENEMY_GROUND) + 1.1)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setVisible(false);
+    }
+    if (!this.entryVeil) {
+      this.entryVeil = this.scene.add.image(this.x, this.y, 'fx_entry_veil')
+        .setDepth((this.isAir ? DEPTH.ENEMY_AIR : DEPTH.ENEMY_GROUND) - 0.5)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setVisible(false);
+    }
+    const pulse = 0.7 + 0.3 * Math.sin(time * 0.012 + this.seed);
+    this.entryArc.setVisible(true)
+      .setTint(accent)
+      .setPosition(this.x, this.y - h * 0.34)
+      .setRotation(this.rotation || 0)
+      .setScale(clamp(w / 42, 0.5, 2.2) * 0.9)
+      .setAlpha((0.22 + 0.34 * fade) * pulse);
+    this.entryVeil.setVisible(true)
+      .setTint(accent)
+      .setPosition(this.x, this.y)
+      .setScale(clamp(w / 42, 0.45, 2.4))
+      .setAlpha(0.08 + 0.2 * fade);
   }
 
   /** V2 #9: attaches an AI-regulated hex energy shield. */
@@ -476,6 +543,9 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     }
     if (this.shield) this.shield.detach();
     if (this.emblem) this.emblem.setVisible(false);
+    this.entryArc?.setVisible(false);
+    this.entryVeil?.setVisible(false);
+    this.entryFxHidden = false;
     this.tier = 1;
     this.stunnedUntil = 0;
     disablePooledBody(this);
@@ -941,15 +1011,21 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
         break;
     }
 
-    // V2 #6: glowing tier emblem follows the hull.
+    // V2 #6: wing-hugging tier chevron follows the hull (no ring, no spin).
     if (this.tier > 1 && this.emblem && this.emblem.visible) {
-      this.emblem.setPosition(this.x, this.y - this.height * 0.42);
-      this.emblem.rotation += dt * 1.5;
-      this.emblem.setAlpha(0.34 + 0.16 * Math.sin(time * 0.008));
+      const ew = this.displayWidth || 30;
+      const eh = this.displayHeight || 30;
+      this.emblem
+        .setPosition(this.x, this.y + eh * 0.05)
+        .setRotation(this.rotation || 0)
+        .setScale(clamp(ew / 46, 0.5, 1.8) * (this.tier >= 3 ? 1.1 : 0.96))
+        .setAlpha((this.tier >= 3 ? 0.6 : 0.48) + 0.12 * Math.sin(time * 0.008));
     }
-    // V2 #9: AI-regulated shield halo follows the hull.
+    // V3 入屏装甲：柔和淡入 + 机头细弧气膜（紧随机体）。
+    this.updateEntryVisual(time);
+    // V2 #9: AI-regulated soft energy bubble follows the hull.
     if (this.shield) {
-      this.shield.tick(time, this.x, this.y - 2, this.radius / 20);
+      this.shield.tick(time, this.x, this.y - 2, this.radius / 21);
     }
 
     // Crippled air enemies trail intermittent black smoke + arc sparks
