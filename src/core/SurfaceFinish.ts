@@ -70,7 +70,7 @@ const surfaceTileCache = new Map<string, HTMLCanvasElement>();
 
 /** Feature-detect real Canvas 2D filter support (old Safari/WebView expose or ignore it silently). */
 let canvasFilterSupported: boolean | null = null;
-function supportsCanvasFilter(): boolean {
+export function supportsCanvasFilter(): boolean {
   if (canvasFilterSupported !== null) return canvasFilterSupported;
   try {
     const src = document.createElement('canvas');

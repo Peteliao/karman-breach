@@ -886,10 +886,10 @@ export function showTitleSettings(
         <section class="kb-set-sec">
           <div class="kb-set-toggle-row">
             <div>
-              <b>视口与黑条取证</b>
-              <small>采集 iOS 视口 / DOM / Phaser 尺寸，定位底部黑条根因</small>
+              <b>系统诊断</b>
+              <small>视口 / 性能 / 战斗完整性 / 导演存档 / 离线 / 设备错误 全维自检</small>
             </div>
-            <button type="button" class="kb-pill is-active" data-act="set-vpdiag" style="--pill:#5fe8ff">视口取证 (iOS)</button>
+            <button type="button" class="kb-pill is-active" data-act="set-vpdiag" style="--pill:#5fe8ff">系统诊断</button>
           </div>
         </section>
       </div>

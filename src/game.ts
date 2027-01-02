@@ -22,7 +22,7 @@ import {
   showContextRecovery,
   syncOverlayScale,
 } from './ui/domOverlay';
-import { initViewportDiagnostics } from './ui/ViewportDiagnostics';
+import { initDiagnosticCenter } from './ui/DiagnosticCenter';
 
 /** Re-exported for convenience; defined in constants.ts to avoid import cycles. */
 export { VIEW_RESIZE_EVENT };
@@ -351,8 +351,8 @@ export function bootGame(): Phaser.Game {
     if (!g) return;
     g.canvas?.addEventListener('contextmenu', (event) => event.preventDefault());
     if (g.canvas) bindContextRecovery(g.canvas);
-    // Viewport forensics: expose panel API; ?vpdebug=1 mounts the tiny VP capsule.
-    initViewportDiagnostics(g);
+    // Full-dimension diagnostic center: expose API; ?vpdebug=1 / ?diag=1 mounts the tiny DIAG capsule.
+    initDiagnosticCenter(g);
 
     let physicsDebugOn = false;
     window.addEventListener('keydown', (event) => {

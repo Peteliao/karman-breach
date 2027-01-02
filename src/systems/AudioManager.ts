@@ -758,6 +758,20 @@ class AudioManager {
     }
   }
 
+  /** Read-only AudioContext snapshot for the diagnostic center (never throws). */
+  contextInfo(): { unlocked: boolean; state: string; sampleRate: number; muted: boolean } {
+    try {
+      return {
+        unlocked: this.ctx !== null,
+        state: this.ctx ? String(this.ctx.state) : 'uninitialized',
+        sampleRate: this.ctx ? Number(this.ctx.sampleRate) || 0 : 0,
+        muted: this.muted,
+      };
+    } catch {
+      return { unlocked: false, state: 'error', sampleRate: 0, muted: this.muted };
+    }
+  }
+
   /** QA snapshot of the audio graph (sub-bass / reverb / dynamic low-pass / HD samples). */
   debugState(): {
     unlocked: boolean; reverb: boolean; slowMood: boolean; lowpassHz: number; samples: string[]; sampleCount: number;

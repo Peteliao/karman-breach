@@ -47,6 +47,24 @@ export function allowWakeLockRetry(): void {
   blockedUntilGesture = false;
 }
 
+export interface WakeLockStatus {
+  supported: boolean;
+  active: boolean;
+  /** Request was rejected (e.g. low-power mode / policy) until the next user gesture. */
+  blocked: boolean;
+}
+
+/** Read-only diagnostics snapshot (never requests or releases a lock). */
+export function getWakeLockStatus(): WakeLockStatus {
+  let supported = false;
+  try {
+    supported = !!wakeLockApi();
+  } catch {
+    supported = false;
+  }
+  return { supported, active: sentinel !== null, blocked: blockedUntilGesture };
+}
+
 /** Safely release the wake lock (game over, leaving to background / title). */
 export function releaseWakeLock(): void {
   try {

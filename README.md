@@ -13,6 +13,14 @@
 
 **在线试玩地址：** <https://peteliao.github.io/karman-breach/> · **开源协议：** [GNU GPL-3.0](LICENSE) · **运行平台：** 桌面浏览器、iOS、Android
 
+> **v3.9.0 · 全维自检诊断中心（DiagnosticCenter）：ViewportDiagnostics 重构升级**
+>
+> - **新增 `src/ui/DiagnosticCenter.ts`**（纯本地离线、零外部依赖）：保留原三种触发入口（「设置 · 说明」弹窗按钮改名「系统诊断」、连续点击版本号 5 次、`?vpdebug=1` / `?diag=1` 浮现半透明 `DIAG` 胶囊且 `stopPropagation` 不误拖拽）；打开时按需采样，关闭后不保留任何定时采样 / 渲染 / 监听（仅常驻最多 10 条的全局错误黑匣子：`window.error` / `unhandledrejection` / `webglcontextlost` / `webglcontextrestored`）。
+> - **6 大自动诊断模块**（每条 `PASS / WARN / FAIL` + 实测值 + 疑似根因 + 修复建议）：① 视口与全面屏（保留全部旧 JSON 字段 + `stageFrame.styleHeight` / `isClippedByBody`，自动判错 html/body 裁切、画布未铺满物理屏、`--kb-game-h` 偏差、背景未画到底、底边纯黑、根 padding；参考线新增 safeTop/safeBottom 淡紫虚线与半透明安全区带）② 性能 / WebGL / 对象池（FPS 均值/最低/p95/卡顿帧、scene.children、光源/画质档位、`isContextLost()`、`WEBGL_debug_renderer_info` GPU、幽灵碰撞圈 `!visible/!active && body.enable`、焦痕/浮字池）③ 战斗完整性（纯只读：无敌 >8s 泄漏、玩家命中圈世界半径 <3.5px / 圆心偏移 >4px、敌弹世界半径越界、autopilot/telemetryPaused/LOCK_ON、敌弹 vs 难度软上限）④ AI 导演与存档（扫描全部 `karman-*` / `kb_*` localStorage 键的解析 / NaN / Infinity / 异常负值并估算字节数；GEN/EVO/RANK/REQ/BATT/liveSkill/enemyHpMult/bossHpMult/last3Logs；BOSS 存在但 expectedBossMs≤0 或倍率异常报 FAIL）⑤ PWA 离线与版本更新（onLine、SW controlled/active/waiting/installing、Cache Storage 桶与条目数、storage.estimate、版本/显示模式；waiting 黄灯 + 安全「检查更新」按钮触发 `reg.update()`，不强制刷新战斗）⑥ 移动端能力与错误黑匣子（isIOS、Wake Lock、AudioContext 状态/采样率/静音、`supportsCanvasFilter()`、Clipboard API、reduced-motion、错误明细）。
+> - **面板交互**：顶部健康评分总览卡（`X 通过 · Y 警告 · Z 失败`），FAIL/WARN 模块与检查项自动置顶展开、通过项默认折叠；「复制精简诊断报告」输出 25~40 行 Markdown（总览 + 问题根因/建议 + 关键指标 + 模块结果 + 最近错误），「复制完整 JSON」输出全量结构化数据并剥离 URL 敏感参数；两者均带 iOS `<textarea>` 自动选中回退；底部 4 个 ≥40px 触控按钮（重新体检 / 开关参考线 / 测试音效解锁 / 关闭）。战斗中打开会安全暂停 `GameScene`，关闭后弹出恢复闸门由玩家选择「继续战斗 / 打开暂停菜单」。
+> - **配套小改**：`SurfaceFinish.ts` 导出 `supportsCanvasFilter()`；`wakeLock.ts` 新增只读 `getWakeLockStatus()`；`AudioManager.ts` 新增 `contextInfo()`；`ViewportDiagnostics.ts` 保留为兼容转发层；`game.ts` / `TitleScene.ts` 改用 `initDiagnosticCenter` / `openDiagnosticCenter`。
+> - 校验：`npx tsc --noEmit` 与 `npm run build` 通过（PWA 预缓存 3931.16 KiB < 5 MiB）；新增 `npm run qa:diag`（`scripts/qa_diag_center.mjs`，`qa:viewport` 兼容转发）60/60：桌面 1280×800 与 390×844（safeTop 47 / safeBottom 34）6 大模块全执行且无 NaN/控制台报错；注入 `body.bottom 879 < canvas.bottom 926` 精确红灯报「html/body 仅 879px，截断 canvas 47px」、`invincibleUntil = now + 999999` 红灯、1 个 `!visible && body.enable` 幽灵子弹红灯；Markdown 33 行含全部告警；参考线开关/关闭清理干净；战斗暂停→恢复闸门→继续战斗/暂停菜单全链路通过；错误黑匣子环形上限 10 条与 textarea 复制回退通过。
+
 > **v3.8.2 · PC 端「← 官网」按钮停靠舞台左上角内侧 + 修复「覆盖检查点？」确认框顶栏按钮残影**
 >
 > - **PC 端「← 官网」按钮归位（取代 v3.8.1 的舞台外侧方案）**：桌面居中卡片模式下，`#site-back` 改为停在舞台卡片左上角**内侧**（左 +16px / 上 +10px），与手机全屏布局及标题页顶栏设计（KARMAN 标语从 game x=126 起）一致，不再漂到窗口最左或骑在卡片边框上。定位公式与 `#stage-frame` 几何完全一致：`width = min(100vw, --kb-vh * 540 / 960)`（无 540px 上限）、`height = min(--kb-vh, 100vw * 960 / 540)`，并补偿窄高窗口下舞台垂直居中的偏移；断点由 760px 统一到与舞台卡片一致的 621px。

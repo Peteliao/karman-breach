@@ -40,7 +40,7 @@ import type { GameStartData } from './GameScene';
 import { hdTextMirror } from '../ui/hdText';
 import { shortStageNameByIndex as shortStageName } from '../config/stageShortNames';
 import * as domUi from '../ui/domOverlay';
-import { openViewportDiagnostics } from '../ui/ViewportDiagnostics';
+import { openDiagnosticCenter } from '../ui/DiagnosticCenter';
 import {
   dismissHealthyPlaySplash,
   isHealthySplashSkippedToday,
@@ -402,7 +402,7 @@ export class TitleScene extends Phaser.Scene {
       if (vpTapCount >= 5) {
         vpTapCount = 0;
         audio.playSfx('click');
-        openViewportDiagnostics(this.game);
+        openDiagnosticCenter(this.game);
       }
     });
 
@@ -1063,7 +1063,7 @@ export class TitleScene extends Phaser.Scene {
       onClose: () => this.closeSettings(),
       onViewportDiagnostics: () => {
         audio.playSfx('click');
-        openViewportDiagnostics(this.game);
+        openDiagnosticCenter(this.game);
       },
     });
   }
