@@ -7,7 +7,7 @@ export const stage6Volcano: StageConfig = {
     id: 'stage6_volcano',
     name: '熔岩地心工厂',
     subtitle: 'VOLCANIC FOUNDRY',
-    stageNumber: '06',
+    stageNumber: '09',
     bgmKey: 'stage6',
     baseScrollSpeed: 162,
     enemyBulletPalette: { normal: '#56f7ff', heavy: '#b6ff4d', outlineDark: false },

@@ -5,8 +5,8 @@ export const stageEXSky: StageConfig = {
   theme: {
     id: 'stageEX_sky',
     name: '古代浮空圣殿',
-    subtitle: 'SKY SANCTUARY · HIDDEN',
-    stageNumber: 'EX',
+    subtitle: 'SKY SANCTUARY · MAIN ACT 10',
+    stageNumber: '10',
     bgmKey: 'stageEX',
     baseScrollSpeed: 160,
     enemyBulletPalette: { normal: '#ff2f4f', heavy: '#254cff', outlineDark: true },
@@ -30,7 +30,7 @@ export const stageEXSky: StageConfig = {
   },
   length: 5600,
   clearTransition: 'cloud',
-  tip: '隐藏关：满屏黄金勋章与双倍积分 · 击败炽天使无人机中枢后返回主线',
+  tip: '古代浮空圣殿：满屏黄金勋章与双倍积分 · 击败炽天使无人机中枢后继续向深空推进',
   mechanics: ['浮岛黄金勋章潮', '双倍积分结算', '光柱传送门'],
   environment: [
     { at: 700, type: 'medalRain', count: 10 },

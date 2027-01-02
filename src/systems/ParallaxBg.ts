@@ -108,6 +108,42 @@ const MOOD_STOPS: Record<string, MoodStop[]> = {
     { color: 0xff3a6a, alpha: 0.12, fog: 0xff6a8a, fogAlpha: 0.09, alert: 0xff2a2a, alertAlpha: 0.07 }, // 星云暴走
     { color: 0x1a0612, alpha: 0.28, fog: 0x5a1a2a, fogAlpha: 0.10, alert: 0xff1a2a, alertAlpha: 0.16 }, // 终焉警示红光
   ],
+  stage_autumn: [
+    { color: 0xffb347, alpha: 0.04, fog: 0xffd0a0, fogAlpha: 0.03, alert: 0xff3b2a, alertAlpha: 0.0 },
+    { color: 0xff6a3a, alpha: 0.11, fog: 0xff9a6a, fogAlpha: 0.07, alert: 0xff3b2a, alertAlpha: 0.0 },
+    { color: 0x4a1818, alpha: 0.22, fog: 0xb86a5a, fogAlpha: 0.12, alert: 0xff2a2a, alertAlpha: 0.04 },
+    { color: 0x10060e, alpha: 0.34, fog: 0x4a1e26, fogAlpha: 0.10, alert: 0xff2a2a, alertAlpha: 0.12 },
+  ],
+  stage_abyss: [
+    { color: 0x35e0c8, alpha: 0.04, fog: 0x8af0e0, fogAlpha: 0.03, alert: 0xff3b2a, alertAlpha: 0.0 },
+    { color: 0x1f7a9a, alpha: 0.11, fog: 0x4fa8c0, fogAlpha: 0.07, alert: 0xff3b2a, alertAlpha: 0.0 },
+    { color: 0x06182e, alpha: 0.22, fog: 0x14405a, fogAlpha: 0.12, alert: 0xff2a2a, alertAlpha: 0.04 },
+    { color: 0x02060f, alpha: 0.35, fog: 0x081c30, fogAlpha: 0.12, alert: 0xff2a2a, alertAlpha: 0.13 },
+  ],
+  stage_crystal: [
+    { color: 0x9a7bff, alpha: 0.04, fog: 0xd8c8ff, fogAlpha: 0.04, alert: 0xff3b2a, alertAlpha: 0.0 },
+    { color: 0x6a4ae0, alpha: 0.11, fog: 0xa898f0, fogAlpha: 0.08, alert: 0xff3b2a, alertAlpha: 0.00 },
+    { color: 0x241250, alpha: 0.22, fog: 0x5a4aa0, fogAlpha: 0.12, alert: 0xff2a2a, alertAlpha: 0.05 },
+    { color: 0x0a0620, alpha: 0.34, fog: 0x1e1650, fogAlpha: 0.11, alert: 0xff2a2a, alertAlpha: 0.13 },
+  ],
+  stage_biomech: [
+    { color: 0x6fffb0, alpha: 0.04, fog: 0xc8ffe0, fogAlpha: 0.03, alert: 0xff3b2a, alertAlpha: 0.0 },
+    { color: 0x2a9a6a, alpha: 0.11, fog: 0x6fd0a0, fogAlpha: 0.07, alert: 0xff3b2a, alertAlpha: 0.0 },
+    { color: 0x0e2a22, alpha: 0.21, fog: 0x2a6050, fogAlpha: 0.12, alert: 0xff2a2a, alertAlpha: 0.04 },
+    { color: 0x050e12, alpha: 0.34, fog: 0x102a30, fogAlpha: 0.10, alert: 0xff2a2a, alertAlpha: 0.12 },
+  ],
+  stage_horizon: [
+    { color: 0xffa040, alpha: 0.04, fog: 0xffd0a0, fogAlpha: 0.03, alert: 0xff3b5c, alertAlpha: 0.0 },
+    { color: 0x4a6aff, alpha: 0.12, fog: 0x8a9aff, fogAlpha: 0.07, alert: 0xff2a4a, alertAlpha: 0.02 },
+    { color: 0x1a1040, alpha: 0.22, fog: 0x4a3a80, fogAlpha: 0.10, alert: 0xff2a2a, alertAlpha: 0.06 },
+    { color: 0x05030f, alpha: 0.34, fog: 0x140c2e, fogAlpha: 0.10, alert: 0xff1a2a, alertAlpha: 0.14 },
+  ],
+  stage_matrix: [
+    { color: 0xff3bd4, alpha: 0.04, fog: 0xffb0f0, fogAlpha: 0.03, alert: 0xff3b2a, alertAlpha: 0.0 },
+    { color: 0x8a2aff, alpha: 0.11, fog: 0xc090ff, fogAlpha: 0.07, alert: 0xff3b6a, alertAlpha: 0.01 },
+    { color: 0x2a0a4a, alpha: 0.21, fog: 0x6a2a90, fogAlpha: 0.11, alert: 0xff2a6a, alertAlpha: 0.05 },
+    { color: 0x0a0218, alpha: 0.33, fog: 0x24103e, fogAlpha: 0.10, alert: 0xff1a5a, alertAlpha: 0.13 },
+  ],
   stageEX_sky: [
     { color: 0xffd76a, alpha: 0.03, fog: 0xfff0c0, fogAlpha: 0.04, alert: 0xff3b5c, alertAlpha: 0.0 },
     { color: 0xff9a4a, alpha: 0.09, fog: 0xffd0a0, fogAlpha: 0.07, alert: 0xff3b5c, alertAlpha: 0.01 },

@@ -2,6 +2,7 @@ import type { GameMode } from './Storage';
 import type { DifficultyMode, DirectorSnapshot, WeaponType } from './AIDirector';
 import type { DurationPresetId } from '../config/runModes';
 import { resolveDurationPresetId } from '../config/runModes';
+import { ALL_STAGES, CAMPAIGN_STAGES, STAGE_INDEX_BY_ID, normalizeStageId } from '../config/stages';
 
 const CHECKPOINT_KEY = 'karman-checkpoint-v1';
 
@@ -77,6 +78,8 @@ export function loadCheckpointData(): CheckpointData | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<CheckpointData>;
     if (!parsed || parsed.version !== 1 || typeof parsed.stageId !== 'string') return null;
+    // 旧存档兼容：stageId 别名归一化（15 关重排后仍以原 stageId 定位）
+    parsed.stageId = normalizeStageId(parsed.stageId);
     if (parsed.mode !== 'campaign' && parsed.mode !== 'endless' && parsed.mode !== 'bossRush') return null;
     const preset = resolveDurationPresetId(parsed.durationPreset);
     const guaranteedActs = Math.max(1, Math.floor(Number(parsed.guaranteedActs) || 5));
@@ -123,6 +126,22 @@ export function loadCheckpointData(): CheckpointData | null {
       ai: (parsed.ai && typeof parsed.ai === 'object' ? parsed.ai : {}) as DirectorSnapshot,
       reviveUsed: !!parsed.reviveUsed,
     };
+    // ---- v3.0 15 关重排兼容 ----
+    // 旧存档保存的 orderPos/order 基于 9 关顺序（且 EX 曾为隐藏分支），直接沿用会跳错关。
+    // 统一按 stageId 在新顺序表中的真实位置重算 orderPos / order。
+    if (STAGE_INDEX_BY_ID[cp.stageId] !== undefined) {
+      if (cp.mode === 'campaign') {
+        cp.order = CAMPAIGN_STAGES.map((s) => s.theme.id);
+        cp.orderPos = Math.max(0, cp.order.indexOf(cp.stageId));
+        cp.inSecret = false;
+        cp.stagesCleared = Math.max(0, Math.min(cp.stagesCleared, cp.orderPos));
+      } else if (cp.mode === 'bossRush') {
+        cp.order = ALL_STAGES.map((s) => s.theme.id);
+        cp.orderPos = Math.max(0, cp.order.indexOf(cp.stageId));
+        cp.inSecret = false;
+      }
+      cp.exDoubled = cp.stageId === 'stageEX_sky';
+    }
     return cp;
   } catch {
     return null;

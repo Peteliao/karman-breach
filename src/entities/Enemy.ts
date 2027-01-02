@@ -390,6 +390,11 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     this.scene.fx.hitFlash(this);
   }
 
+  /** 声呐脉冲等机制：强制显形一段时间（隐形敌机立刻可读）。 */
+  revealFor(ms: number): void {
+    this.revealedUntil = Math.max(this.revealedUntil, this.scene.time.now + ms);
+  }
+
   takeDamage(amount: number, hitX?: number, hitY?: number): number {
     if (!this.active || this.dying) return 0;
     if (this.isInvulnerable()) {

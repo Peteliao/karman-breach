@@ -304,7 +304,12 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
     const attacks: MiniBossAttack[] = this.phaseIndex === 1 ? def.attacksPhase2 : def.attacksPhase1;
     const name = attacks[this.attackIndex % attacks.length];
     this.attackIndex += 1;
-    this.runAttack(name);
+    // 镜像幽灵战机：隔次攻击直接复制玩家最爱武器
+    if (def.gimmick === 'matrix' && this.attackIndex % 2 === 1) {
+      this.runMirrorWeapon();
+    } else {
+      this.runAttack(name);
+    }
 
     const art = this.scene.aiDirector.artillery;
     const ot = Math.min(4, this.overtimeLevel);
@@ -315,6 +320,41 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
     const diffPace = mbDiff === 'hard' ? 0.88 : mbDiff === 'easy' ? 1.10 : 1;
     this.attackTimer = (baseInterval * otSpeed * art.phasePaceMult * diffPace)
       / Math.max(0.6, this.scene.aiDirector.modifiers.fireRateMult);
+  }
+
+  /** 镜像幽灵：读取 AIDirector.profile.weaponPreference 与玩家当前武器镜像对决。 */
+  private runMirrorWeapon(): void {
+    const s = this.scene;
+    const def = this.def;
+    if (!def) return;
+    const wp = s.aiDirector.weaponPreference;
+    const fav = wp.red >= wp.blue && wp.red >= wp.purple ? 'red' : wp.blue >= wp.purple ? 'blue' : 'purple';
+    const wt = s.player.weaponType;
+    // 优先镜像玩家此刻的武器；若偏好与当前不同则偶发切换为偏好武器
+    const use = Math.random() < 0.6 ? wt : fav;
+    const c = this.corePos();
+    if (use === 'blue') {
+      s.enemyLanceVolley(c.x, c.y, 3, 22, 252, def.accent);
+      this.addTimer(300, () => {
+        if (this.state !== 'active') return;
+        const m = this.muzzlePos(0);
+        s.enemyLanceVolley(m.x, m.y, 2, 12, 268, def.accent);
+      });
+    } else if (use === 'purple') {
+      const left = this.muzzlePos(0);
+      const right = this.muzzlePos(1);
+      s.enemyBossMissileSalvo(left.x, left.y, 152, 164, 460, 0.6, 1);
+      s.enemyBossMissileSalvo(right.x, right.y, 28, 164, 460, 0.6, -1);
+      s.enemyAimedFan(c.x, c.y, 2, 14, 214);
+    } else {
+      s.enemyAimedFan(c.x, c.y, 4, 24, 236);
+      this.addTimer(260, () => {
+        if (this.state !== 'active') return;
+        const q = this.corePos();
+        s.enemyAimedFan(q.x, q.y, 3, 16, 248, true);
+      });
+    }
+    s.fx.popupText(this.x, this.y - 44, use === 'blue' ? '镜像·蓝激光' : use === 'purple' ? '镜像·紫追踪' : '镜像·红弹幕', '#ff8ae8', 15);
   }
 
   private runAttack(name: MiniBossAttack): void {

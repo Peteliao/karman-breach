@@ -357,7 +357,7 @@ export class HUDScene extends Phaser.Scene {
       bold: true, origin: [0.5, 0], letterSpacing: 0.5,
     }).setDepth(HUD_DEPTH.content);
 
-    this.stageLabelText = this.text(522, 7, 'STAGE 01 / 08', 11, '#5fe8ff', {
+    this.stageLabelText = this.text(522, 7, 'STAGE 01 / 15', 11, '#5fe8ff', {
       bold: true, origin: [1, 0], letterSpacing: 1,
     }).setDepth(HUD_DEPTH.content);
     this.stageNameText = this.text(522, 23, '烈日荒漠前线', 15, '#ffffff', {
@@ -1014,7 +1014,7 @@ export class HUDScene extends Phaser.Scene {
     this.actLabelText.setColor(act.isOvertime ? '#ff9a6a' : act.phase === 'miniboss' ? '#ff7ad9' : act.phase === 'elite' ? '#ffc857' : '#5fe8ff');
     const phaseCol = act.phase === 'scout' ? '#8fe8ff' : act.phase === 'melee' ? '#6fb8ff' : act.phase === 'elite' ? '#ffc857' : '#ff7ad9';
     if (s.mode === 'bossRush') {
-      this.setText(this.phaseLabelText, '九大首领连战 · 终极试炼');
+      this.setText(this.phaseLabelText, '十五大首领连战 · 终极试炼');
       this.phaseLabelText.setColor('#ffc857');
       this.setText(this.timeText, `本关 ${this.fmtMMSS(act.stageElapsedMs)} / BOSS RUSH`);
       this.timeText.setColor('#d6e4f4');

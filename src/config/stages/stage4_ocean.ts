@@ -6,7 +6,7 @@ export const stage4Ocean: StageConfig = {
     id: 'stage4_ocean',
     name: '雷暴海峡舰队',
     subtitle: 'STORMY NAVAL FLEET',
-    stageNumber: '04',
+    stageNumber: '05',
     bgmKey: 'stage4',
     baseScrollSpeed: 158,
     enemyBulletPalette: { normal: '#ffe14a', heavy: '#ff5a2a', outlineDark: false },

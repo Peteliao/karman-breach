@@ -177,6 +177,167 @@ export class EnvironmentDirector {
         this.drawCurtain(g, t, env, detail, 0xfff0b8, 0xffc857, 0.1, 30);
         this.drawSunbeams(g, elapsed, env, detail);
         break;
+      case 'mapleGust':
+        this.drawMapleGust(g, t, elapsed, env, detail);
+        break;
+      case 'lanternGlow':
+        this.drawLanternGlow(g, elapsed, env, detail, x);
+        break;
+      case 'sonarPulse':
+        this.drawSonarPulse(g, t, env, detail);
+        break;
+      case 'prismShimmer':
+        this.drawPrismShimmer(g, elapsed, env, detail);
+        break;
+      case 'sporeDrift':
+        this.drawSporeDrift(g, t, elapsed, env, detail);
+        break;
+      case 'tidalPull':
+        this.drawTidalPull(g, t, elapsed, env, detail);
+        break;
+      case 'dataStream':
+        this.drawDataStream(g, t, elapsed, env, detail);
+        break;
+    }
+  }
+
+  /** 绯红枫城：斜向横扫的红枫叶阵风（纯装饰，低透明度不遮敌弹）。 */
+  private drawMapleGust(g: Phaser.GameObjects.Graphics, t: number, elapsed: number, env: number, detail: number): void {
+    const count = Math.round((detail >= 0.5 ? 26 : 12) * env);
+    for (let i = 0; i < count; i++) {
+      const sp = 0.7 + hash(i * 7.1) * 0.6;
+      const x = ((GAME_WIDTH + 160) * (t * sp + hash(i * 3.3))) % (GAME_WIDTH + 160) - 80;
+      const y = (hash(i * 11.7) * GAME_HEIGHT + elapsed * 0.12 * (0.6 + hash(i * 5.1))) % GAME_HEIGHT;
+      const sz = 4 + hash(i * 2.9) * 5;
+      const rot = elapsed * 0.006 + i;
+      g.fillStyle(i % 3 === 0 ? 0xffb347 : i % 3 === 1 ? 0xff6a3c : 0xd93b3b, env * 0.42 * detail);
+      for (let k = -1; k <= 1; k++) {
+        const a = rot + k * 0.7;
+        g.fillTriangle(x, y, x + Math.cos(a) * sz, y + Math.sin(a) * sz, x + Math.cos(a + 1.2) * sz * 0.7, y + Math.sin(a + 1.2) * sz * 0.7);
+      }
+      if (detail >= 0.5 && i % 4 === 0) {
+        g.lineStyle(1.4, 0xffc890, env * 0.18 * detail);
+        g.lineBetween(x - 26, y - 8, x + 22, y + 8);
+      }
+    }
+  }
+
+  /** 暖金灯笼微光（环境层叠加的柔和光晕）。 */
+  private drawLanternGlow(g: Phaser.GameObjects.Graphics, elapsed: number, env: number, detail: number, x: number): void {
+    for (let i = 0; i < 6; i++) {
+      const lx = 60 + i * 84 + Math.sin(elapsed * 0.001 + i) * 16;
+      const ly = 200 + ((i * 173) % 560) + Math.sin(elapsed * 0.0016 + i * 2) * 20;
+      const r = 26 + Math.sin(elapsed * 0.005 + i) * 6;
+      g.fillStyle(0xffc857, env * 0.1 * detail);
+      g.fillCircle(lx, ly, r);
+      g.fillStyle(0xfff0b8, env * 0.16 * detail);
+      g.fillCircle(lx, ly, r * 0.42);
+    }
+    g.fillStyle(0xffb347, env * 0.05 * detail);
+    g.fillCircle(clamp(x, 80, GAME_WIDTH - 80), 300, 150);
+  }
+
+  /** 荧光深海：向外扩散的声呐绿环脉冲。 */
+  private drawSonarPulse(g: Phaser.GameObjects.Graphics, t: number, env: number, detail: number): void {
+    const cx = GAME_WIDTH / 2;
+    const cy = GAME_HEIGHT * 0.56;
+    for (let k = 0; k < 3; k++) {
+      const u = clamp(t * 1.3 - k * 0.18, 0, 1);
+      if (u <= 0) continue;
+      const rad = 30 + u * 560;
+      const alpha = (1 - u) * env * 0.42 * detail;
+      g.lineStyle(5 - k, 0x3dffb0, alpha);
+      g.strokeCircle(cx, cy, rad);
+      g.lineStyle(1.6, 0xd8fff0, alpha * 0.8);
+      g.strokeCircle(cx, cy, rad * 0.92);
+      if (detail >= 0.5) {
+        g.lineStyle(1.2, 0x3dffb0, alpha * 0.4);
+        for (let a = 0; a < 12; a++) {
+          const ang = (a / 12) * TAU + t * 0.6;
+          g.lineBetween(cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad, cx + Math.cos(ang) * (rad + 16), cy + Math.sin(ang) * (rad + 16));
+        }
+      }
+    }
+    g.fillStyle(0x3dffb0, env * 0.06 * detail);
+    g.fillCircle(cx, cy, 40);
+  }
+
+  /** 棱镜水晶：矿洞内七彩折射光斑巡游。 */
+  private drawPrismShimmer(g: Phaser.GameObjects.Graphics, elapsed: number, env: number, detail: number): void {
+    for (let i = 0; i < 7; i++) {
+      const x = 50 + i * 74 + Math.sin(elapsed * 0.0012 + i * 1.7) * 26;
+      const y = 160 + ((i * 211 + elapsed * 0.04) % 640);
+      const col = [0x9a7bff, 0x5fe8ff, 0xff7ad9, 0x7dffcf][i % 4];
+      g.fillStyle(col, env * 0.07 * detail);
+      g.fillTriangle(x, y - 34, x + 22, y + 22, x - 22, y + 22);
+      if (detail >= 0.5) {
+        g.lineStyle(1.4, 0xffffff, env * 0.18 * detail);
+        g.lineBetween(x, y - 34, x, y + 22);
+      }
+    }
+  }
+
+  /** 生物机械巢穴：漂浮孢子与黏液丝。 */
+  private drawSporeDrift(g: Phaser.GameObjects.Graphics, t: number, elapsed: number, env: number, detail: number): void {
+    const count = Math.round((detail >= 0.5 ? 20 : 9) * env);
+    for (let i = 0; i < count; i++) {
+      const x = (hash(i * 9.3) * GAME_WIDTH + Math.sin(elapsed * 0.0011 + i) * 30 + t * 40) % GAME_WIDTH;
+      const y = (hash(i * 4.7) * GAME_HEIGHT - elapsed * 0.045 * (0.6 + hash(i * 2.1))) % (GAME_HEIGHT + 40);
+      const yy = y < -20 ? y + GAME_HEIGHT + 40 : y;
+      const r = 3 + hash(i * 6.1) * 5;
+      g.fillStyle(i % 2 ? 0x9dff6a : 0x5ff0c0, env * 0.3 * detail);
+      g.fillCircle(x, yy, r);
+      g.fillStyle(0xe8ffe0, env * 0.3 * detail);
+      g.fillCircle(x - r * 0.3, yy - r * 0.3, r * 0.35);
+    }
+  }
+
+  /** 黑洞事件视界：奇点引力透镜弧光。 */
+  private drawTidalPull(g: Phaser.GameObjects.Graphics, t: number, elapsed: number, env: number, detail: number): void {
+    const cx = GAME_WIDTH / 2;
+    const cy = GAME_HEIGHT * 0.34;
+    for (let k = 0; k < 3; k++) {
+      const rad = 90 + k * 46 + Math.sin(elapsed * 0.002 + k) * 8;
+      g.lineStyle(2.4, k === 0 ? 0xffa040 : 0x6fe8ff, env * (0.2 - k * 0.04) * detail);
+      g.beginPath();
+      g.arc(cx, cy, rad, Math.PI * 0.15 + t * 0.8, Math.PI * 1.15 + t * 0.8);
+      g.strokePath();
+    }
+    // 向奇点汇聚的引力流线
+    const lines = detail >= 0.5 ? 14 : 7;
+    for (let i = 0; i < lines; i++) {
+      const a = (i / lines) * TAU + elapsed * 0.0006;
+      const r0 = 420 - ((elapsed * 0.18 + i * 37) % 240);
+      const r1 = r0 - 46;
+      g.lineStyle(1.6, 0x9fe8ff, env * 0.2 * detail);
+      g.lineBetween(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0 * 1.15, cx + Math.cos(a + 0.16) * r1, cy + Math.sin(a + 0.16) * r1 * 1.15);
+    }
+  }
+
+  /** AI 导演矩阵空间：自上而下的数据流与线框闪格。 */
+  private drawDataStream(g: Phaser.GameObjects.Graphics, t: number, elapsed: number, env: number, detail: number): void {
+    const cols = detail >= 0.5 ? 16 : 8;
+    for (let i = 0; i < cols; i++) {
+      const x = 16 + i * (GAME_WIDTH - 32) / (cols - 1);
+      const speed = 0.12 + hash(i * 3.7) * 0.16;
+      const len = 5 + Math.floor(hash(i * 5.3) * 5);
+      const y0 = ((elapsed * speed + hash(i * 8.9) * GAME_HEIGHT) % (GAME_HEIGHT + 200)) - 160;
+      for (let k = 0; k < len; k++) {
+        const y = y0 - k * 26;
+        if (y < -10 || y > GAME_HEIGHT) continue;
+        const a = env * (k === 0 ? 0.5 : 0.32 - k * 0.035) * detail;
+        g.fillStyle(k === 0 ? 0xffffff : i % 3 === 0 ? 0xffd24a : i % 3 === 1 ? 0xff3bd4 : 0x5fe8ff, Math.max(0, a));
+        g.fillRect(x - 7, y, 14, 14);
+        g.fillStyle(0x0a0418, Math.max(0, a) * 0.8);
+        g.fillRect(x - 3, y + 4, 6, 6);
+      }
+    }
+    if (detail >= 0.5) {
+      for (let i = 0; i < 4; i++) {
+        const y = 120 + ((i * 230 + elapsed * 0.06) % 760);
+        g.lineStyle(1.6, i % 2 ? 0xff3bd4 : 0x5fe8ff, env * 0.2 * detail);
+        g.strokeRect(30 + (i % 2) * 380, y, 100, 26);
+      }
     }
   }
 

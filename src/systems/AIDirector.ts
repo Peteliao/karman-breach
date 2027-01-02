@@ -1045,6 +1045,11 @@ export class AIDirector {
   static readonly EVO_THRESHOLDS = [0, 2, 5, 9, 14, 20] as const;
   static readonly EVO_LABELS = ['EVO 0', 'EVO I', 'EVO II', 'EVO III', 'EVO IV', 'EVO V'] as const;
 
+  /** 当前难度档案下玩家的武器偏好权重（镜像幽灵 / 矩阵投影读取）。 */
+  get weaponPreference(): Record<WeaponType, number> {
+    return this.profile.difficultyProfiles[this.profile.difficulty].weaponPreference;
+  }
+
   get evoLevel(): number {
     let lv = 0;
     for (let i = 1; i < AIDirector.EVO_THRESHOLDS.length; i++) {

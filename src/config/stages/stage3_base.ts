@@ -7,7 +7,7 @@ export const stage3Base: StageConfig = {
     id: 'stage3_base',
     name: '钢铁军事基地',
     subtitle: 'MILITARY BASE',
-    stageNumber: '03',
+    stageNumber: '04',
     bgmKey: 'stage3',
     baseScrollSpeed: 160,
     enemyBulletPalette: { normal: '#ff9a3c', heavy: '#8dff5c', outlineDark: false },

@@ -129,6 +129,8 @@ export interface BossConfig {
   /** 扫射激光 sweep half-arc in degrees (clamped 25..40 for guaranteed gaps). */
   sweepAmpDeg?: number;
   cinematicDeath?: boolean;
+  /** 专属关卡环境联动标记（新 6 关机制 / Boss 特殊演出）。 */
+  gimmick?: 'autumn' | 'abyss' | 'crystal' | 'biomech' | 'horizon' | 'matrix';
 }
 
 export type ClearTransition =
@@ -197,7 +199,9 @@ export type MapVisualEventType =
   // Volcano / Neon city
   | 'lavaPlume' | 'emberSurge' | 'holoFlicker' | 'droneFlyby'
   // Orbit & deep space / Sky sanctuary
-  | 'meteorFlyby' | 'nebulaPulse' | 'energyRingBoot' | 'goldCloudSwell';
+  | 'meteorFlyby' | 'nebulaPulse' | 'energyRingBoot' | 'goldCloudSwell'
+  // New 6 stages (v3.0)
+  | 'mapleGust' | 'lanternGlow' | 'sonarPulse' | 'prismShimmer' | 'sporeDrift' | 'tidalPull' | 'dataStream';
 
 export interface MapVisualEvent {
   /** Stage elapsed time (ms) at which the ambient event fires. */

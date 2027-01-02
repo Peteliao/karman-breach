@@ -7,7 +7,7 @@ export const stage5Arctic: StageConfig = {
     id: 'stage5_arctic',
     name: '极地冰原裂谷',
     subtitle: 'ARCTIC GLACIER',
-    stageNumber: '05',
+    stageNumber: '07',
     bgmKey: 'stage5',
     baseScrollSpeed: 154,
     enemyBulletPalette: { normal: '#ff2f3f', heavy: '#6a2cff', outlineDark: true },

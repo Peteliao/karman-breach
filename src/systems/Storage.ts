@@ -4,7 +4,7 @@ export type GameMode = 'campaign' | 'bossRush' | 'endless';
 
 export interface SaveData {
   highScores: Record<GameMode, number>;
-  /** Highest main-campaign stage index (0-7) selectable on the title screen. */
+  /** Highest main-campaign stage index (0-14, 15 stages) selectable on the title screen. */
   unlockedStage: number;
   campaignCleared: boolean;
   bossRushCleared: boolean;
@@ -42,7 +42,7 @@ class StorageManager {
         ...parsed,
         highScores: { ...DEFAULT_SAVE.highScores, ...(parsed.highScores ?? {}) },
       };
-      this.data.unlockedStage = Math.max(0, Math.min(7, Number(this.data.unlockedStage) || 0));
+      this.data.unlockedStage = Math.max(0, Math.min(14, Number(this.data.unlockedStage) || 0));
     } catch {
       this.data = { ...DEFAULT_SAVE, highScores: { ...DEFAULT_SAVE.highScores } };
     }
@@ -69,7 +69,7 @@ class StorageManager {
   }
 
   unlockStage(index: number): void {
-    const next = Math.max(this.data.unlockedStage, Math.min(7, index));
+    const next = Math.max(this.data.unlockedStage, Math.min(14, index));
     if (next !== this.data.unlockedStage) {
       this.data.unlockedStage = next;
       this.save();

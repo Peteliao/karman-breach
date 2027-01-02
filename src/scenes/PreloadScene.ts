@@ -9,7 +9,7 @@ import { quality } from '../core/Quality';
 import { audio } from '../systems/AudioManager';
 
 const LOADING_TIPS = [
-  '正在锻造战机与九大首领…',
+  '正在锻造战机与十五大首领…',
   '正在铺设荒漠、雨林与深空战场…',
   '正在校准小判定点与擦弹火花…',
   '正在为隐藏圣殿点亮金色光柱…',
@@ -97,8 +97,8 @@ export class PreloadScene extends Phaser.Scene {
       { label: 'CORE / PARTICLES & BULLETS', tip: LOADING_TIPS[2], run: () => generateBasics(this) },
       { label: 'HANGAR / PLAYER FIGHTER', tip: LOADING_TIPS[0], run: () => generateShips(this) },
       { label: 'FACTORY / ENEMY UNITS', tip: LOADING_TIPS[0], run: () => generateEnemies(this) },
-      { label: 'THREAT / 9 BOSSES', tip: LOADING_TIPS[0], run: () => generateBosses(this) },
-      { label: 'VANGUARDS / 9 MINI-BOSSES', tip: LOADING_TIPS[0], run: () => generateMiniBossArt(this) },
+      { label: 'THREAT / 15 BOSSES', tip: LOADING_TIPS[0], run: () => generateBosses(this) },
+      { label: 'VANGUARDS / 15 MINI-BOSSES', tip: LOADING_TIPS[0], run: () => generateMiniBossArt(this) },
       // Sobel luminance -> tangent-space normal maps for every core sprite.
       { label: 'RELIEF / NORMAL MAPS', tip: LOADING_TIPS[0], run: () => ensureCoreNormalMaps(this) },
       { label: 'ORBIT / TITLE SCENE', tip: LOADING_TIPS[1], run: () => ensureTitleTextures(this) },

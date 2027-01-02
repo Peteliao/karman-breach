@@ -2415,6 +2415,344 @@ function ensureBossDamageTextures(scene: Phaser.Scene): void {
     glowHex(c, 29, 29, 10, 0xff5a3c, 0.58, 'lighter');
     circle(c, 29, 29, 2, '#ffe4a8');
   });
+
+  /* ================================================================ */
+  /*  V3 NEW FINAL BOSSES — six bespoke silhouettes                  */
+  /* ================================================================ */
+
+  const bossSocket = (c: Ctx, x: number, y: number, hex: number): void => {
+    circle(c, x, y, 19, 'rgba(6,8,16,0.62)');
+    c.strokeStyle = col(hex, 0.75);
+    c.lineWidth = 2.2;
+    c.beginPath();
+    c.arc(x, y, 19, 0.25, 2.9);
+    c.stroke();
+    c.beginPath();
+    c.arc(x, y, 19, 3.4, 6.0);
+    c.stroke();
+    glowHex(c, x, y, 12, hex, 0.4, 'lighter');
+  };
+
+  /* 10. 绯红枫城 — 八臂鬼面 · 移动天守阁 (300x240, centre 150,120) */
+  tex(scene, 'boss_yakata', 300, 240, (c) => {
+    const cx = 150;
+    glowHex(c, cx, 120, 120, 0xff7a3c, 0.22, 'lighter');
+    // eight arm cannons ending exactly at the eight muzzle anchors
+    const arms: [number, number][] = [[32, 74], [16, 122], [42, 162], [80, 186], [220, 186], [258, 162], [284, 122], [268, 74]];
+    for (let i = 0; i < arms.length; i++) {
+      const [ax, ay] = arms[i];
+      const left = ax < cx;
+      const shoulderX = cx + (left ? -56 - (3 - (i % 4)) * 8 : 56 + (3 - (i % 4)) * 8);
+      const shoulderY = 108 + (i % 4) * 16;
+      line(c, shoulderX, shoulderY, ax, ay, 'rgba(30,10,10,0.95)', 13);
+      line(c, shoulderX, shoulderY, ax, ay, '#8a2a22', 8);
+      line(c, shoulderX, shoulderY, ax - (left ? -8 : 8), ay - (ay < 120 ? -6 : 6), 'rgba(255,170,100,0.5)', 2.4);
+      circle(c, ax, ay, 9, '#1c0a0c', col(0xffd24a, 0.9), 2.4);
+      glowHex(c, ax, ay, 12, 0xffc857, 0.8, 'lighter');
+    }
+    // tiered castle keep roof (三层天守)
+    for (let t = 0; t < 3; t++) {
+      const w = 96 - t * 24;
+      const y = 62 + t * 34;
+      poly(c, [cx - w, y + 16, cx - w * 0.62, y - 10, cx + w * 0.62, y - 10, cx + w, y + 16],
+        lgrad(c, cx - w, y - 10, cx + w, y + 16, [[0, '#3a4a5e'], [0.5, '#1e2836'], [1, '#0c1018']]), 'rgba(6,8,14,0.95)', 2);
+      line(c, cx - w + 10, y + 2, cx + w - 10, y + 2, 'rgba(255,196,120,0.55)', 2);
+      rr(c, cx - w * 0.72, y + 16, w * 1.44, 20, 4);
+      c.fillStyle = lgrad(c, cx - w, y + 16, cx + w, y + 36, [[0, '#d6b98a'], [0.5, '#9a6a48'], [1, '#4a2a1e']]);
+      c.fill();
+      c.strokeStyle = 'rgba(24,10,10,0.9)';
+      c.lineWidth = 1.8;
+      c.stroke();
+      glowHex(c, cx, y + 26, 9, 0xffc857, 0.65, 'lighter');
+    }
+    // vermilion lower hall
+    rr(c, cx - 70, 132, 140, 62, 10);
+    c.fillStyle = lgrad(c, cx - 70, 132, cx + 70, 194, [[0, '#c94636'], [0.5, '#8a2220'], [1, '#3a0c10']]);
+    c.fill();
+    c.strokeStyle = 'rgba(20,6,8,0.95)';
+    c.lineWidth = 2.6;
+    c.stroke();
+    for (let i = -2; i <= 2; i++) {
+      rr(c, cx + i * 24 - 6, 146, 12, 20, 3);
+      c.fillStyle = 'rgba(255,210,120,0.75)';
+      c.fill();
+    }
+    // oni mask face (鬼面) at core
+    ellipse(c, cx, 128, 46, 40, lgrad(c, cx - 46, 88, cx + 46, 168, [[0, '#f2e0c8'], [0.45, '#b07a5e'], [1, '#4a1e1e']]), 'rgba(18,6,8,0.95)', 3);
+    // horns
+    for (const sx of [-1, 1]) {
+      poly(c, [cx + sx * 24, 96, cx + sx * 38, 72, cx + sx * 12, 90], lgrad(c, cx, 72, cx + sx * 38, 96, [[0, '#fff2d8'], [1, '#8a5a3a']]), 'rgba(20,8,8,0.95)', 2);
+    }
+    // glowing eyes + fanged mouth
+    for (const sx of [-1, 1]) {
+      poly(c, [cx + sx * 12, 116, cx + sx * 34, 110, cx + sx * 30, 124, cx + sx * 14, 126], '#ffd24a', 'rgba(40,10,8,0.9)', 1.6);
+      glowHex(c, cx + sx * 22, 118, 12, 0xffc857, 0.8, 'lighter');
+    }
+    ellipse(c, cx, 146, 22, 10, 'rgba(20,4,6,0.95)', col(0xffd24a, 0.8), 2);
+    for (let i = -2; i <= 2; i++) {
+      poly(c, [cx + i * 8 - 3, 140, cx + i * 8 + 3, 140, cx + i * 8, 148], '#fff2d8');
+    }
+    glowHex(c, cx, 128, 30, 0xff7a3c, 0.5, 'lighter');
+    bossSocket(c, 44, 114, 0xffd24a);
+    bossSocket(c, 256, 114, 0xffd24a);
+    bossSocket(c, 64, 174, 0xffd24a);
+    bossSocket(c, 236, 174, 0xffd24a);
+  });
+
+  /* 11. 荧光深海 — 深渊利维坦 · 机械巨乌贼 (320x240, centre 160,120) */
+  tex(scene, 'boss_leviathan', 320, 240, (c) => {
+    const cx = 160;
+    glowHex(c, cx, 110, 126, 0x2fe8c8, 0.22, 'lighter');
+    // mantle (top) with vent at (160,62)
+    poly(c, [cx, 18, cx + 46, 44, cx + 54, 86, cx + 34, 112, cx, 120, cx - 34, 112, cx - 54, 86, cx - 46, 44],
+      lgrad(c, cx - 54, 18, cx + 54, 120, [[0, '#7fe0e8'], [0.4, '#2a6a88'], [1, '#0a1c32']]), 'rgba(4,10,20,0.95)', 3);
+    for (const sx of [-1, 1]) {
+      ellipse(c, cx + sx * 50, 78, 18, 30, lgrad(c, cx, 48, cx + sx * 70, 108, [[0, '#9ff0f0'], [0.5, '#2c7890'], [1, '#0a2038']]), 'rgba(4,10,20,0.95)', 2.2);
+      glowHex(c, cx + sx * 50, 78, 18, 0xff3898, 0.4, 'lighter');
+    }
+    // head + eyes at core (160,112)
+    ellipse(c, cx, 112, 40, 26, lgrad(c, cx - 40, 86, cx + 40, 138, [[0, '#bfeff0'], [0.5, '#3a8298'], [1, '#0e2a40']]), 'rgba(4,10,20,0.95)', 2.6);
+    for (const sx of [-1, 1]) {
+      ellipse(c, cx + sx * 26, 106, 9, 6, '#fff2c8', 'rgba(40,20,10,0.9)', 1.6);
+      glowHex(c, cx + sx * 26, 106, 12, 0xff6e2a, 0.85, 'lighter');
+      circle(c, cx + sx * 26, 106, 3, '#1a0a06');
+    }
+    glowHex(c, cx, 112, 22, 0x2fe8c8, 0.55, 'lighter');
+    // four main tentacles ending at the four part/muzzle anchors
+    const tips: [number, number][] = [[48, 154], [108, 192], [212, 192], [272, 154]];
+    for (let i = 0; i < tips.length; i++) {
+      const [tx, ty] = tips[i];
+      const left = tx < cx;
+      const sx0 = cx + (left ? -28 : 28) + (i === 0 || i === 3 ? (left ? -4 : 4) : 0);
+      const cxm = (sx0 + tx) / 2 + (left ? -22 : 22);
+      const cym = (130 + ty) / 2 + 26;
+      c.strokeStyle = 'rgba(4,10,20,0.95)';
+      c.lineWidth = 20;
+      c.lineCap = 'round';
+      c.beginPath(); c.moveTo(sx0, 130); c.quadraticCurveTo(cxm, cym, tx, ty); c.stroke();
+      c.strokeStyle = '#2a7088';
+      c.lineWidth = 13;
+      c.beginPath(); c.moveTo(sx0, 130); c.quadraticCurveTo(cxm, cym, tx, ty); c.stroke();
+      c.strokeStyle = 'rgba(120,240,240,0.5)';
+      c.lineWidth = 3;
+      c.beginPath(); c.moveTo(sx0, 132); c.quadraticCurveTo(cxm, cym - 4, tx, ty - 2); c.stroke();
+      for (let k = 1; k <= 3; k++) {
+        const u = k / 4;
+        const px = (1 - u) * (1 - u) * sx0 + 2 * (1 - u) * u * cxm + u * u * tx;
+        const py = (1 - u) * (1 - u) * 130 + 2 * (1 - u) * u * cym + u * u * ty;
+        glowHex(c, px, py, 8, 0x3dffb0, 0.55, 'lighter');
+      }
+      circle(c, tx, ty, 9, '#10324a', col(0x2fe8c8, 0.9), 2.2);
+    }
+    // top vent nozzle (muzzle 4)
+    rr(c, cx - 10, 38, 20, 28, 6);
+    c.fillStyle = '#10324a';
+    c.fill();
+    c.strokeStyle = col(0x2fe8c8, 0.8);
+    c.lineWidth = 2;
+    c.stroke();
+    glowHex(c, cx, 62, 11, 0xff3898, 0.75, 'lighter');
+  });
+
+  /* 12. 棱镜水晶矿洞 — 多面体棱镜母核 (280x240, centre 140,120) */
+  tex(scene, 'boss_prismcore', 280, 240, (c) => {
+    const cx = 140;
+    glowHex(c, cx, 120, 120, 0x9a7bff, 0.26, 'lighter');
+    glowHex(c, cx, 120, 70, 0x5fe8ff, 0.16, 'lighter');
+    // four crystal shield prongs ending at offsets (±94,0),(0,±78)
+    const prongs: [number, number][] = [[46, 120], [234, 120], [140, 42], [140, 198]];
+    for (let i = 0; i < prongs.length; i++) {
+      const [px, py] = prongs[i];
+      const dx = px - cx;
+      const dy = py - 120;
+      const len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len;
+      const uy = dy / len;
+      poly(c, [
+        cx + ux * 28 - uy * 20, 120 + uy * 28 + ux * 20,
+        px - ux * 4 - uy * 12, py - uy * 4 + ux * 12,
+        px + ux * 18, py + uy * 18,
+        px + ux * 4 + uy * 12, py + uy * 4 - ux * 12,
+        cx + ux * 28 + uy * 20, 120 + uy * 28 - ux * 20,
+      ], lgrad(c, cx, 120, px + ux * 18, py + uy * 18, [[0, '#eaf6ff'], [0.4, '#8fb0ff'], [0.75, '#5a3cc8'], [1, '#1a0e44']]), 'rgba(12,8,36,0.95)', 2.2);
+      line(c, cx + ux * 34, 120 + uy * 34, px, py, 'rgba(255,255,255,0.55)', 2);
+      glowHex(c, px, py, 16, i % 2 ? 0x4aff6e : 0xff2442, 0.75, 'lighter');
+      bossSocket(c, px, py, i % 2 ? 0x4aff6e : 0xff2442);
+    }
+    // outer rotating prism shield ring
+    c.save();
+    c.translate(cx, 120);
+    c.strokeStyle = 'rgba(180,220,255,0.6)';
+    c.lineWidth = 4;
+    c.beginPath();
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * TAU + 0.26;
+      const x = Math.cos(a) * 70;
+      const y = Math.sin(a) * 70;
+      if (k === 0) c.moveTo(x, y); else c.lineTo(x, y);
+    }
+    c.closePath();
+    c.stroke();
+    c.restore();
+    // inner polyhedral core
+    for (let k = 0; k < 3; k++) {
+      poly(c, [cx, 120 - 44 + k * 6, cx + 38 - k * 6, 120, cx, 120 + 44 - k * 6, cx - 38 + k * 6, 120],
+        lgrad(c, cx - 38, 76, cx + 38, 164, [[0, `rgba(255,255,255,${0.95 - k * 0.2})`], [0.5, `rgba(160,200,255,${0.8 - k * 0.15})`], [1, `rgba(74,60,190,${0.7 - k * 0.1})`]]),
+        `rgba(16,10,50,${0.8 - k * 0.1})`, 2);
+    }
+    line(c, cx, 76, cx, 164, 'rgba(20,12,60,0.55)', 1.8);
+    line(c, cx - 38, 120, cx + 38, 120, 'rgba(20,12,60,0.55)', 1.8);
+    glowHex(c, cx, 120, 30, 0xff2442, 0.6, 'lighter');
+    circle(c, cx, 120, 12, rgrad(c, cx, 120, 1, 12, [[0, '#ffffff'], [0.45, '#ff6a7a'], [1, '#5a0a1a']]));
+  });
+
+  /* 13. 异星生物机械巢穴 — 寄生母体 · 多节机械蠕虫 (320x220, centre 160,110) */
+  tex(scene, 'boss_parasite', 320, 220, (c) => {
+    const cx = 160;
+    glowHex(c, cx, 110, 120, 0x92ff47, 0.22, 'lighter');
+    // S-curved segmented body from left to right
+    const segs: [number, number, number][] = [[62, 94, 1], [94, 74, 0.9], [128, 88, 0.86], [160, 112, 0.92], [192, 132, 0.86], [226, 126, 0.9], [258, 94, 1]];
+    // cilia / claw limbs reaching the four turret sockets at (62,94),(124,156),(196,156),(258,94)
+    for (const [lx, ly] of [[62, 94], [124, 156], [196, 156], [258, 94]] as [number, number][]) {
+      line(c, lx, ly - 14, lx, ly, 'rgba(8,20,12,0.95)', 14);
+      line(c, lx, ly - 14, lx, ly, '#3c7a4a', 8);
+      glowHex(c, lx, ly, 14, 0x92ff47, 0.6, 'lighter');
+      bossSocket(c, lx, ly, 0x92ff47);
+    }
+    for (let i = 0; i < segs.length; i++) {
+      const [sx, sy, sc] = segs[i];
+      const r = 30 * sc;
+      circle(c, sx, sy, r + 4, 'rgba(6,14,10,0.95)');
+      circle(c, sx, sy, r, lgrad(c, sx - r, sy - r, sx + r, sy + r, [[0, '#a8e8a8'], [0.4, '#3e7a56'], [0.8, '#1a3a2e'], [1, '#08140f']]), 'rgba(6,14,10,0.9)', 2);
+      // chitin plate ribs
+      c.strokeStyle = 'rgba(8,22,14,0.65)';
+      c.lineWidth = 2;
+      c.beginPath();
+      c.arc(sx, sy, r - 7, Math.PI * 0.2, Math.PI * 0.9);
+      c.stroke();
+      if (i % 2 === 0) {
+        glowHex(c, sx, sy, r * 0.6, 0x45f7ff, 0.5, 'lighter');
+        circle(c, sx, sy, r * 0.3, rgrad(c, sx, sy, 1, r * 0.3, [[0, '#ffffff'], [0.5, '#6ff0ff'], [1, '#0a3a4a']]));
+      }
+    }
+    // head maw (right end) + tail stinger (left end)
+    ellipse(c, 276, 94, 20, 16, '#12261c', col(0x92ff47, 0.85), 2.4);
+    for (let k = -1; k <= 1; k++) poly(c, [272 + k * 8, 90, 278 + k * 8, 90, 275 + k * 8, 102], '#e8ffd8');
+    glowHex(c, 276, 94, 18, 0x92ff47, 0.7, 'lighter');
+    poly(c, [34, 112, 48, 96, 58, 108, 46, 120], lgrad(c, 34, 96, 58, 120, [[0, '#c8ffb0'], [1, '#1a4a2a']]), 'rgba(6,14,10,0.95)', 2);
+    // central parasite core at (160,112)
+    glowHex(c, cx, 112, 34, 0xff7ab0, 0.55, 'lighter');
+    circle(c, cx, 112, 16, rgrad(c, cx, 112, 1, 16, [[0, '#fff4e8'], [0.4, '#ff8ac0'], [0.8, '#8a1a5a'], [1, '#2a0618']]), 'rgba(10,4,10,0.95)', 2);
+    circle(c, cx - 5, 106, 3.5, 'rgba(255,255,255,0.85)');
+  });
+
+  /* 14. 戴森环 · 黑洞事件视界 — 奇点收割者 (300x240, centre 150,120) */
+  tex(scene, 'boss_reaper', 300, 240, (c) => {
+    const cx = 150;
+    glowHex(c, cx, 120, 122, 0xffa040, 0.22, 'lighter');
+    glowHex(c, cx, 120, 80, 0x4ff3ff, 0.2, 'lighter');
+    // accretion halo behind
+    c.save();
+    c.translate(cx, 120);
+    c.rotate(-0.22);
+    for (let i = 0; i < 3; i++) {
+      c.strokeStyle = `rgba(255,${190 - i * 26},${96 + i * 26},${0.55 - i * 0.12})`;
+      c.lineWidth = 7 - i * 1.6;
+      c.beginPath();
+      c.ellipse(0, 0, 118 - i * 14, 34 - i * 5, 0, 0, TAU);
+      c.stroke();
+    }
+    c.restore();
+    // scythe-like outer wings ending at part sockets (50,112),(250,112),(86,174),(214,174)
+    for (const sx of [-1, 1] as [-1 | 1, -1 | 1]) {
+      poly(c, [cx + sx * 34, 78, cx + sx * 92, 62, cx + sx * 108, 112, cx + sx * 94, 126, cx + sx * 60, 100],
+        lgrad(c, cx + sx * 34, 62, cx + sx * 108, 126, [[0, '#c8ecff'], [0.45, '#3a5a9a'], [1, '#0c1630']]), 'rgba(4,8,20,0.95)', 2.4);
+      line(c, cx + sx * 44, 84, cx + sx * 96, 92, 'rgba(109,255,92,0.7)', 2.4);
+      poly(c, [cx + sx * 18, 132, cx + sx * 64, 156, cx + sx * 64, 176, cx + sx * 24, 152],
+        lgrad(c, cx + sx * 18, 132, cx + sx * 64, 176, [[0, '#a8d8f8'], [0.5, '#2e4a86'], [1, '#0a1228']]), 'rgba(4,8,20,0.95)', 2.2);
+    }
+    // dark singularity core + bright event ring at core (150,130)
+    circle(c, cx, 128, 46, lgrad(c, cx - 46, 82, cx + 46, 174, [[0, '#2a3a6a'], [0.5, '#121a3a'], [1, '#05060f']]), 'rgba(4,6,16,0.95)', 3);
+    c.strokeStyle = '#ffd28a';
+    c.lineWidth = 4;
+    c.beginPath();
+    c.arc(cx, 128, 38, 0.4, Math.PI * 1.5);
+    c.stroke();
+    glowHex(c, cx, 130, 34, 0xffa040, 0.7, 'lighter');
+    circle(c, cx, 130, 16, '#03040c', col(0x6dff5c, 0.95), 3);
+    glowHex(c, cx, 130, 20, 0x6dff5c, 0.5, 'lighter');
+    // crown blades
+    for (const a of [-1.9, -1.57, -1.24]) {
+      const bx = cx + Math.cos(a) * 42;
+      const by = 128 + Math.sin(a) * 42;
+      line(c, bx, by, cx + Math.cos(a) * 66, 128 + Math.sin(a) * 66, 'rgba(200,240,255,0.8)', 3);
+      glowHex(c, cx + Math.cos(a) * 66, 128 + Math.sin(a) * 66, 8, 0x4ff3ff, 0.8, 'lighter');
+    }
+    bossSocket(c, 50, 112, 0x4ff3ff);
+    bossSocket(c, 250, 112, 0x4ff3ff);
+    bossSocket(c, 86, 174, 0x6dff5c);
+    bossSocket(c, 214, 174, 0x6dff5c);
+  });
+
+  /* 15. AI 导演矩阵空间 — 具象化 AI 导演核心 THE DIRECTOR (300x240, centre 150,120) */
+  tex(scene, 'boss_director', 300, 240, (c) => {
+    const cx = 150;
+    glowHex(c, cx, 120, 126, 0xff3bd4, 0.24, 'lighter');
+    glowHex(c, cx, 120, 78, 0xffd24a, 0.18, 'lighter');
+    // orbiting wireframe data rings
+    c.save();
+    c.translate(cx, 120);
+    c.strokeStyle = 'rgba(255,59,212,0.75)';
+    c.lineWidth = 3;
+    c.beginPath(); c.ellipse(0, 0, 112, 36, 0.24, 0, TAU); c.stroke();
+    c.strokeStyle = 'rgba(95,232,255,0.6)';
+    c.lineWidth = 2;
+    c.beginPath(); c.ellipse(0, 0, 88, 64, -0.5, 0, TAU); c.stroke();
+    c.strokeStyle = 'rgba(255,210,74,0.55)';
+    c.setLineDash([12, 9]);
+    c.beginPath(); c.ellipse(0, 0, 120, 48, -0.12, 0, TAU); c.stroke();
+    c.setLineDash([]);
+    c.restore();
+    // four "director console" pylons ending at part sockets (44,110),(256,110),(64,170),(236,170)
+    for (const [px, py] of [[44, 110], [256, 110], [64, 170], [236, 170]] as [number, number][]) {
+      const left = px < cx;
+      poly(c, [cx + (left ? -46 : 46), 114, px, py - 14, px + (left ? -10 : 10), py + 12, cx + (left ? -30 : 30), 138],
+        lgrad(c, cx, 114, px, py + 12, [[0, '#e8dcff'], [0.4, '#6a48b8'], [0.8, '#2a1450'], [1, '#0e0620']]), 'rgba(8,4,20,0.95)', 2.2);
+      glowHex(c, px, py, 14, left ? 0x5fe8ff : 0xff3bd4, 0.75, 'lighter');
+      bossSocket(c, px, py, 0xffd24a);
+    }
+    // faceted obsidian "monitor head"
+    poly(c, [cx, 34, cx + 62, 70, cx + 70, 128, cx + 44, 176, cx, 194, cx - 44, 176, cx - 70, 128, cx - 62, 70],
+      lgrad(c, cx - 70, 34, cx + 70, 194, [[0, '#8a7ae0'], [0.3, '#3a2478'], [0.65, '#1c0e42'], [1, '#08041a']]), 'rgba(6,2,18,0.96)', 3);
+    // glowing visor band = the Director's "eye"
+    rr(c, cx - 46, 96, 92, 30, 12);
+    c.fillStyle = lgrad(c, cx - 46, 96, cx + 46, 126, [[0, '#ff3bd4'], [0.5, '#ffd24a'], [1, '#ff3bd4']]);
+    c.fill();
+    c.strokeStyle = 'rgba(10,4,24,0.95)';
+    c.lineWidth = 2.6;
+    c.stroke();
+    for (let i = -3; i <= 3; i++) {
+      c.fillStyle = 'rgba(10,4,24,0.72)';
+      c.fillRect(cx + i * 12 - 2, 100, 4, 22);
+    }
+    glowHex(c, cx, 110, 34, 0xffd24a, 0.7, 'lighter');
+    // pixel data-matrix glyphs on chin
+    for (let r = 0; r < 3; r++) {
+      for (let k = -3; k <= 3; k++) {
+        if ((r * 5 + k * 3 + 20) % 4 === 0) continue;
+        c.fillStyle = (r + k) % 2 === 0 ? 'rgba(255,59,212,0.85)' : 'rgba(95,232,255,0.8)';
+        c.fillRect(cx + k * 11 - 3, 138 + r * 10, 6, 6);
+      }
+    }
+    // antenna crown
+    for (const dx of [-26, 0, 26]) {
+      line(c, cx + dx, 40 + Math.abs(dx) * 0.3, cx + dx * 1.3, 16, 'rgba(255,210,74,0.85)', 3);
+      glowHex(c, cx + dx * 1.3, 16, 9, 0xffd24a, 0.85, 'lighter');
+      circle(c, cx + dx * 1.3, 16, 3, '#fff6d8');
+    }
+    // central core eye at (150,124)
+    circle(c, cx, 124, 11, rgrad(c, cx, 124, 1, 11, [[0, '#ffffff'], [0.45, '#ffd24a'], [1, '#a0206a']]), 'rgba(10,4,24,0.95)', 2);
+  });
 }
 
 /** Small helper used inside the Ironclad drawing. */

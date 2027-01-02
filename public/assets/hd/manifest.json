@@ -59,6 +59,42 @@
         "url": "terrain/stageEX_sky_near.webp",
         "normalMap": "terrain/stageEX_sky_near_n.webp"
       }
+    },
+    "stage_autumn": {
+      "sAUT_near": {
+        "url": "terrain/stage_autumn.webp",
+        "normalMap": "terrain/stage_autumn_n.webp"
+      }
+    },
+    "stage_abyss": {
+      "sABY_near": {
+        "url": "terrain/stage_abyss.webp",
+        "normalMap": "terrain/stage_abyss_n.webp"
+      }
+    },
+    "stage_crystal": {
+      "sCRY_near": {
+        "url": "terrain/stage_crystal.webp",
+        "normalMap": "terrain/stage_crystal_n.webp"
+      }
+    },
+    "stage_biomech": {
+      "sBIO_near": {
+        "url": "terrain/stage_biomech.webp",
+        "normalMap": "terrain/stage_biomech_n.webp"
+      }
+    },
+    "stage_horizon": {
+      "sHOR_near": {
+        "url": "terrain/stage_horizon.webp",
+        "normalMap": "terrain/stage_horizon_n.webp"
+      }
+    },
+    "stage_matrix": {
+      "sMTX_near": {
+        "url": "terrain/stage_matrix.webp",
+        "normalMap": "terrain/stage_matrix_n.webp"
+      }
     }
   },
   "particles": {},

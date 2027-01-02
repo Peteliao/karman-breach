@@ -38,6 +38,12 @@ export const MINI_BOSS_HULL_KEYS = [
   'mb_cyberinterceptor',
   'mb_triwarp',
   'mb_goldwarden',
+  'mb_lanternfort',
+  'mb_torpedofort',
+  'mb_mirrortower',
+  'mb_sporehive',
+  'mb_ringguard',
+  'mb_mirrorghost',
 ] as const;
 
 export const MINI_BOSS_TURRET_KEYS = [
@@ -50,6 +56,12 @@ export const MINI_BOSS_TURRET_KEYS = [
   'mbt_cyberinterceptor',
   'mbt_triwarp',
   'mbt_goldwarden',
+  'mbt_lanternfort',
+  'mbt_torpedofort',
+  'mbt_mirrortower',
+  'mbt_sporehive',
+  'mbt_ringguard',
+  'mbt_mirrorghost',
 ] as const;
 
 /* ------------------------------------------------------------------ */
@@ -615,6 +627,225 @@ function drawGoldWarden(c: Ctx): void {
   exhaust(c, cx, 128, 6, 0xffd76a);
 }
 
+
+/* ------------------------------------------------------------------ */
+/*  10. 绯红枫城 — 朱红浮空灯笼炮塔 (Vermilion Lantern Turret Fort)      */
+/* ------------------------------------------------------------------ */
+
+function drawLanternFort(c: Ctx): void {
+  const cx = 90;
+  glowHex(c, cx, 78, 74, 0xff8a3c, 0.32, 'lighter');
+  for (const tx of [40, 66, 114, 140]) {
+    line(c, tx, 116, tx + Math.sin(tx) * 4, 136, 'rgba(255,196,110,0.7)', 2.4);
+    circle(c, tx + Math.sin(tx) * 4, 136, 3, '#ffd76a');
+  }
+  rr(c, cx - 46, 26, 92, 14, 6);
+  c.fillStyle = lgrad(c, cx - 46, 26, cx + 46, 40, [[0, '#ffe9a8'], [0.5, '#d99a34'], [1, '#7a4a12']]);
+  c.fill();
+  seam(c, 'rgba(50,24,10,0.85)', 1.5);
+  rr(c, cx - 38, 104, 76, 12, 5);
+  c.fillStyle = lgrad(c, cx - 38, 104, cx + 38, 116, [[0, '#e8c070'], [0.5, '#b5762a'], [1, '#5c3410']]);
+  c.fill();
+  seam(c, 'rgba(50,24,10,0.85)', 1.5);
+  ellipse(c, cx, 74, 56, 36, lgrad(c, cx - 56, 40, cx + 56, 108, [[0, '#ff9a5a'], [0.45, '#d9362e'], [1, '#6e120e']]), 'rgba(48,10,8,0.9)', 1.8);
+  for (let i = -3; i <= 3; i++) {
+    c.strokeStyle = 'rgba(70,16,10,0.45)';
+    c.lineWidth = 1.4;
+    c.beginPath();
+    c.ellipse(cx + i * 14, 74, 9, 34, 0, 0, TAU);
+    c.stroke();
+  }
+  glowHex(c, cx, 74, 40, 0xffc857, 0.5, 'lighter');
+  circle(c, cx, 74, 12, 'rgba(255,236,170,0.92)', 'rgba(120,40,10,0.6)', 1.4);
+  line(c, cx - 5, 68, cx + 5, 80, 'rgba(150,40,10,0.8)', 2.2);
+  line(c, cx + 5, 68, cx - 5, 80, 'rgba(150,40,10,0.8)', 2.2);
+  for (const sx of [-1, 1]) {
+    poly(c, [cx + sx * 54, 56, cx + sx * 74, 44, cx + sx * 66, 74, cx + sx * 74, 100, cx + sx * 54, 92],
+      lgrad(c, cx + sx * 54, 44, cx + sx * 74, 100, [[0, '#ffd27a'], [0.5, '#e0642a'], [1, '#5c1a10']]), 'rgba(48,12,8,0.85)', 1.4);
+  }
+  turretSocket(c, 38, 85, 0xffc857);
+  turretSocket(c, 142, 85, 0xffc857);
+  energyCore(c, cx, 74, 9, 0xffd24a, 0xfff2c8);
+  exhaust(c, cx, 124, 7, 0xff7a2a);
+}
+
+/* 11. 荧光深海 — 双壳深潜鱼雷堡 */
+function drawTorpedoFort(c: Ctx): void {
+  const cx = 90;
+  glowHex(c, cx, 78, 74, 0x2fe8c8, 0.26, 'lighter');
+  for (let i = 0; i < 3; i++) {
+    c.strokeStyle = `rgba(61,255,176,${0.26 - i * 0.06})`;
+    c.lineWidth = 2;
+    c.beginPath();
+    c.ellipse(cx, 78, 62 + i * 10, 30 + i * 6, 0, Math.PI * 1.05, Math.PI * 1.95);
+    c.stroke();
+  }
+  for (const sx of [-1, 1]) {
+    c.save();
+    c.translate(cx, 0);
+    c.scale(sx, 1);
+    ellipse(c, 42, 80, 34, 44, lgrad(c, 10, 40, 74, 120, [[0, '#8fd8d0'], [0.45, '#2c6a78'], [1, '#0c2434']]), 'rgba(6,18,26,0.9)', 1.8);
+    for (let i = 0; i < 4; i++) circle(c, 26 + i * 9, 52 + (i % 2) * 4, 2, '#bfeef0', 'rgba(8,22,30,0.8)', 1);
+    rr(c, 34, 98, 16, 22, 5);
+    c.fillStyle = lgrad(c, 34, 98, 50, 120, [[0, '#9fe8f0'], [1, '#144050']]);
+    c.fill();
+    seam(c, 'rgba(6,18,26,0.9)', 1.4);
+    glowHex(c, 42, 122, 8, 0xff6e2a, 0.8, 'lighter');
+    for (let i = 0; i < 3; i++) {
+      circle(c, 30 + i * 14, 80, 3.6, 'rgba(120,240,255,0.85)', 'rgba(8,20,28,0.9)', 1.2);
+      glowHex(c, 30 + i * 14, 80, 7, 0x4ff3ff, 0.5, 'lighter');
+    }
+    c.restore();
+  }
+  rr(c, cx - 26, 44, 52, 26, 9);
+  c.fillStyle = lgrad(c, cx - 26, 44, cx + 26, 70, [[0, '#a8d8d8'], [0.5, '#3c7888'], [1, '#102a3a']]);
+  c.fill();
+  seam(c, 'rgba(6,18,26,0.9)', 1.6);
+  for (let i = 0; i < 3; i++) circle(c, cx - 14 + i * 14, 57, 4, '#0a1a26', 'rgba(61,255,176,0.85)', 1.4);
+  glowHex(c, cx, 57, 16, 0xff3898, 0.45, 'lighter');
+  turretSocket(c, 38, 85, 0x2fe8c8);
+  turretSocket(c, 142, 85, 0x2fe8c8);
+  energyCore(c, cx, 74, 8, 0x2fe8c8, 0xc8fff4);
+  exhaust(c, cx, 128, 7, 0x2fe8c8);
+}
+
+/* 12. 棱镜水晶矿洞 — 双面镜晶塔 */
+function drawMirrorTower(c: Ctx): void {
+  const cx = 90;
+  glowHex(c, cx, 78, 74, 0x9a7bff, 0.3, 'lighter');
+  glowHex(c, cx, 78, 46, 0x5fe8ff, 0.2, 'lighter');
+  for (const sx of [-1, 1]) {
+    c.save();
+    c.translate(cx, 0);
+    c.scale(sx, 1);
+    poly(c, [20, 44, 66, 28, 72, 78, 54, 116, 26, 104, 14, 74],
+      lgrad(c, 14, 28, 72, 116, [[0, '#e8f4ff'], [0.35, '#8fb8ff'], [0.7, '#5a48c8'], [1, '#1a1040']]),
+      'rgba(14,10,40,0.9)', 1.7);
+    line(c, 24, 48, 60, 36, 'rgba(255,255,255,0.8)', 1.8);
+    line(c, 22, 76, 66, 84, 'rgba(180,230,255,0.6)', 1.5);
+    line(c, 60, 36, 66, 80, 'rgba(40,24,110,0.55)', 1.4);
+    poly(c, [24, 50, 52, 42, 40, 78], 'rgba(255,255,255,0.16)');
+    glowHex(c, 36, 70, 14, 0x5fe8ff, 0.4, 'lighter');
+    c.restore();
+  }
+  poly(c, [cx, 16, cx + 18, 36, cx, 52, cx - 18, 36],
+    lgrad(c, cx - 18, 16, cx + 18, 52, [[0, '#ffffff'], [0.5, '#a8d8ff'], [1, '#4a3ac0']]), 'rgba(14,10,40,0.9)', 1.5);
+  rr(c, cx - 34, 104, 68, 18, 7);
+  c.fillStyle = lgrad(c, cx - 34, 104, cx + 34, 122, [[0, '#8a7ad8'], [0.5, '#3a2c84'], [1, '#140c3a']]);
+  c.fill();
+  seam(c, 'rgba(10,8,32,0.9)', 1.5);
+  turretSocket(c, 38, 85, 0x9a7bff);
+  turretSocket(c, 142, 85, 0x9a7bff);
+  energyCore(c, cx, 74, 8, 0x4aff6e, 0xd8ffdf);
+  exhaust(c, cx, 132, 7, 0x7f6aff);
+}
+
+/* 13. 异星巢穴 — 甲壳孢子孵化囊 */
+function drawSporeHive(c: Ctx): void {
+  const cx = 90;
+  glowHex(c, cx, 80, 74, 0x7dff6a, 0.26, 'lighter');
+  for (const sx of [-1, 1]) {
+    c.save();
+    c.translate(cx, 0);
+    c.scale(sx, 1);
+    poly(c, [30, 92, 62, 80, 78, 100, 66, 128, 56, 104, 40, 108], lgrad(c, 30, 80, 78, 128, [[0, '#3f6a52'], [0.5, '#1f3a30'], [1, '#0a1814']]), 'rgba(4,12,10,0.9)', 1.6);
+    line(c, 46, 92, 64, 112, 'rgba(140,255,180,0.45)', 1.8);
+    c.restore();
+  }
+  ellipse(c, cx, 74, 62, 46, lgrad(c, cx - 62, 28, cx + 62, 120, [[0, '#9fe0b8'], [0.4, '#3a7a62'], [0.8, '#183a30'], [1, '#081612']]), 'rgba(4,14,12,0.92)', 1.9);
+  for (let i = -2; i <= 2; i++) {
+    c.strokeStyle = 'rgba(6,22,18,0.65)';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.arc(cx, 92, 52 - Math.abs(i) * 8, Math.PI * 1.12 + i * 0.16, Math.PI * 1.88 + i * 0.16);
+    c.stroke();
+  }
+  for (const [sx, sy, r] of [[72, 62, 9], [108, 62, 9], [90, 48, 10], [80, 86, 7], [100, 86, 7]] as [number, number, number][]) {
+    glowHex(c, sx, sy, r * 2, 0x9dff6a, 0.5, 'lighter');
+    circle(c, sx, sy, r, rgrad(c, sx, sy, 1, r, [[0, '#f4ffe0'], [0.45, '#9dff6a'], [1, '#1e5a2a']]), 'rgba(6,24,12,0.8)', 1.2);
+    circle(c, sx - r * 0.3, sy - r * 0.3, r * 0.22, 'rgba(255,255,255,0.85)');
+  }
+  ellipse(c, cx, 108, 16, 8, 'rgba(8,20,14,0.95)', 'rgba(146,255,71,0.7)', 1.6);
+  glowHex(c, cx, 108, 10, 0x92ff47, 0.6, 'lighter');
+  turretSocket(c, 38, 85, 0x92ff47);
+  turretSocket(c, 142, 85, 0x92ff47);
+  energyCore(c, cx, 72, 8, 0x92ff47, 0xe8ffd0);
+  exhaust(c, cx, 130, 7, 0x45c8a0);
+}
+
+/* 14. 戴森环 — 引力棱环守卫 */
+function drawRingGuard(c: Ctx): void {
+  const cx = 90;
+  glowHex(c, cx, 76, 72, 0x4ff3ff, 0.26, 'lighter');
+  c.save();
+  c.strokeStyle = '#8fe8ff';
+  c.lineWidth = 7;
+  c.shadowColor = '#4ff3ff';
+  c.shadowBlur = 10;
+  c.beginPath();
+  c.ellipse(cx, 78, 68, 26, 0.12, 0, TAU);
+  c.stroke();
+  c.strokeStyle = 'rgba(109,255,92,0.8)';
+  c.lineWidth = 2.4;
+  c.setLineDash([10, 8]);
+  c.beginPath();
+  c.ellipse(cx, 78, 76, 32, 0.12, 0, TAU);
+  c.stroke();
+  c.setLineDash([]);
+  c.restore();
+  circle(c, cx, 76, 22, '#040812', 'rgba(79,243,255,0.85)', 2.2);
+  ellipse(c, cx, 76, 34, 9, rgrad(c, cx, 76, 1, 34, [[0, 'rgba(255,210,120,0.9)'], [0.5, 'rgba(255,140,60,0.7)'], [1, 'rgba(255,90,40,0)']]));
+  glowHex(c, cx, 76, 26, 0xffa040, 0.5, 'lighter');
+  for (const sx of [-1, 1]) {
+    poly(c, [cx + sx * 22, 60, cx + sx * 58, 42, cx + sx * 66, 76, cx + sx * 58, 110, cx + sx * 22, 92],
+      lgrad(c, cx + sx * 22, 42, cx + sx * 66, 110, [[0, '#bfe8ff'], [0.45, '#3a6aa8'], [1, '#0e2040']]), 'rgba(8,16,32,0.9)', 1.5);
+    line(c, cx + sx * 28, 72, cx + sx * 58, 72, 'rgba(109,255,92,0.7)', 1.8);
+  }
+  turretSocket(c, 38, 85, 0x4ff3ff);
+  turretSocket(c, 142, 85, 0x4ff3ff);
+  energyCore(c, cx, 76, 9, 0x4ff3ff, 0xd8fbff);
+  exhaust(c, cx, 124, 7, 0x6dff5c);
+}
+
+/* 15. AI 导演矩阵 — 镜像幽灵战机 */
+function drawMirrorGhost(c: Ctx): void {
+  const cx = 90;
+  glowHex(c, cx, 76, 70, 0xff3bd4, 0.24, 'lighter');
+  glowHex(c, cx, 76, 44, 0xffd24a, 0.14, 'lighter');
+  c.save();
+  for (let y = 30; y < 132; y += 7) {
+    c.fillStyle = 'rgba(255,90,230,0.07)';
+    c.fillRect(18, y, 144, 2);
+  }
+  c.restore();
+  for (const sx of [-1, 1]) {
+    c.save();
+    c.translate(cx, 0);
+    c.scale(sx, 1);
+    poly(c, [16, 92, 74, 46, 82, 66, 44, 86, 34, 110],
+      lgrad(c, 16, 46, 82, 110, [[0, '#ffb8f0'], [0.4, '#7a2a9a'], [0.8, '#2a0c4e'], [1, '#10041e']]),
+      'rgba(12,4,24,0.9)', 1.6);
+    line(c, 24, 88, 68, 54, 'rgba(255,210,74,0.85)', 2);
+    line(c, 34, 92, 64, 66, 'rgba(95,232,255,0.75)', 1.6);
+    glowHex(c, 74, 48, 6, 0xffd24a, 0.8, 'lighter');
+    c.restore();
+  }
+  poly(c, [cx, 22, cx + 18, 52, cx + 24, 88, cx + 14, 118, cx, 132, cx - 14, 118, cx - 24, 88, cx - 18, 52],
+    lgrad(c, cx - 24, 22, cx + 24, 132, [[0, '#f2e6ff'], [0.35, '#9a5ae0'], [0.7, '#3a1a72'], [1, '#12062a']]),
+    'rgba(10,4,24,0.92)', 1.8);
+  poly(c, [cx, 36, cx + 9, 56, cx, 70, cx - 9, 56],
+    lgrad(c, cx - 9, 36, cx + 9, 70, [[0, '#ffffff'], [0.45, '#ff6ae0'], [1, '#3a0a6a']]), 'rgba(10,4,24,0.9)', 1.3);
+  glowHex(c, cx, 54, 12, 0xff3bd4, 0.6, 'lighter');
+  for (let i = 0; i < 3; i++) {
+    c.fillStyle = i % 2 ? 'rgba(95,232,255,0.5)' : 'rgba(255,59,212,0.5)';
+    c.fillRect(cx - 20 + i * 13, 86 + i * 8, 22, 3);
+  }
+  turretSocket(c, 38, 85, 0xff3bd4);
+  turretSocket(c, 142, 85, 0xff3bd4);
+  energyCore(c, cx, 78, 8, 0xffd24a, 0xfff0b8);
+  exhaust(c, cx, 134, 7, 0xff3bd4);
+}
+
 /* ------------------------------------------------------------------ */
 /*  Destructible turret pods (46x46, muzzle tip at (23, 37))           */
 /* ------------------------------------------------------------------ */
@@ -635,6 +866,12 @@ const TURRET_STYLES: Record<string, TurretStyle> = {
   mbt_cyberinterceptor: { body: ['#b0a8e8', '#4a3f8e', '#171233'], barrel: ['#8a80cc', '#221a4a'], accent: 0x5ff0ff },
   mbt_triwarp: { body: ['#9c8cff', '#3f347e', '#100c28'], barrel: ['#7c72cc', '#181238'], accent: 0x5cff9d },
   mbt_goldwarden: { body: ['#ffe9a8', '#d69a3a', '#7a4a14'], barrel: ['#f2cf7e', '#8a5f1e'], accent: 0xffd76a },
+  mbt_lanternfort: { body: ['#ffb07a', '#c9362e', '#5c120e'], barrel: ['#ffd27a', '#7a3a10'], accent: 0xffd24a },
+  mbt_torpedofort: { body: ['#8fd8d0', '#2c6a78', '#0c2434'], barrel: ['#6fc0c8', '#103442'], accent: 0x2fe8c8 },
+  mbt_mirrortower: { body: ['#e0f0ff', '#6a78d8', '#1a1040'], barrel: ['#b8d8ff', '#2a2070'], accent: 0x9a7bff },
+  mbt_sporehive: { body: ['#9fe0b8', '#2f6a52', '#0a1c16'], barrel: ['#7fcaa0', '#143a2c'], accent: 0x92ff47 },
+  mbt_ringguard: { body: ['#bfe8ff', '#3a6aa8', '#0e2040'], barrel: ['#9fd8f0', '#16345a'], accent: 0x4ff3ff },
+  mbt_mirrorghost: { body: ['#f2e6ff', '#7a3ac0', '#1a0838'], barrel: ['#d8b8ff', '#2a0c52'], accent: 0xff3bd4 },
 };
 
 function drawTurret(key: string): (c: Ctx) => void {
@@ -752,6 +989,12 @@ const HULL_DRAWERS: Record<string, (c: Ctx) => void> = {
   mb_cyberinterceptor: drawCyberInterceptor,
   mb_triwarp: drawTriWarp,
   mb_goldwarden: drawGoldWarden,
+  mb_lanternfort: drawLanternFort,
+  mb_torpedofort: drawTorpedoFort,
+  mb_mirrortower: drawMirrorTower,
+  mb_sporehive: drawSporeHive,
+  mb_ringguard: drawRingGuard,
+  mb_mirrorghost: drawMirrorGhost,
 };
 
 /** Generates every Mini-Boss hull + turret + new weapon bullet texture. */

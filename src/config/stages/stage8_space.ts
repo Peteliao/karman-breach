@@ -7,7 +7,7 @@ export const stage8Space: StageConfig = {
     id: 'stage8_space',
     name: '近地轨道 & 深空母舰',
     subtitle: 'ORBIT & OMEGA CORE',
-    stageNumber: '08',
+    stageNumber: '12',
     bgmKey: 'stage8',
     baseScrollSpeed: 165,
     enemyBulletPalette: { normal: '#5cff9d', heavy: '#ff3bd4', outlineDark: false },

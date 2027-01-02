@@ -31,3 +31,5 @@ qa/
 # HD asset staging (raw maintainer sources stay in the asset folder)
 public/assets/hd/_raw/
 public/assets/hd/_probe/
+# Staging sources for the 6 new stage maps (regenerate with `npm run prep:newmaps`)
+raw_maps/

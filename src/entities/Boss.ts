@@ -30,7 +30,7 @@ interface HullDecal {
   pulse: boolean;
 }
 
-type StreamKind = 'spiral' | 'twin' | 'cross' | 'lance' | 'sine';
+type StreamKind = 'spiral' | 'twin' | 'cross' | 'lance' | 'sine' | 'vortex';
 
 interface AttackStream {
   kind: StreamKind;
@@ -78,6 +78,8 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
   private aimDeg = 90;
   /** Flagship-tier internal Glow filter on the core hull (created lazily). */
   private coreGlow: Phaser.Filters.Glow | null = null;
+  /** 晶盾守护截止时间（prismShield 减伤）。 */
+  private guardUntil = 0;
 
   constructor(scene: GameScene) {
     super(scene, GAME_WIDTH / 2, -160, 'boss_scorpion');
@@ -121,6 +123,7 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     this.enterY = 208;
     this.lastFlashTime = 0;
     this.aimDeg = 90;
+    this.guardUntil = 0;
 
     const baseTint = this.scene.stageCfg?.theme.enemyTint ?? 0xffffff;
     this.themeTint = baseTint;
@@ -373,7 +376,8 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
 
   damageCore(amount: number): number {
     if (this.state !== 'active') return 0;
-    const reduced = this.partAliveCount() > 0 ? 0.45 : 1;
+    let reduced = this.partAliveCount() > 0 ? 0.45 : 1;
+    if (this.scene.time.now < this.guardUntil) reduced *= 0.35;
     const applied = amount * reduced;
     this.hp -= applied;
     this.flashHit(this);
@@ -466,6 +470,9 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
         text: `BOSS 进入新阶段：${ph.name}`,
         color: '#ffd76a',
       });
+      if (this.config?.gimmick === 'matrix') {
+        (this.scene as unknown as { directorTaunt?: (n: number) => void }).directorTaunt?.(this.phaseIndex);
+      }
     }
   }
 
@@ -845,6 +852,155 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
         });
         break;
       }
+      /* ---------------- V3 新 6 关专属 Boss 攻击 ---------------- */
+      case 'fanArc': {
+        // 折扇弧弹：自核心展开三连折扇弧线
+        for (let k = 0; k < 3; k++) {
+          this.addTimer(k * 170, () => {
+            if (gameOver()) return;
+            const c = this.corePos();
+            s.enemyArc(c.x, c.y, 58 + k * 8, 122 - k * 8, 7 + k, 172 + k * 12);
+          });
+        }
+        break;
+      }
+      case 'petalBlades': {
+        // 花瓣旋刃：成对回旋飞刃自八臂炮口交叉旋出
+        for (let k = 0; k < 3; k++) {
+          this.addTimer(k * 210, () => {
+            if (gameOver()) return;
+            const m = this.muzzlePos(k * 2);
+            const ang = (Math.atan2(s.player.y - m.y, s.player.x - m.x) * 180) / Math.PI;
+            s.enemyBlade(m.x, m.y, ang - 26, 192, accent);
+            s.enemyBlade(m.x, m.y, ang + 26, 192, accent);
+          });
+        }
+        break;
+      }
+      case 'tentacleBarrage': {
+        // 多触手扇形齐射：四条触手炮口依次开火
+        for (let k = 0; k < 4; k++) {
+          this.addTimer(k * 130, () => {
+            if (gameOver()) return;
+            const m = this.muzzlePos(k);
+            s.enemyAimedFan(m.x, m.y, 3, 22, 205 + k * 8);
+          });
+        }
+        break;
+      }
+      case 'inkVeil': {
+        // 墨雾视野遮挡 + 缺口环
+        s.gimmicks?.triggerInkVeil(2400);
+        const c = this.corePos();
+        s.enemyRing(c.x, c.y, 14, 156, 0, false, this.aimAngleDeg(), 76);
+        break;
+      }
+      case 'refractBeams': {
+        // 棱镜折射光束阵：两束扫射激光分别锚定左右炮口
+        for (const k of [0, 2]) {
+          const st = this.muzzlePos(k);
+          s.spawnEnemyBeam(st.x, st.y, st.x, GAME_HEIGHT, 820, 1900, 14, accent, {
+            sourceGetter: () => {
+              const q = this.muzzlePos(k);
+              return { x: q.x, y: q.y };
+            },
+            sweep: { baseDeg: 90, ampDeg: 30, speedDegPerSec: 46 * art.laserSweepMult, len: GAME_HEIGHT },
+          });
+        }
+        break;
+      }
+      case 'prismShield': {
+        // 旋转晶盾：短时高额减伤 + 缺口环
+        this.guardUntil = s.time.now + 3600;
+        s.fx.pulseRing(this.x, this.y, accent, 0.3, 3.0, 620, 0.9);
+        s.events.emit(EVENTS.TOAST, { text: '棱镜母核展开晶盾 · 4 秒内减伤 65%！', color: '#4aff6e' });
+        const c = this.corePos();
+        s.enemyRing(c.x, c.y, 16, 170, 0, false, this.aimAngleDeg(), 80);
+        break;
+      }
+      case 'shardStorm': {
+        // 碎晶风暴：四向棱晶长枪 + 延迟缺口环
+        const c = this.corePos();
+        s.enemyLanceVolley(c.x, c.y, 4, 34, 250, accent);
+        this.addTimer(300, () => {
+          if (gameOver()) return;
+          const q = this.corePos();
+          s.enemyRing(q.x, q.y, 14, 160, 22, false, this.aimAngleDeg(), 82);
+        });
+        break;
+      }
+      case 'segmentWhip': {
+        // 多节体鞭击：四个节体炮口依次弧形扫射
+        for (let k = 0; k < 4; k++) {
+          this.addTimer(k * 160, () => {
+            if (gameOver()) return;
+            const m = this.muzzlePos(k);
+            s.enemyArc(m.x, m.y, 62, 118, 4, 200 + k * 8);
+          });
+        }
+        const c0 = this.corePos();
+        s.enemyAimedFan(c0.x, c0.y, 3, 18, 235);
+        break;
+      }
+      case 'sporeBurst': {
+        // 孢子囊爆裂：双子母分裂弹 + 缺口环
+        for (const k of [1, 2]) {
+          this.addTimer(k === 1 ? 0 : 240, () => {
+            if (gameOver()) return;
+            const m = this.muzzlePos(k);
+            s.enemyClusterShell(m.x, m.y, 90 + (k === 1 ? -14 : 14), 200, 320 * art.clusterDelayMult, accent);
+          });
+        }
+        const c1 = this.corePos();
+        s.enemyRing(c1.x, c1.y, 14, 150, 0, false, this.aimAngleDeg(), 84);
+        break;
+      }
+      case 'vortexSpiral': {
+        // 漩涡扭曲弹道：带角速度的螺旋流
+        this.stream = { kind: 'vortex', timeLeft: 1.3, tick: 0.13, timer: 0, step: 0, phase: Phaser.Math.Between(0, 360) };
+        break;
+      }
+      case 'flareSweep': {
+        // 耀斑扫射激光 + 延迟重弹
+        const c2 = this.corePos();
+        s.spawnEnemyBeam(c2.x, c2.y, c2.x, GAME_HEIGHT, 800, 2000, 20, accent, {
+          sourceGetter: () => {
+            const q = this.corePos();
+            return { x: q.x, y: q.y };
+          },
+          sweep: { baseDeg: 90, ampDeg: 38, speedDegPerSec: 44 * art.laserSweepMult, len: GAME_HEIGHT },
+        });
+        this.addTimer(1000, () => {
+          if (gameOver()) return;
+          const q = this.corePos();
+          s.enemyAimedFan(q.x, q.y, 3, 22, 220, true);
+        });
+        break;
+      }
+      case 'mirrorWeapon': {
+        // 镜像武器：复制玩家当前主武器（红=扇形弹幕 / 蓝=长枪激光 / 紫=延迟追踪）
+        const wt = s.player.weaponType;
+        const c = this.corePos();
+        if (wt === 'blue') {
+          s.enemyLanceVolley(c.x, c.y, 3, 18, 268, accent);
+          s.enemyAimedFan(c.x, c.y, 2, 10, 236);
+        } else if (wt === 'purple') {
+          const m0 = this.muzzlePos(0);
+          const m1 = this.muzzlePos(1);
+          s.enemyBossMissileSalvo(m0.x, m0.y, 152, 168, 460, 0.62, 1);
+          s.enemyBossMissileSalvo(m1.x, m1.y, 28, 168, 460, 0.62, -1);
+          s.enemyAimedFan(c.x, c.y, 3, 18, 226);
+        } else {
+          s.enemyAimedFan(c.x, c.y, 5, 26, 246);
+          this.addTimer(260, () => {
+            if (gameOver()) return;
+            const q = this.corePos();
+            s.enemyAimedFan(q.x, q.y, 3, 18, 256, true);
+          });
+        }
+        s.fx.popupText(this.x, this.y - 46, wt === 'blue' ? '镜像·蓝激光' : wt === 'purple' ? '镜像·紫追踪' : '镜像·红弹幕', '#ff8ae8', 15);
+        break;
+      }
       default: {
         const c = this.corePos();
         s.enemyAimedFan(c.x, c.y, 3, 26, 220);
@@ -875,6 +1031,9 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
       } else if (st.kind === 'lance') {
         s.enemyAimedFan(c.x, c.y, 1, 0, 260, true);
         s.enemyAimedFan(c.x, c.y, 2, 20, 215);
+      } else if (st.kind === 'vortex') {
+        st.phase += 13;
+        s.enemySpiral(c.x, c.y, 3, st.phase, 160, false, 0.9);
       } else if (st.kind === 'sine') {
         // 正弦波纹光带: two offset snake streams from the core (amp/freq AI-regulated).
         const amp = st.sineAmp ?? 48;

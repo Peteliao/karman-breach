@@ -40,6 +40,7 @@ import { WeatherSystem } from '../systems/WeatherSystem';
 import { ParallaxBg } from '../systems/ParallaxBg';
 import { ShadowSystem } from '../systems/ShadowSystem';
 import { StageDirector } from '../systems/StageDirector';
+import { StageGimmicks } from '../systems/StageGimmicks';
 import { audio } from '../systems/AudioManager';
 import { storage, type GameMode } from '../systems/Storage';
 import { aiDirector, DIFFICULTY_SPECS, ENEMY_MISSILE_MAX_LIFE_MS, ENEMY_MISSILE_MAX_SPEED, ENEMY_MISSILE_MAX_TURN, HOMING_LOCK_MIN_Y, MEDAL_VALUES, SHOP_BATTERY_GRANT_MS, SHOP_ITEM_DEFS, SHOP_ITEM_ORDER, type DifficultyMode, type EnemyDropContext, type MilestoneCtx, type MilestoneReward, type ScoreRank, type ShopItemId } from '../systems/AIDirector';
@@ -285,6 +286,8 @@ export class GameScene extends Phaser.Scene {
   director!: StageDirector;
   /** L5 decorative map events, fully isolated from bullet patterns. */
   environmentDirector!: EnvironmentDirector;
+  /** v3.0 新 6 关独有环境机制（枫叶/声呐/水晶/肉瘤/引力/矩阵）。 */
+  gimmicks!: StageGimmicks;
   /** Data-driven weapon visual pipeline (independent of damage/collision). */
   weaponVisuals!: WeaponVisualController;
   /** Layered Boss death choreography (pure VFX, cancellable). */
@@ -536,6 +539,7 @@ export class GameScene extends Phaser.Scene {
     this.weather = new WeatherSystem(this);
     this.bg = new ParallaxBg(this);
     this.environmentDirector = new EnvironmentDirector(this);
+    this.gimmicks = new StageGimmicks(this);
     this.shadows = new ShadowSystem(this);
     this.director = new StageDirector(this);
 
@@ -635,6 +639,7 @@ export class GameScene extends Phaser.Scene {
 
     // QA / console diagnostics mirror.
     (window as unknown as { __kbVfx?: () => unknown }).__kbVfx = () => this.vfxDebugState();
+    (window as unknown as { __kbGimmicks?: () => unknown }).__kbGimmicks = () => this.gimmicks.debugState();
 
     this.loadStage(this.run.activeStageId, { transitionMs: 0, keepBg: false, keepWeather: false, resume });
 
@@ -763,6 +768,7 @@ export class GameScene extends Phaser.Scene {
       this.weather.setStage(cfg.theme);
     }
     this.environmentDirector.setStage(cfg.theme);
+    this.gimmicks.setStage(cfg);
     this.weaponVisuals?.reset();
     // Stage atmosphere: ambient light colour, feature light (lava / searchlight…)
     // and the four-stop colour grade used by ParallaxBg.
@@ -863,7 +869,7 @@ export class GameScene extends Phaser.Scene {
       title = `无尽远征 · 第 ${this.run.loop} 轮`;
       if (this.run.modifier) tip = `词缀「${this.run.modifier.name}」${this.run.modifier.desc} · ${this.stageCfg.tip}`;
     }
-    const color = theme.stageNumber === 'EX' ? '#ffd76a' : theme.stageNumber === '08' ? '#c4b5fd' : '#5fe8ff';
+    const color = theme.id === 'stageEX_sky' ? '#ffd76a' : theme.id === 'stage_matrix' ? '#ff3bd4' : (theme.id === 'stage8_space' || theme.id === 'stage_horizon') ? '#c4b5fd' : '#5fe8ff';
     this.events.emit(EVENTS.BANNER, {
       title,
       subtitle: `${theme.name} · ${theme.subtitle}`,
@@ -1668,12 +1674,7 @@ export class GameScene extends Phaser.Scene {
   private computeNextInfo(): NextStageInfo {
     const m = this.run.mode;
     if (m === 'campaign') {
-      if (this.run.activeStageId === 'stage3_base' && this.run.secretUnlocked) {
-        return { stageId: 'stageEX_sky', orderPos: this.run.orderPos, inSecret: true, loop: 1 };
-      }
-      if (this.run.activeStageId === 'stageEX_sky') {
-        return { stageId: 'stage4_ocean', orderPos: 3, inSecret: false, loop: 1 };
-      }
+      // v3.0: 15 关线性主线（stageEX_sky 已升级为主线第 10 关）
       const nextIdx = this.run.orderPos + 1;
       if (nextIdx < this.run.order.length) {
         return { stageId: this.run.order[nextIdx], orderPos: nextIdx, inSecret: false, loop: 1 };
@@ -1728,7 +1729,7 @@ export class GameScene extends Phaser.Scene {
     if (this.run.mode === 'endless') m += Math.min(0.42, (this.run.loop - 1) * 0.035);
     else if (this.run.mode === 'bossRush') m += 0.04 + Math.min(0.2, this.run.orderPos * 0.015);
     else {
-      const stageIdx = this.run.inSecret ? 3 : this.run.orderPos;
+      const stageIdx = this.run.orderPos;
       m += stageIdx * 0.012;
     }
     if (this.modId === 'fast_bullets') m += 0.14;
@@ -1804,6 +1805,34 @@ export class GameScene extends Phaser.Scene {
   /* ================================================================ */
   /*  Stage Director callbacks                                        */
   /* ================================================================ */
+
+  /** v3.0: 对外暴露当前活动中的敌方激光束（棱镜水晶折反射用）。 */
+  getBeamHazards(): BeamHazard[] {
+    return this.beams;
+  }
+
+  /** v3.0: THE DIRECTOR 转阶段电台互动 —— 按玩家实时表现动态吐槽。 */
+  directorTaunt(phaseIndex: number): void {
+    const graze = this.run.graze;
+    const combo = this.run.maxCombo;
+    const evo = aiDirector.evoLevel;
+    const diffEn = aiDirector.spec.en;
+    let detail: string;
+    if (graze >= 80) {
+      detail = `擦弹 ${graze} 次？你是在刀尖上跳舞吗，飞行员。`;
+    } else if (combo >= 60) {
+      detail = `连击 ${combo} —— 别得意，那只是我允许你看到的节奏。`;
+    } else if (evo >= 2) {
+      detail = `${aiDirector.evoLabel} 已全面上线，你还以为局面在你手里？`;
+    } else if (phaseIndex >= 2) {
+      detail = `第 ${phaseIndex + 1} 阶段 · ${diffEn} 难度下，这一幕就是你的终场。`;
+    } else {
+      detail = `GEN #${aiDirector.profile.generation} 的数据不会说谎：你走的每一步都在我的剧本里。`;
+    }
+    this.events.emit(EVENTS.RADIO_BANNER, { callsign: 'THE DIRECTOR', detail, color: '#ff3bd4' });
+    this.events.emit(EVENTS.TOAST, { text: `THE DIRECTOR：${detail}`, color: '#ff3bd4' });
+    if (this.boss) this.fx.popupText(this.boss.x, Math.max(120, this.boss.y - 70), `「${detail.slice(0, 12)}…」`, '#ffd24a', 15);
+  }
 
   triggerEnvironment(ev: StageEnvironmentEvent): void {
     switch (ev.type) {
@@ -2014,6 +2043,12 @@ export class GameScene extends Phaser.Scene {
       case 'stage7_city': return 0xff4fd8;
       case 'stage8_space': return 0xc06bff;
       case 'stageEX_sky': return 0xffd76a;
+      case 'stage_autumn': return 0xff7a3c;
+      case 'stage_abyss': return 0x3dffb0;
+      case 'stage_crystal': return 0x6fe8ff;
+      case 'stage_biomech': return 0x9dff4a;
+      case 'stage_horizon': return 0x4ff3ff;
+      case 'stage_matrix': return 0xff3bd4;
       default: return 0xff5a3a;
     }
   }
@@ -2545,7 +2580,7 @@ export class GameScene extends Phaser.Scene {
     this.events.emit(EVENTS.BOSS_HIDE);
 
     const cfg = this.stageCfg;
-    const rawStageBonus = (3000 + this.run.orderPos * 500 + (cfg.theme.stageNumber === 'EX' ? 5000 : 0)) *
+    const rawStageBonus = (3000 + this.run.orderPos * 500 + (cfg.theme.id === 'stageEX_sky' ? 5000 : 0)) *
       (this.modId === 'double_medals' ? 2 : 1);
     const bonus = this.addScore(rawStageBonus, { useCombo: false, source: 'stageClear' });
     this.run.stagesCleared += 1;
@@ -2556,7 +2591,7 @@ export class GameScene extends Phaser.Scene {
         storage.markCleared('exCleared');
       } else {
         const mainIdx = this.run.order.indexOf(this.run.activeStageId);
-        if (mainIdx >= 0) storage.unlockStage(Math.min(7, mainIdx + 1));
+        if (mainIdx >= 0) storage.unlockStage(Math.min(14, mainIdx + 1));
       }
     }
 
@@ -2568,7 +2603,7 @@ export class GameScene extends Phaser.Scene {
       const isRush = this.run.mode === 'bossRush';
       this.events.emit(EVENTS.BANNER, {
         title: isRush ? 'BOSS RUSH CLEAR' : 'MISSION COMPLETE',
-        subtitle: isRush ? '九大首领 · 全数击破' : '你已撕开卡门线 · 深空母舰陨落',
+        subtitle: isRush ? '十五大首领 · 全数击破' : '你已击穿 AI 导演矩阵 · 揭开卡门线终极真相',
         sub2: `通关奖励 +${bonus}`,
         color: '#ffd76a',
         duration: 3100,
@@ -2586,7 +2621,7 @@ export class GameScene extends Phaser.Scene {
     const isRush = this.run.mode === 'bossRush';
     this.events.emit(EVENTS.BANNER, {
       title: isRush ? 'BOSS DOWN' : 'STAGE CLEAR',
-      subtitle: nextCfg ? `NEXT → ${nextCfg.theme.stageNumber === 'EX' ? 'EX' : nextCfg.theme.stageNumber} ${nextCfg.theme.name}` : '',
+      subtitle: nextCfg ? `NEXT → ${nextCfg.theme.stageNumber} ${nextCfg.theme.name}` : '',
       sub2: `+${bonus} 通关奖励${otTag}`,
       color: '#5cff9d',
       duration: 2600,
@@ -3886,7 +3921,7 @@ export class GameScene extends Phaser.Scene {
     if (victory) {
       if (this.run.mode === 'bossRush') {
         title = 'BOSS RUSH CLEAR';
-        subtitle = '九大首领 · 全数击破';
+        subtitle = '十五大首领连战 · 终极试炼';
       } else {
         title = 'MISSION COMPLETE';
         subtitle = storage.data.exCleared
@@ -3924,9 +3959,7 @@ export class GameScene extends Phaser.Scene {
       finalStageLabel:
         this.run.mode === 'endless'
           ? `第 ${this.run.loop} 轮`
-          : this.stageCfg.theme.stageNumber === 'EX'
-            ? 'EX'
-            : `${this.run.orderPos + 1} / ${this.run.order.length}`,
+          : `${this.run.orderPos + 1} / ${this.run.order.length}`,
     };
     this.lastResult = data;
     this.events.emit(EVENTS.RESULT, data);
@@ -4642,6 +4675,7 @@ export class GameScene extends Phaser.Scene {
     this.shadows.sync(time);
     this.handleGraze();
     this.updateBeamsAndEnvironment(time, delta);
+    this.gimmicks.update(time, delta, scrollDelta);
     this.drawEnemyHpBars();
     // ---- flagship VFX pipeline: ribbons -> pooled lights -> camera post FX ----
     this.ribbons.update(time);
@@ -4698,7 +4732,7 @@ export class GameScene extends Phaser.Scene {
 
     let label = '';
     let progress = 0;
-    const orderLen = this.run.order.length || 9;
+    const orderLen = this.run.order.length || 15;
     if (this.run.mode === 'bossRush') {
       label = `BOSS RUSH · ${this.run.orderPos + 1} / ${this.run.order.length}`;
       const bossFrac = bossOn && b.maxHp > 0 ? 1 - clamp(b.hp / b.maxHp, 0, 1) : 0;
@@ -4707,7 +4741,7 @@ export class GameScene extends Phaser.Scene {
       label = `无尽远征 · 第 ${this.run.loop} 轮`;
       progress = bossOn ? 1 : clamp(this.director.progress, 0, 1);
     } else {
-      label = theme.stageNumber === 'EX' ? 'STAGE EX · HIDDEN' : `STAGE ${theme.stageNumber} / 08`;
+      label = `STAGE ${theme.stageNumber} / 15`;
       progress = bossOn ? 1 : clamp(this.director.progress, 0, 1);
     }
 
@@ -5002,6 +5036,7 @@ export class GameScene extends Phaser.Scene {
     this.input.keyboard?.off('keydown-E', this.onAutopilotKey, this);
     this.stopAutopilotForStageChange();
     this.environmentDirector?.destroy();
+    this.gimmicks?.destroy();
     this.weaponVisuals?.destroy();
     this.clearBounties(false);
     this.clearBlitzState();

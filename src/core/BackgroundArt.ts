@@ -2489,6 +2489,513 @@ function extraStageEX(scene: Phaser.Scene): void {
   });
 }
 
+
+/* ================================================================== */
+/*  V3 NEW STAGES — procedural fallback (used when HD WebP is absent)  */
+/* ================================================================== */
+
+/** 03 绯红枫城：朱墙金瓦、枫树剪影与暖金灯火 */
+function stageAutumnFallback(scene: Phaser.Scene): void {
+  tex(scene, 'sAUT_far', W, H, (c) => {
+    bgGradient(c, '#3a141c', '#7c2a22', '#2a1018', 0.5);
+    glowHex(c, 270, 220, 260, 0xff9a4a, 0.22);
+    const r = rnd(3101);
+    for (let i = 0; i < 8; i++) {
+      const y = 60 + i * 118 + r() * 30;
+      const ph = r() * TAU;
+      wrapY(c, y, (dy) => {
+        softCloud(c, 80 + r() * 380, y + dy, 170 + r() * 80, 46, i % 2 ? 'rgba(255,150,90,0.22)' : 'rgba(60,16,24,0.4)', 0.4);
+        c.strokeStyle = 'rgba(255,170,110,0.16)';
+        c.lineWidth = 2;
+        c.beginPath();
+        for (let x = 0; x <= W; x += 36) {
+          const yy = y + dy + Math.sin(x * 0.02 + ph) * 22;
+          if (x === 0) c.moveTo(x, yy); else c.lineTo(x, yy);
+        }
+        c.stroke();
+      }, 70);
+    }
+    // 远景城楼轮廓
+    for (let i = 0; i < 6; i++) {
+      const x = 40 + r() * 440;
+      const y = 80 + i * 150 + r() * 30;
+      wrapY(c, y, (dy) => {
+        mattePoly(c, [x - 46, y + dy + 26, x - 34, y + dy - 16, x + 34, y + dy - 16, x + 46, y + dy + 26], 'rgba(54,16,26,0.55)', 'rgba(255,190,120,0.18)', 'rgba(16,6,12,0.14)');
+        mattePoly(c, [x - 58, y + dy - 12, x, y + dy - 42, x + 58, y + dy - 12], 'rgba(120,32,32,0.42)', 'rgba(255,196,120,0.22)', 'rgba(20,8,14,0.12)');
+        glowHex(c, x, y + dy + 6, 10, 0xffc857, 0.5, 'lighter');
+      }, 90);
+    }
+  });
+  finish(scene, 'sAUT_far', 'basalt', 3101, { desaturate: 0.22, darken: 0.22, noiseAlpha: 0.45 });
+
+  tex(scene, 'sAUT_near', W, H, (c) => {
+    const r = rnd(3102);
+    c.fillStyle = lgrad(c, 0, 0, 0, H, [[0, 'rgba(92,28,34,0.34)'], [0.5, 'rgba(148,56,44,0.16)'], [1, 'rgba(92,28,34,0.34)']]);
+    c.fillRect(0, 0, W, H);
+    // 青石长街
+    for (let i = 0; i < 9; i++) {
+      const y = 40 + i * 108;
+      wrapY(c, y, (dy) => {
+        c.strokeStyle = 'rgba(24,12,16,0.35)';
+        c.lineWidth = 2;
+        c.beginPath(); c.moveTo(0, y + dy); c.lineTo(W, y + dy); c.stroke();
+        for (let k = 0; k < 8; k++) {
+          const x = (k + (i % 2 ? 0.5 : 0)) * 76;
+          c.beginPath(); c.moveTo(x, y + dy); c.lineTo(x, y + dy + 108); c.stroke();
+        }
+        c.strokeStyle = 'rgba(255,196,150,0.08)';
+        c.lineWidth = 1;
+        c.beginPath(); c.moveTo(0, y + dy + 2); c.lineTo(W, y + dy + 2); c.stroke();
+      }, 120);
+    }
+    // 朱红宫墙与金瓦屋檐
+    for (let i = 0; i < 5; i++) {
+      const y = 90 + i * 190 + r() * 20;
+      const left = i % 2 === 0;
+      const x = left ? 34 : W - 124;
+      wrapY(c, y, (dy) => {
+        matteRect(c, x, y + dy, 90, 96, 6, 'rgba(126,34,36,0.55)', 'rgba(255,190,130,0.2)');
+        mattePoly(c, [x - 14, y + dy + 4, x + 45, y + dy - 22, x + 104, y + dy + 4], 'rgba(44,28,34,0.8)', 'rgba(255,210,140,0.3)', 'rgba(10,6,10,0.2)');
+        for (let k = 0; k < 4; k++) glowHex(c, x + 12 + k * 22, y + dy + 26, 7, 0xffc857, 0.55, 'lighter');
+        circle(c, x + 45, y + dy + 62, 9, 'rgba(40,16,20,0.8)', 'rgba(255,200,120,0.5)', 1.6);
+      }, 140);
+    }
+    // 红枫树冠
+    for (let i = 0; i < 8; i++) {
+      const x = 40 + r() * 460;
+      const y = 70 + i * 118 + r() * 30;
+      wrapY(c, y, (dy) => {
+        softShadow(c, x, y + dy + 8, 46, 16, 0.35);
+        line(c, x, y + dy + 8, x, y + dy - 26, 'rgba(50,24,18,0.8)', 5);
+        for (let k = 0; k < 5; k++) softCloud(c, x + (r() - 0.5) * 46, y + dy - 34 + (r() - 0.5) * 26, 26 + r() * 14, 22 + r() * 10, k % 2 ? 'rgba(214,64,40,0.62)' : 'rgba(248,120,54,0.5)', 0.75);
+      }, 90);
+    }
+    // 飘落枫叶
+    for (let i = 0; i < 34; i++) {
+      const x = r() * W; const y = r() * H;
+      wrapY(c, y, (dy) => {
+        c.save();
+        c.translate(x, y + dy); c.rotate(r() * TAU);
+        poly(c, [0, -5, 4, 0, 0, 6, -4, 0], r() > 0.5 ? 'rgba(255,120,60,0.6)' : 'rgba(220,52,40,0.62)');
+        c.restore();
+      }, 20);
+    }
+  });
+  finish(scene, 'sAUT_near', 'basalt', 3102, { desaturate: 0.2, darken: 0.2 });
+
+  tex(scene, 'sAUT_mid', W, H, (c) => {
+    const r = rnd(3103);
+    for (let i = 0; i < 7; i++) {
+      const y = 60 + i * 140;
+      wrapY(c, y, (dy) => softCloud(c, 60 + r() * 420, y + dy, 190, 40, 'rgba(255,150,90,0.16)', 0.4), 70);
+    }
+    for (let i = 0; i < 5; i++) {
+      const x = 50 + r() * 440; const y = 100 + i * 190;
+      wrapY(c, y, (dy) => {
+        mattePoly(c, [x - 30, y + dy + 20, x - 18, y + dy - 24, x + 18, y + dy - 24, x + 30, y + dy + 20], 'rgba(90,28,30,0.5)', 'rgba(255,200,130,0.22)', 'rgba(20,8,10,0.14)');
+        mattePoly(c, [x - 42, y + dy - 20, x, y + dy - 46, x + 42, y + dy - 20], 'rgba(40,24,30,0.68)', 'rgba(255,210,140,0.28)', 'rgba(8,4,8,0.2)');
+        glowHex(c, x, y + dy, 12, 0xffb347, 0.55, 'lighter');
+      }, 90);
+    }
+  });
+  finish(scene, 'sAUT_mid', 'basalt', 3103, { desaturate: 0.22, darken: 0.24, noiseAlpha: 0.4 });
+
+  tex(scene, 'sAUT_fore', W, H, (c) => {
+    drawEdgeFore(c, { fill: 'rgba(34,10,16,0.7)', rim: 'rgba(255,170,110,0.4)', streak: 'rgba(255,140,80,0.08)', seed: 3104, count: 6, reach: [50, 92], accent: 'shard' });
+  });
+}
+
+/** 06 荧光深海海沟：断崖剪影、幽蓝生物荧光与热泉 */
+function stageAbyssFallback(scene: Phaser.Scene): void {
+  tex(scene, 'sABY_far', W, H, (c) => {
+    bgGradient(c, '#04121e', '#0a2c3e', '#020a16', 0.45);
+    glowHex(c, 270, 320, 280, 0x22e0c8, 0.16);
+    const r = rnd(3201);
+    for (let i = 0; i < 7; i++) {
+      const y = 80 + i * 132;
+      wrapY(c, y, (dy) => {
+        softCloud(c, 60 + r() * 420, y + dy, 200, 54, i % 2 ? 'rgba(40,220,200,0.13)' : 'rgba(4,16,28,0.5)', 0.45);
+      }, 80);
+    }
+    for (let i = 0; i < 26; i++) {
+      const x = r() * W; const y = r() * H;
+      wrapY(c, y, (dy) => glowHex(c, x, y + dy, 3 + r() * 5, i % 3 === 0 ? 0x4ff3ff : 0x35ffb0, 0.5 + r() * 0.3, 'lighter'), 20);
+    }
+  });
+  finish(scene, 'sABY_far', 'ocean', 3201, { desaturate: 0.15, darken: 0.22, noiseAlpha: 0.4 });
+
+  tex(scene, 'sABY_near', W, H, (c) => {
+    const r = rnd(3202);
+    c.fillStyle = lgrad(c, 0, 0, 0, H, [[0, 'rgba(6,26,40,0.3)'], [0.5, 'rgba(10,44,60,0.14)'], [1, 'rgba(6,26,40,0.3)']]);
+    c.fillRect(0, 0, W, H);
+    // 海沟岩壁
+    for (let i = 0; i < 8; i++) {
+      const left = i % 2 === 0;
+      const x = left ? 20 + r() * 60 : W - 100 + r() * 70;
+      const y = 60 + i * 118 + r() * 30;
+      wrapY(c, y, (dy) => {
+        const w = 60 + r() * 46;
+        mattePoly(c, [left ? x : x + w, y + dy - 50, left ? x + w : x, y + dy - 34, left ? x + w * 0.8 : x + w * 0.2, y + dy + 46, left ? x - 10 : x + w + 10, y + dy + 40],
+          'rgba(10,34,46,0.78)', 'rgba(80,220,220,0.2)', 'rgba(2,8,14,0.3)');
+      }, 110);
+    }
+    // 沉船残骸（避免被生硬截断：完全绘制在安全视窗内）
+    wrapY(c, 420, (dy) => {
+      c.save(); c.translate(270, 420 + dy); c.rotate(-0.22);
+      mattePoly(c, [-92, 0, -70, 26, 70, 26, 96, -6, 72, 4, -68, 6], 'rgba(18,42,54,0.85)', 'rgba(120,230,230,0.22)', 'rgba(2,8,12,0.3)');
+      matteRect(c, -30, -46, 60, 50, 4, 'rgba(14,36,48,0.82)', 'rgba(120,230,230,0.22)');
+      glowHex(c, 0, -10, 10, 0x4ff3ff, 0.55, 'lighter');
+      c.restore();
+    }, 140);
+    // 热泉喷口 + 气泡
+    for (const [sx, sy] of [[94, 610], [432, 250]] as [number, number][]) {
+      wrapY(c, sy, (dy) => {
+        mattePoly(c, [sx - 24, sy + dy + 16, sx - 12, sy + dy - 8, sx + 12, sy + dy - 8, sx + 24, sy + dy + 16], 'rgba(14,40,46,0.9)', 'rgba(90,255,220,0.3)', 'rgba(2,8,10,0.3)');
+        glowHex(c, sx, sy + dy - 8, 16, 0x4ff3ff, 0.6, 'lighter');
+        for (let k = 0; k < 6; k++) circle(c, sx + (r() - 0.5) * 20, sy + dy - 30 - k * 26, 2 + r() * 3, 'rgba(160,245,255,0.4)', 'rgba(160,245,255,0.7)', 1);
+      }, 120);
+    }
+    // 发光珊瑚
+    for (let i = 0; i < 24; i++) {
+      const x = r() * W; const y = r() * H;
+      wrapY(c, y, (dy) => glowHex(c, x, y + dy, 4 + r() * 6, [0x4ff3ff, 0x35ffb0, 0xff5ab0][i % 3], 0.45, 'lighter'), 24);
+    }
+  });
+  finish(scene, 'sABY_near', 'ocean', 3202, { desaturate: 0.14, darken: 0.2 });
+
+  tex(scene, 'sABY_mid', W, H, (c) => {
+    const r = rnd(3203);
+    for (let i = 0; i < 6; i++) {
+      const y = 70 + i * 150;
+      wrapY(c, y, (dy) => softCloud(c, 60 + r() * 420, y + dy, 200, 48, i % 2 ? 'rgba(30,170,180,0.14)' : 'rgba(2,12,22,0.42)', 0.42), 80);
+    }
+    for (let i = 0; i < 18; i++) {
+      const x = r() * W; const y = r() * H;
+      wrapY(c, y, (dy) => glowHex(c, x, y + dy, 3 + r() * 4, 0x6ff0e0, 0.4, 'lighter'), 18);
+    }
+  });
+  finish(scene, 'sABY_mid', 'ocean', 3203, { desaturate: 0.16, darken: 0.26, noiseAlpha: 0.4 });
+
+  tex(scene, 'sABY_fore', W, H, (c) => {
+    drawEdgeFore(c, { fill: 'rgba(2,10,18,0.72)', rim: 'rgba(90,220,230,0.34)', streak: 'rgba(80,200,230,0.07)', seed: 3204, count: 5, reach: [46, 88], accent: 'shard' });
+  });
+}
+
+/** 08 棱镜水晶矿洞：紫蓝晶簇与冷光矿道 */
+function stageCrystalFallback(scene: Phaser.Scene): void {
+  tex(scene, 'sCRY_far', W, H, (c) => {
+    bgGradient(c, '#120a26', '#2a1856', '#0c081e', 0.5);
+    glowHex(c, 270, 360, 280, 0x8f6bff, 0.22);
+    glowHex(c, 120, 700, 180, 0x4ff3ff, 0.12);
+    const r = rnd(3301);
+    for (let i = 0; i < 9; i++) {
+      const x = 30 + r() * 480; const y = 60 + r() * 840;
+      wrapY(c, y, (dy) => {
+        poly(c, [x, y + dy - 46, x + 16, y + dy, x, y + dy + 46, x - 16, y + dy], 'rgba(110,84,200,0.34)', 'rgba(190,230,255,0.35)', 1.2);
+        glowHex(c, x, y + dy, 18, i % 2 ? 0x9a7bff : 0x5fe8ff, 0.28, 'lighter');
+      }, 70);
+    }
+  });
+  finish(scene, 'sCRY_far', 'ice', 3301, { desaturate: 0.18, darken: 0.24, noiseAlpha: 0.4 });
+
+  tex(scene, 'sCRY_near', W, H, (c) => {
+    const r = rnd(3302);
+    c.fillStyle = lgrad(c, 0, 0, 0, H, [[0, 'rgba(36,22,70,0.34)'], [0.5, 'rgba(52,34,96,0.16)'], [1, 'rgba(36,22,70,0.34)']]);
+    c.fillRect(0, 0, W, H);
+    // 六边形矿道地砖
+    for (let gy = 0; gy < 12; gy++) {
+      for (let gx = 0; gx < 6; gx++) {
+        const x = gx * 100 + (gy % 2 ? 50 : 0); const y = gy * 86;
+        wrapY(c, y, (dy) => {
+          poly(c, [x, y + dy - 36, x + 44, y + dy - 14, x + 44, y + dy + 20, x, y + dy + 42, x - 44, y + dy + 20, x - 44, y + dy - 14],
+            'rgba(30,22,58,0.5)', 'rgba(140,120,230,0.16)', 1.4);
+        }, 60);
+      }
+    }
+    // 晶簇
+    for (let i = 0; i < 14; i++) {
+      const x = 34 + r() * 472; const y = 60 + i * 64 + r() * 30;
+      wrapY(c, y, (dy) => {
+        const col = [0x7fe8ff, 0xb07bff, 0xff7ad9, 0x7dffcf][i % 4];
+        for (let k = 0; k < 3; k++) {
+          const ox = (k - 1) * 11; const h = 26 + k * 12 + r() * 16;
+          poly(c, [x + ox - 7, y + dy + 16, x + ox, y + dy - h, x + ox + 7, y + dy + 16],
+            k === 1 ? 'rgba(190,220,255,0.42)' : 'rgba(120,100,220,0.42)', 'rgba(220,240,255,0.45)', 1.1);
+        }
+        glowHex(c, x, y + dy - 6, 22, col, 0.34, 'lighter');
+      }, 70);
+    }
+  });
+  finish(scene, 'sCRY_near', 'ice', 3302, { desaturate: 0.2, darken: 0.16 });
+
+  tex(scene, 'sCRY_mid', W, H, (c) => {
+    const r = rnd(3303);
+    for (let i = 0; i < 6; i++) {
+      const y = 70 + i * 150;
+      wrapY(c, y, (dy) => softCloud(c, 60 + r() * 420, y + dy, 190, 44, i % 2 ? 'rgba(130,90,230,0.16)' : 'rgba(10,6,26,0.46)', 0.42), 80);
+    }
+    for (let i = 0; i < 5; i++) {
+      const x = 50 + r() * 440; const y = 90 + i * 190;
+      wrapY(c, y, (dy) => {
+        poly(c, [x, y + dy - 40, x + 22, y + dy - 8, x + 10, y + dy + 34, x - 16, y + dy + 20, x - 20, y + dy - 14], 'rgba(70,50,150,0.52)', 'rgba(190,220,255,0.3)', 1.3);
+        glowHex(c, x, y + dy, 14, 0x9a7bff, 0.34, 'lighter');
+      }, 80);
+    }
+  });
+  finish(scene, 'sCRY_mid', 'ice', 3303, { desaturate: 0.2, darken: 0.22, noiseAlpha: 0.4 });
+
+  tex(scene, 'sCRY_fore', W, H, (c) => {
+    drawEdgeFore(c, { fill: 'rgba(14,8,30,0.72)', rim: 'rgba(170,150,255,0.38)', streak: 'rgba(150,130,255,0.07)', seed: 3304, count: 6, reach: [50, 90], accent: 'shard' });
+  });
+}
+
+/** 13 异星生物机械巢穴：有机甲壳、孢子囊与神经脉络 */
+function stageBiomechFallback(scene: Phaser.Scene): void {
+  tex(scene, 'sBIO_far', W, H, (c) => {
+    bgGradient(c, '#0a1a16', '#14342c', '#06100e', 0.5);
+    glowHex(c, 270, 300, 260, 0x65ffb0, 0.18);
+    glowHex(c, 270, 760, 260, 0x5ef0ff, 0.1);
+    const r = rnd(3401);
+    for (let i = 0; i < 7; i++) {
+      const y = 70 + i * 134;
+      wrapY(c, y, (dy) => softCloud(c, 60 + r() * 420, y + dy, 180, 50, i % 2 ? 'rgba(90,200,150,0.14)' : 'rgba(4,14,12,0.48)', 0.45), 80);
+    }
+    for (let i = 0; i < 5; i++) {
+      const x = 50 + r() * 440; const y = 90 + i * 190;
+      wrapY(c, y, (dy) => {
+        mattePoly(c, [x - 30, y + dy + 20, x - 16, y + dy - 20, x + 16, y + dy - 20, x + 30, y + dy + 20], 'rgba(16,40,34,0.6)', 'rgba(120,255,190,0.22)', 'rgba(2,8,8,0.2)');
+        glowHex(c, x, y + dy - 4, 9, 0x8dff7a, 0.4, 'lighter');
+      }, 80);
+    }
+  });
+  finish(scene, 'sBIO_far', 'jungle', 3401, { desaturate: 0.2, darken: 0.24, noiseAlpha: 0.42 });
+
+  tex(scene, 'sBIO_near', W, H, (c) => {
+    const r = rnd(3402);
+    c.fillStyle = lgrad(c, 0, 0, 0, H, [[0, 'rgba(14,38,30,0.32)'], [0.5, 'rgba(24,58,44,0.14)'], [1, 'rgba(14,38,30,0.32)']]);
+    c.fillRect(0, 0, W, H);
+    // 神经脉络
+    for (let k = 0; k < 5; k++) {
+      const ph = r() * TAU; const bx = 60 + k * 105;
+      wrapY(c, 0, () => {
+        livePath(c, (y) => periodicX(y, bx, 44, 1, ph, 18, 2, ph * 2), 'rgba(18,52,42,0.7)', 12);
+        livePath(c, (y) => periodicX(y, bx, 44, 1, ph, 18, 2, ph * 2), 'rgba(90,240,180,0.26)', 3);
+      }, 200);
+    }
+    // 肉瘤 / 孢子囊
+    for (let i = 0; i < 14; i++) {
+      const x = 40 + r() * 460; const y = 50 + i * 66 + r() * 24;
+      wrapY(c, y, (dy) => {
+        softShadow(c, x, y + dy + 6, 26, 10, 0.3);
+        circle(c, x, y + dy, 18 + r() * 8, i % 3 === 0 ? 'rgba(120,54,84,0.62)' : 'rgba(40,92,72,0.66)', 'rgba(170,255,200,0.3)', 1.6);
+        circle(c, x - 5, y + dy - 6, 5, 'rgba(210,255,220,0.26)');
+        glowHex(c, x, y + dy, 14, i % 3 === 0 ? 0xff7ab0 : 0x8dff9a, 0.3, 'lighter');
+      }, 60);
+    }
+    // 甲壳脊
+    for (let i = 0; i < 6; i++) {
+      const x = i % 2 === 0 ? 38 : W - 38; const y = 100 + i * 150;
+      wrapY(c, y, (dy) => {
+        mattePoly(c, [x, y + dy - 44, x + 26, y + dy - 10, x + 20, y + dy + 36, x - 18, y + dy + 40, x - 12, y + dy - 8], 'rgba(22,48,40,0.76)', 'rgba(150,255,200,0.24)', 'rgba(2,8,8,0.3)');
+      }, 90);
+    }
+  });
+  finish(scene, 'sBIO_near', 'jungle', 3402, { desaturate: 0.2, darken: 0.22 });
+
+  tex(scene, 'sBIO_mid', W, H, (c) => {
+    const r = rnd(3403);
+    for (let i = 0; i < 6; i++) {
+      const y = 70 + i * 150;
+      wrapY(c, y, (dy) => softCloud(c, 60 + r() * 420, y + dy, 190, 46, i % 2 ? 'rgba(80,200,150,0.14)' : 'rgba(4,14,12,0.44)', 0.42), 80);
+    }
+    for (let i = 0; i < 12; i++) {
+      const x = r() * W; const y = r() * H;
+      wrapY(c, y, (dy) => glowHex(c, x, y + dy, 5 + r() * 6, 0x7dffb0, 0.36, 'lighter'), 24);
+    }
+  });
+  finish(scene, 'sBIO_mid', 'jungle', 3403, { desaturate: 0.2, darken: 0.26, noiseAlpha: 0.4 });
+
+  tex(scene, 'sBIO_fore', W, H, (c) => {
+    drawEdgeFore(c, { fill: 'rgba(4,14,12,0.72)', rim: 'rgba(120,255,190,0.34)', streak: 'rgba(110,230,180,0.06)', seed: 3404, count: 5, reach: [48, 90], accent: 'shard' });
+  });
+}
+
+/** 14 戴森环 · 黑洞事件视界：吸积盘、环带与引力透镜 */
+function stageHorizonFallback(scene: Phaser.Scene): void {
+  tex(scene, 'sHOR_far', W, H, (c) => {
+    bgGradient(c, '#040612', '#141a3c', '#02040c', 0.5);
+    // 吸积盘
+    glowHex(c, 270, 360, 230, 0xff9a3c, 0.28);
+    c.save();
+    c.translate(270, 360); c.rotate(-0.24);
+    for (let i = 0; i < 4; i++) {
+      c.strokeStyle = `rgba(255,${170 - i * 20},${90 + i * 20},${0.34 - i * 0.06})`;
+      c.lineWidth = 10 - i * 1.6;
+      c.beginPath(); c.ellipse(0, 0, 190 - i * 22, 46 - i * 6, 0, 0, TAU); c.stroke();
+    }
+    circle(c, 0, 0, 52, '#02030a');
+    c.strokeStyle = 'rgba(120,240,255,0.5)'; c.lineWidth = 2.4;
+    c.beginPath(); c.arc(0, 0, 60, 0, TAU); c.stroke();
+    c.restore();
+    const r = rnd(3501);
+    for (let i = 0; i < 70; i++) {
+      const x = r() * W; const y = r() * H;
+      circle(c, x, y, 0.6 + r() * 1.6, `rgba(${180 + r() * 60},${210 + r() * 40},255,${0.3 + r() * 0.5})`);
+    }
+  });
+  finish(scene, 'sHOR_far', 'space', 3501, { desaturate: 0.1, darken: 0.2, noiseAlpha: 0.35 });
+
+  tex(scene, 'sHOR_near', W, H, (c) => {
+    const r = rnd(3502);
+    c.fillStyle = lgrad(c, 0, 0, 0, H, [[0, 'rgba(10,16,40,0.26)'], [0.5, 'rgba(24,32,72,0.12)'], [1, 'rgba(10,16,40,0.26)']]);
+    c.fillRect(0, 0, W, H);
+    // 戴森环板片（横跨画面形成滑轨感）
+    for (let i = 0; i < 8; i++) {
+      const y = 40 + i * 120;
+      wrapY(c, y, (dy) => {
+        c.fillStyle = 'rgba(34,48,86,0.55)';
+        c.fillRect(0, y + dy, W, 42);
+        c.fillStyle = 'rgba(120,220,255,0.16)';
+        c.fillRect(0, y + dy, W, 3);
+        c.fillStyle = 'rgba(4,8,20,0.5)';
+        c.fillRect(0, y + dy + 38, W, 4);
+        for (let k = 0; k < 6; k++) {
+          const x = 30 + k * 96;
+          glowHex(c, x, y + dy + 20, 9, k % 2 ? 0x4ff3ff : 0x6dff5c, 0.5, 'lighter');
+          c.strokeStyle = 'rgba(10,16,34,0.8)'; c.lineWidth = 2;
+          c.strokeRect(x + 14, y + dy + 8, 56, 26);
+        }
+      }, 100);
+    }
+    // 数据碎片与星尘
+    for (let i = 0; i < 26; i++) {
+      const x = r() * W; const y = r() * H;
+      wrapY(c, y, (dy) => {
+        c.fillStyle = i % 3 === 0 ? 'rgba(109,255,92,0.45)' : 'rgba(79,243,255,0.4)';
+        c.fillRect(x, y + dy, 3 + r() * 10, 2);
+      }, 16);
+    }
+  });
+  finish(scene, 'sHOR_near', 'space', 3502, { desaturate: 0.12, darken: 0.2 });
+
+  tex(scene, 'sHOR_mid', W, H, (c) => {
+    const r = rnd(3503);
+    for (let i = 0; i < 5; i++) {
+      const y = 80 + i * 190;
+      wrapY(c, y, (dy) => {
+        softCloud(c, 270, y + dy, 260, 40, 'rgba(90,130,255,0.14)', 0.4);
+        c.strokeStyle = 'rgba(120,230,255,0.2)'; c.lineWidth = 2;
+        c.beginPath(); c.ellipse(270, y + dy, 230, 30, 0.1, 0, TAU); c.stroke();
+      }, 90);
+    }
+    for (let i = 0; i < 22; i++) {
+      const x = r() * W; const y = r() * H;
+      wrapY(c, y, (dy) => glowHex(c, x, y + dy, 3 + r() * 4, 0x6fe8ff, 0.4, 'lighter'), 16);
+    }
+  });
+  finish(scene, 'sHOR_mid', 'space', 3503, { desaturate: 0.1, darken: 0.22, noiseAlpha: 0.35 });
+
+  tex(scene, 'sHOR_fore', W, H, (c) => {
+    drawEdgeFore(c, { fill: 'rgba(4,6,18,0.72)', rim: 'rgba(100,220,255,0.34)', streak: 'rgba(100,220,255,0.06)', seed: 3504, count: 5, reach: [46, 86], accent: 'shard' });
+  });
+}
+
+/** 15 AI 导演矩阵空间：线框网格、数据流与核心光眼 */
+function stageMatrixFallback(scene: Phaser.Scene): void {
+  tex(scene, 'sMTX_far', W, H, (c) => {
+    bgGradient(c, '#0a0418', '#1c0c3a', '#05020e', 0.5);
+    // 远景透视网格
+    for (let i = 0; i < 12; i++) {
+      const y = 100 + i * 74;
+      c.strokeStyle = `rgba(255,59,212,${0.24 - i * 0.012})`;
+      c.lineWidth = 1.4;
+      c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke();
+    }
+    for (let i = 0; i < 9; i++) {
+      c.strokeStyle = 'rgba(90,220,255,0.14)';
+      c.beginPath(); c.moveTo(270 + (i - 4) * 26, 0); c.lineTo(270 + (i - 4) * 120, H); c.stroke();
+    }
+    glowHex(c, 270, 340, 170, 0xff3bd4, 0.22);
+    glowHex(c, 270, 340, 90, 0xffd24a, 0.18);
+    c.strokeStyle = 'rgba(255,210,74,0.5)'; c.lineWidth = 3;
+    c.beginPath(); c.ellipse(270, 340, 92, 92, 0, 0, TAU); c.stroke();
+    c.beginPath(); c.ellipse(270, 340, 130, 46, 0.3, 0, TAU); c.stroke();
+    circle(c, 270, 340, 30, '#0a0418', 'rgba(255,59,212,0.8)', 2.4);
+    circle(c, 270, 340, 12, 'rgba(255,210,74,0.85)');
+    const r = rnd(3601);
+    for (let i = 0; i < 48; i++) {
+      const x = r() * W; const y = r() * H;
+      c.fillStyle = i % 2 ? 'rgba(255,59,212,0.36)' : 'rgba(90,220,255,0.34)';
+      c.fillRect(x, y, 2, 6 + r() * 16);
+    }
+  });
+  finish(scene, 'sMTX_far', 'neon', 3601, { desaturate: 0.12, darken: 0.22, noiseAlpha: 0.35 });
+
+  tex(scene, 'sMTX_near', W, H, (c) => {
+    const r = rnd(3602);
+    c.fillStyle = lgrad(c, 0, 0, 0, H, [[0, 'rgba(20,8,44,0.3)'], [0.5, 'rgba(40,16,76,0.12)'], [1, 'rgba(20,8,44,0.3)']]);
+    c.fillRect(0, 0, W, H);
+    // 线框数据地板
+    for (let gy = 0; gy < 12; gy++) {
+      const y = gy * 84;
+      wrapY(c, y, (dy) => {
+        c.strokeStyle = gy % 3 === 0 ? 'rgba(255,59,212,0.42)' : 'rgba(90,220,255,0.26)';
+        c.lineWidth = 1.6;
+        c.beginPath(); c.moveTo(0, y + dy); c.lineTo(W, y + dy); c.stroke();
+        for (let k = 0; k <= 6; k++) {
+          const x = k * 90;
+          c.beginPath(); c.moveTo(x, y + dy); c.lineTo(x, y + dy + 84); c.stroke();
+        }
+        for (let k = 0; k < 7; k++) {
+          if (r() > 0.45) {
+            glowHex(c, k * 90, y + dy, 6, r() > 0.5 ? 0xff3bd4 : 0x5fe8ff, 0.5, 'lighter');
+          }
+        }
+      }, 100);
+    }
+    // 数据流竖列
+    for (let i = 0; i < 12; i++) {
+      const x = 24 + i * 44 + (r() - 0.5) * 10;
+      const len = 3 + Math.floor(r() * 4);
+      const y0 = r() * H;
+      for (let k = 0; k < len; k++) {
+        const y = y0 + k * 22;
+        wrapY(c, y, (dy) => {
+          c.fillStyle = k === 0 ? 'rgba(255,255,255,0.7)' : k < 2 ? 'rgba(255,59,212,0.55)' : 'rgba(90,220,255,0.38)';
+          c.fillRect(x, y + dy, 14, 9);
+          c.fillRect(x + 3, y + dy + 2, 8, 5);
+        }, 30);
+      }
+    }
+  });
+  finish(scene, 'sMTX_near', 'neon', 3602, { desaturate: 0.1, darken: 0.2 });
+
+  tex(scene, 'sMTX_mid', W, H, (c) => {
+    const r = rnd(3603);
+    for (let i = 0; i < 6; i++) {
+      const y = 70 + i * 150;
+      wrapY(c, y, (dy) => {
+        c.strokeStyle = i % 2 ? 'rgba(255,59,212,0.2)' : 'rgba(90,220,255,0.2)';
+        c.lineWidth = 1.4;
+        c.strokeRect(40 + r() * 100, y + dy - 20, 220 + r() * 140, 44);
+        softCloud(c, 270, y + dy, 220, 36, i % 2 ? 'rgba(120,40,180,0.16)' : 'rgba(4,2,14,0.4)', 0.4);
+      }, 80);
+    }
+    for (let i = 0; i < 26; i++) {
+      const x = r() * W; const y = r() * H;
+      wrapY(c, y, (dy) => {
+        c.fillStyle = i % 2 ? 'rgba(255,210,74,0.5)' : 'rgba(255,59,212,0.45)';
+        c.fillRect(x, y + dy, 2 + r() * 4, 2);
+      }, 14);
+    }
+  });
+  finish(scene, 'sMTX_mid', 'neon', 3603, { desaturate: 0.1, darken: 0.22, noiseAlpha: 0.35 });
+
+  tex(scene, 'sMTX_fore', W, H, (c) => {
+    drawEdgeFore(c, { fill: 'rgba(8,2,20,0.74)', rim: 'rgba(255,90,220,0.36)', streak: 'rgba(255,80,220,0.07)', seed: 3604, count: 6, reach: [50, 92], accent: 'shard' });
+  });
+}
+
 const STAGE_EXTRA_BUILDERS: Record<string, (scene: Phaser.Scene) => void> = {
   stage2_jungle: extraStage2,
   stage3_base: extraStage3,
@@ -2498,6 +3005,12 @@ const STAGE_EXTRA_BUILDERS: Record<string, (scene: Phaser.Scene) => void> = {
   stage7_city: extraStage7,
   stage8_space: extraStage8,
   stageEX_sky: extraStageEX,
+  stage_autumn: stageAutumnFallback,
+  stage_abyss: stageAbyssFallback,
+  stage_crystal: stageCrystalFallback,
+  stage_biomech: stageBiomechFallback,
+  stage_horizon: stageHorizonFallback,
+  stage_matrix: stageMatrixFallback,
 };
 
 const STAGE_BUILDERS: Record<string, (scene: Phaser.Scene) => void> = {
@@ -2522,6 +3035,12 @@ export const STAGE_SCROLL_KEYS: Record<string, string[]> = {
   stage7_city: ['s7_far', 's7_mid', 's7_near'],
   stage8_space: ['s8_far', 's8_mid', 's8_near'],
   stageEX_sky: ['sEX_far', 'sEX_mid', 'sEX_near'],
+  stage_autumn: ['sAUT_far', 'sAUT_mid', 'sAUT_near'],
+  stage_abyss: ['sABY_far', 'sABY_mid', 'sABY_near'],
+  stage_crystal: ['sCRY_far', 'sCRY_mid', 'sCRY_near'],
+  stage_biomech: ['sBIO_far', 'sBIO_mid', 'sBIO_near'],
+  stage_horizon: ['sHOR_far', 'sHOR_mid', 'sHOR_near'],
+  stage_matrix: ['sMTX_far', 'sMTX_mid', 'sMTX_near'],
 };
 
 export function ensureStageTextures(scene: Phaser.Scene, stageId: string): void {

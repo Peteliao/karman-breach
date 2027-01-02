@@ -6,7 +6,7 @@ export const stage7City: StageConfig = {
     id: 'stage7_city',
     name: '霓虹都市 & 轨道电梯',
     subtitle: 'NEON METROPOLIS',
-    stageNumber: '07',
+    stageNumber: '11',
     bgmKey: 'stage7',
     baseScrollSpeed: 168,
     enemyBulletPalette: { normal: '#ffd24a', heavy: '#ff445f', outlineDark: false },

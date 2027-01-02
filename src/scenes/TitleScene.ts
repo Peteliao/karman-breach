@@ -221,7 +221,7 @@ export class TitleScene extends Phaser.Scene {
     this.buildCheckpointRow(404, checkpoint);
 
     // ---- mode cards ----
-    this.createModeCard(456, '战役远征', 'CAMPAIGN · 8 MAIN + 1 HIDDEN', '长局多幕战役 · 15 分钟起 · 幕末可主动延战 · 每幕自动存档', 0x5fe8ff, '#5fe8ff', '战', () => {
+    this.createModeCard(456, '战役远征', 'CAMPAIGN · 15 STAGES', '十五关长局多幕战役 · 15 分钟起 · 幕末可主动延战 · 每幕自动存档', 0x5fe8ff, '#5fe8ff', '战', () => {
       if (this.confirmOpen) return;
       const cp = loadCheckpointData();
       if (cp) {
@@ -232,7 +232,7 @@ export class TitleScene extends Phaser.Scene {
     });
     this.buildStageSelector(504);
 
-    this.createModeCard(554, '首领连战', 'BOSS RUSH · 9 BOSSES', '九大首领无缝连战 · 初始火力 Lv.3 · 独立排行榜', 0xffc857, '#ffc857', 'B', () => {
+    this.createModeCard(554, '首领连战', 'BOSS RUSH · 15 BOSSES', '十五大首领无缝连战 · 初始火力 Lv.3 · 独立排行榜', 0xffc857, '#ffc857', 'B', () => {
       if (this.confirmOpen) return;
       this.startGame('bossRush', 0);
     });
@@ -292,8 +292,8 @@ export class TitleScene extends Phaser.Scene {
 
     // ---- secrets & footer ----
     const secretLine = storage.data.exUnlocked
-      ? '★ 隐藏关 EX 已发现：在 Stage 03 摧毁加密通信塔后飞入「古代浮空圣殿」'
-      : '隐藏关 EX：在 Stage 03 找到并摧毁仅出现数秒的蓝色「加密通信塔」';
+      ? '★ 全 15 关主线：荒漠 → 枫城 → 深海 → 水晶 → 浮空圣殿 → 深空 → 异星巢穴 → 黑洞视界 → AI 导演矩阵'
+      : '★ 全 15 关主线 · 第 10 关「古代浮空圣殿」 · 第 15 关「AI 导演矩阵空间」终极真相';
     this.add.text(W / 2, 800, secretLine, {
       fontFamily: FONT, fontSize: '10px', color: storage.data.exUnlocked ? '#ffd76a' : '#b6d0ec',
     }).setOrigin(0.5).setDepth(5);
@@ -356,7 +356,7 @@ export class TitleScene extends Phaser.Scene {
     } else if (allowAutoParams && params.get('auto')) {
       const modeParam = params.get('mode');
       const mode: GameMode = modeParam === 'bossRush' || modeParam === 'endless' ? modeParam : 'campaign';
-      const stage = clamp(Math.floor(Number(params.get('stage') ?? 0)) || 0, 0, mode === 'bossRush' ? 8 : 7);
+      const stage = clamp(Math.floor(Number(params.get('stage') ?? 0)) || 0, 0, CAMPAIGN_STAGES.length - 1);
       this.time.delayedCall(250, () => this.startGame(mode, stage, true));
     }
   }
@@ -709,7 +709,7 @@ export class TitleScene extends Phaser.Scene {
     this.selectorText = this.add.text(288, y, '', {
       fontFamily: FONT, fontSize: '11px', fontStyle: 'bold', color: '#f2fbff',
     }).setOrigin(0.5).setDepth(5);
-    this.selectorHint = this.add.text(438, y, '1/8', {
+    this.selectorHint = this.add.text(438, y, `1/${CAMPAIGN_STAGES.length}`, {
       fontFamily: MONO, fontSize: '10px', color: '#9cb6d4',
     }).setOrigin(1, 0.5).setDepth(5);
 
@@ -723,6 +723,23 @@ export class TitleScene extends Phaser.Scene {
       event.stopPropagation();
       this.changeStage(1);
     });
+    // 滑动 / 拖拽翻页：在选关条上横向滑动超过 28px 即切换上一关 / 下一关
+    const barZone = this.add.rectangle(270, y, 412, 32, 0xffffff, 0.001).setDepth(6).setInteractive({ useHandCursor: true, draggable: false });
+    let dragStartX: number | null = null;
+    barZone.on('pointerdown', (p: Phaser.Input.Pointer) => { dragStartX = p.x; });
+    barZone.on('pointerup', (p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => {
+      if (dragStartX === null) return;
+      const dx = p.x - dragStartX;
+      dragStartX = null;
+      if (Math.abs(dx) < 28) return;
+      event.stopPropagation();
+      this.changeStage(dx < 0 ? 1 : -1);
+    });
+    // 键盘左右键翻关（标题页）
+    this.input.keyboard?.on('keydown-LEFT', () => { if (!this.confirmOpen) this.changeStage(-1); });
+    this.input.keyboard?.on('keydown-RIGHT', () => { if (!this.confirmOpen) this.changeStage(1); });
+    this.input.keyboard?.on('keydown-PAGEUP', () => { if (!this.confirmOpen) this.changeStage(-5); });
+    this.input.keyboard?.on('keydown-PAGEDOWN', () => { if (!this.confirmOpen) this.changeStage(5); });
     this.refreshStageSelector();
   }
 
@@ -824,8 +841,9 @@ export class TitleScene extends Phaser.Scene {
   private refreshStageSelector(): void {
     const stage = CAMPAIGN_STAGES[clamp(this.selectedStage, 0, CAMPAIGN_STAGES.length - 1)];
     this.selectorText.setText(`STAGE ${stage.theme.stageNumber} · ${stage.theme.name}`);
+    this.selectorText.setFontSize(stage.theme.name.length > 9 ? 10 : 11);
     const max = clamp(storage.data.unlockedStage, 0, CAMPAIGN_STAGES.length - 1);
-    this.selectorHint.setText(`${this.selectedStage + 1}/8`);
+    this.selectorHint.setText(`${this.selectedStage + 1}/${CAMPAIGN_STAGES.length}`);
     this.leftArrow.setAlpha(this.selectedStage > 0 ? 1 : 0.25);
     this.rightArrow.setAlpha(this.selectedStage < max ? 1 : 0.25);
   }
