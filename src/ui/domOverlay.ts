@@ -820,6 +820,8 @@ export function showTitleSettings(
     onToggleLock: () => void;
     onResetAi: () => void;
     onClose: () => void;
+    /** iOS viewport / bottom black-bar forensics panel (v3.6.x). */
+    onViewportDiagnostics?: () => void;
   },
 ): void {
   const node = layer('title-settings');
@@ -881,6 +883,15 @@ export function showTitleSettings(
             <button type="button" class="kb-pill" data-act="set-reset" style="--pill:#ff6a7a">${escHtml(t('common.reset'))}</button>
           </div>
         </section>
+        <section class="kb-set-sec">
+          <div class="kb-set-toggle-row">
+            <div>
+              <b>视口与黑条取证</b>
+              <small>采集 iOS 视口 / DOM / Phaser 尺寸，定位底部黑条根因</small>
+            </div>
+            <button type="button" class="kb-pill is-active" data-act="set-vpdiag" style="--pill:#5fe8ff">视口取证 (iOS)</button>
+          </div>
+        </section>
       </div>
       <div class="kb-set-foot">
         <button type="button" class="kb-stage-btn primary" data-act="set-close">${escHtml(t('common.done'))}</button>
@@ -901,6 +912,9 @@ export function showTitleSettings(
   }
   bindAction(node, '[data-act="set-lock"]', () => actions.onToggleLock());
   bindAction(node, '[data-act="set-reset"]', () => actions.onResetAi());
+  if (actions.onViewportDiagnostics) {
+    bindAction(node, '[data-act="set-vpdiag"]', () => actions.onViewportDiagnostics?.());
+  }
   node.querySelectorAll<HTMLElement>('[data-act="set-close"]').forEach((btn) => {
     let armed: number | null = null;
     btn.addEventListener('pointerdown', (event) => {

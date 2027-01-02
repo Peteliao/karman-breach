@@ -40,6 +40,7 @@ import type { GameStartData } from './GameScene';
 import { hdTextMirror } from '../ui/hdText';
 import { shortStageNameByIndex as shortStageName } from '../config/stageShortNames';
 import * as domUi from '../ui/domOverlay';
+import { openViewportDiagnostics } from '../ui/ViewportDiagnostics';
 import {
   dismissHealthyPlaySplash,
   isHealthySplashSkippedToday,
@@ -383,6 +384,24 @@ export class TitleScene extends Phaser.Scene {
     this.genText = this.add.text(524, L.footer2Y, `GEN #${aiDirector.profile.generation}`, {
       fontFamily: MONO, fontSize: '8.5px', color: '#5f7597',
     }).setOrigin(1, 0.5).setDepth(5);
+
+    // ---- viewport forensics easter egg: tap the footer version 5× ----
+    // Mobile users have no F9 key; 5 consecutive taps on the footer version
+    // line open the read-only iOS viewport diagnostics panel.
+    const vpZone = this.add.rectangle(W / 2, L.footer1Y, 380, 64, 0xffffff, 0.001).setDepth(7).setInteractive();
+    let vpTapCount = 0;
+    let vpLastTapAt = 0;
+    vpZone.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => {
+      event.stopPropagation();
+      const now = performance.now();
+      vpTapCount = now - vpLastTapAt > 1400 ? 1 : vpTapCount + 1;
+      vpLastTapAt = now;
+      if (vpTapCount >= 5) {
+        vpTapCount = 0;
+        audio.playSfx('click');
+        openViewportDiagnostics(this.game);
+      }
+    });
 
     /* ---- audio unlock ---- */
     audio.startBgm('title');
@@ -1019,6 +1038,10 @@ export class TitleScene extends Phaser.Scene {
         domUi.updateTitleSettings(this.settingsState());
       },
       onClose: () => this.closeSettings(),
+      onViewportDiagnostics: () => {
+        audio.playSfx('click');
+        openViewportDiagnostics(this.game);
+      },
     });
   }
 
