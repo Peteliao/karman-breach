@@ -13,6 +13,15 @@
 
 **在线试玩地址：** <https://peteliao.github.io/karman-breach/> · **开源协议：** [GNU GPL-3.0](LICENSE) · **运行平台：** 桌面浏览器、iOS、Android
 
+> **v3.5.3 · iOS 全面屏底部黑条修复：画布/背景铺满物理屏，HUD 避开 Home 横条**
+>
+> - **问题根因**：iOS 主屏 Standalone（含部分 WebView）中 `100dvh / innerHeight / visualViewport.height` 少算底部 Home 横条安全区（约 34px），画布与关卡/标题背景在安全区上沿被截断，露出约 34~40px 纯黑断层条。
+> - **容器与根高度**：`index.html` 补全 `maximum-scale=1, user-scalable=no, viewport-fit=cover`；`html/body` 锁定 100% 高度、`overflow:hidden` 与 `overscroll-behavior:none`（官网落地页保留 `body.kb-site` 内部滚动）；移除容器上的安全区 padding，`#game-container` 改为 `position:fixed; inset:0; width/height:100%; min-height:-webkit-fill-available`，由 `#stage-frame`（`translateZ(0)`）作包含块兼容桌面居中舞台；`html.ios-standalone` / `@media (display-mode: standalone)` 下使用 `calc(100dvh + env(safe-area-inset-bottom))`。
+> - **精确测量补偿**：新增 `src/utils/displayMode.ts` 同步 `html.ios-standalone`；`game.ts` 在 iOS standalone 下以物理屏高（`screenH`）补齐被少算的那段高度，桌面 PWA / Safari 标签页保持实时视口高度不加成；新增 `display-mode` / `orientationchange` / `pageshow` 监听，安全区变化也会重排画布。
+> - **背景与 HUD**：`TitleScene` 背景/地球、`ParallaxBg` 全图层与暗角铺满修正后的完整 `GAME_HEIGHT`，画布背景贯穿至 Home 横条背后；`HUDScene` 底部交互栏（生命 / 武器 / AI AUTO / BOMB）继续垫在安全区上方可点、不裁切。
+> - **F9 视口诊断**：调试卡最末新增 `VP: innerH/clientH/screenH | safeB: Xpx | standalone: Y/N | canvasH: Z`，方便真机一秒回传数值定位。
+> - 校验：无头 Chrome 覆盖 PC 1280×800、390×844 + safeBottom 34px、390×844 + `.ios-standalone` 及模拟短 dvh（810 → 844）四场景全部零黑条、零溢出、零报错；回归 `qa:mobileui` 104/104、`qa:ui` 39/39、`qa:splash` 72/72、`qa:site` 15/15、`qa:exit` 16/16、`qa:flagship` 211/211；PWA 预缓存约 3641 KiB（< 5 MiB）。
+
 > **v3.5.2 · 新地图纯净渲染：修复熔岩关旧图叠加与进关旧图闪现**
 >
 > - **HD 新地图优先渲染**：`ParallaxBg` 改为 `hd / legacy / pending` 三态——HD 地形就绪时只渲染 HD 地面层，不再叠加旧程序化地图层与旧特效层（熔岩关按旧图坐标重绘岩浆河/铁桥的 `s6_glow`、`s6_fore` 等已彻底移除）；仅当 HD 不可用或加载失败时才回退完整五层程序化底图。同步排查并清理全部 15 关的同类旧图残留（如基地关 `s3_beacons` 旧信标层、各关旧前景层与遮挡层）。

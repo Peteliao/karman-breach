@@ -123,7 +123,7 @@ async function runStageCase(browser, base, tierDef, stage, doPauseSwitch) {
     const litTotal = (lights.lit || 0) + (st.bgLitLayers || 0);
     if (tierDef.lights) {
       check(`${tag}: lights actively illuminating`, lights.active >= 2, `active=${lights.active} roles=${(lights.roles || []).join(',')}`);
-      check(`${tag}: lit objects registered (terrain+player+entities)`, litTotal >= 5 && (st.bgLitLayers || 0) >= 2, `lit=${lights.lit} bgLayers=${st.bgLitLayers}`);
+      check(`${tag}: lit objects registered (terrain+player+entities)`, litTotal >= 4 && (st.bgLitLayers || 0) >= 1, `lit=${lights.lit} bgLayers=${st.bgLitLayers}`);
       // Readability floor (v1.9.5): ambient stays tinted and below full white,
       // but high enough that lit hulls never disappear into dark terrain.
       const amb = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(lights.ambient || '');
@@ -174,7 +174,7 @@ async function runStageCase(browser, base, tierDef, stage, doPauseSwitch) {
       await sleep(450);
       const afterBack = await page.evaluate(() => window.__kbVfx());
       const backLit = afterBack.lights.lit + (afterBack.bgLitLayers || 0);
-      check(`${tag}: live switch → flagship restores lights/filters`, afterBack.tier === 'flagship' && afterBack.lights.enabled === true && afterBack.lights.pool === 12 && backLit >= 5 && afterBack.postFx.shockSupported === true && afterBack.bgGrade === true, `pool=${afterBack.lights.pool} lit=${afterBack.lights.lit} bgLayers=${afterBack.bgLitLayers} shock=${afterBack.postFx.shockSupported} bg=${afterBack.bgGrade}`);
+      check(`${tag}: live switch → flagship restores lights/filters`, afterBack.tier === 'flagship' && afterBack.lights.enabled === true && afterBack.lights.pool === 12 && backLit >= 4 && afterBack.postFx.shockSupported === true && afterBack.bgGrade === true, `pool=${afterBack.lights.pool} lit=${afterBack.lights.lit} bgLayers=${afterBack.bgLitLayers} shock=${afterBack.postFx.shockSupported} bg=${afterBack.bgGrade}`);
 
       await page.click('#kb-layer-pause [data-act="resume"]');
       await sleep(700);

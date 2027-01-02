@@ -18,6 +18,7 @@ import * as domUi from '../ui/domOverlay';
 import { hdTextMirror } from '../ui/hdText';
 import { quality } from '../core/Quality';
 import { releaseWakeLock, requestWakeLock } from '../utils/wakeLock';
+import { isStandaloneDisplay } from '../utils/displayMode';
 import { WEAPONS, MAX_WEAPON_LEVEL } from '../config/weapons';
 import type { GameScene } from './GameScene';
 import type {
@@ -815,9 +816,9 @@ export class HUDScene extends Phaser.Scene {
     const c = this.add.container(0, 0).setDepth(HUD_DEPTH.overlay + 2).setVisible(false);
     const bg = this.add.graphics();
     bg.fillStyle(0x040914, 0.9);
-    bg.fillRoundedRect(10, 512, 372, 384, 10);
+    bg.fillRoundedRect(10, 512, 372, 428, 10);
     bg.lineStyle(1.2, 0x5fe8ff, 0.55);
-    bg.strokeRoundedRect(10, 512, 372, 384, 10);
+    bg.strokeRoundedRect(10, 512, 372, 428, 10);
     c.add(bg);
 
     const bars = this.add.graphics();
@@ -828,7 +829,7 @@ export class HUDScene extends Phaser.Scene {
       mono: true, bold: true, origin: [1, 0],
     }).setVisible(false);
     c.add([head, txt, paused]);
-    c.add(this.text(22, 876, 'F9 切换 AI 大脑 / 物理调试', 9, '#5f7597'));
+    c.add(this.text(22, 916, 'F9 切换 AI 大脑 / 物理调试', 9, '#5f7597'));
 
     this.aiDebugContainer = c;
     this.aiDebugHead = head;
@@ -843,6 +844,33 @@ export class HUDScene extends Phaser.Scene {
         if (this.aiDebugVisible) this.refreshAiDebug();
       },
     });
+  }
+
+  /** One-line viewport telemetry for the F9 card (iOS / WebView black-bar triage). */
+  private viewportDebugLine(): string {
+    let safeB = 0;
+    try {
+      const probe = document.createElement('div');
+      probe.style.cssText =
+        'position:fixed;top:0;left:0;width:1px;height:1px;visibility:hidden;pointer-events:none;'
+        + 'padding-bottom:env(safe-area-inset-bottom,0px);';
+      document.body.appendChild(probe);
+      safeB = parseFloat(getComputedStyle(probe).paddingBottom) || 0;
+      probe.remove();
+    } catch {
+      /* ignore */
+    }
+    let canvasH = 0;
+    try {
+      canvasH = this.game.canvas ? this.game.canvas.getBoundingClientRect().height : 0;
+    } catch {
+      /* ignore */
+    }
+    const innerH = Math.round(window.innerHeight || 0);
+    const clientH = Math.round(document.documentElement.clientHeight || 0);
+    const screenH = Math.round(window.screen?.height || 0);
+    const standalone = isStandaloneDisplay() ? 'Y' : 'N';
+    return `VP: ${innerH}/${clientH}/${screenH} | safeB: ${Math.round(safeB)}px | standalone: ${standalone} | canvasH: ${Math.round(canvasH)}`;
   }
 
   private toggleAiDebug(): void {
@@ -911,7 +939,8 @@ export class HUDScene extends Phaser.Scene {
       + `${perkLine}\n`
       + `已选：${ownedShort || '无'}\n`
       + `--- 最近决策 ---\n`
-      + `${d.logs[0] || '—'}\n${d.logs[1] || '—'}\n${d.logs[2] || '—'}`,
+      + `${d.logs[0] || '—'}\n${d.logs[1] || '—'}\n${d.logs[2] || '—'}\n`
+      + this.viewportDebugLine(),
     );
     this.aiDebugPausedText?.setVisible(d.telemetryPaused);
     bars.clear();

@@ -2,6 +2,7 @@ import './site.css';
 import { setupPwa } from '../pwa';
 import { FEATURES, SITE_CONFIG, STATS } from './config';
 import { getAttribution, track } from './analytics';
+import { syncDisplayModeClass } from '../utils/displayMode';
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
@@ -66,7 +67,13 @@ async function enterGame(pushHistory = true): Promise<void> {
   gameRoot.hidden = false;
   document.body.classList.remove('kb-site');
   document.body.classList.add('kb-game');
+  document.documentElement.classList.add('kb-game');
+  // Sync the standalone class again right before boot (display-mode may have
+  // changed while the user sat on the landing page).
+  syncDisplayModeClass();
   window.scrollTo(0, 0);
+  document.documentElement.scrollTop = 0;
+  document.body.scrollTop = 0;
 
   if (pushHistory) {
     const url = new URL(window.location.href);
@@ -89,6 +96,7 @@ function leaveGame(pushHistory = true): void {
   siteRoot.hidden = false;
   document.body.classList.remove('kb-game');
   document.body.classList.add('kb-site');
+  document.documentElement.classList.remove('kb-game');
   track('back_to_site');
 
   if (pushHistory) {
@@ -118,6 +126,12 @@ function bindPlayButtons(): void {
 /* ------------------------------------------------------------------ */
 
 function main(): void {
+  syncDisplayModeClass();
+  try {
+    window.matchMedia?.('(display-mode: standalone)')?.addEventListener?.('change', syncDisplayModeClass);
+  } catch {
+    /* older Safari */
+  }
   renderStaticSections();
   bindPlayButtons();
   track('pageview');

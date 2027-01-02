@@ -2,6 +2,16 @@
   color-scheme: dark;
   --kb-bg: #02030c;
   --kb-cyan: #5fe8ff;
+  /* Live game viewport height. JS updates --kb-vh (px) on boot/resize; this is
+     the pure-CSS fallback, with iOS standalone compensating the home-bar strip
+     that 100dvh / innerHeight under-report there. */
+  --kb-game-h: 100dvh;
+}
+
+@supports not (height: 100dvh) {
+  :root {
+    --kb-game-h: 100vh;
+  }
 }
 
 * {
@@ -15,18 +25,22 @@ body {
   padding: 0;
   width: 100%;
   height: 100%;
-  min-height: 100%;
-  background:
-    radial-gradient(ellipse 80% 60% at 50% 20%, rgba(44, 78, 150, 0.35), transparent 65%),
-    radial-gradient(ellipse 70% 50% at 80% 90%, rgba(108, 56, 170, 0.28), transparent 70%),
-    #02030c;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: #02030c;
   font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
 
-/* Game mode locks the viewport to the portrait stage; site mode stays scrollable. */
+/* The landing site scrolls inside body; game mode locks the viewport. */
+body.kb-site {
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 body.kb-game {
   height: 100%;
   overflow: hidden;
@@ -36,6 +50,20 @@ body.kb-game {
   -webkit-user-select: none;
   /* Deep-space base everywhere (#11): the screen can never flash white. */
   background: #02030c;
+}
+
+/* iOS installed-PWA / standalone: 100dvh & innerHeight miss the bottom safe
+   area (~34px), leaving a dead band under the map. Add the home-indicator inset
+   back so the canvas reaches the physical bottom edge; ordinary desktop and
+   Safari-tab layouts never get this class. */
+html.ios-standalone {
+  --kb-game-h: calc(100dvh + env(safe-area-inset-bottom, 0px));
+}
+
+@media (display-mode: standalone) {
+  html:not(.ios-standalone) {
+    --kb-game-h: calc(100dvh + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 #game-root[hidden] {
@@ -109,18 +137,21 @@ body.kb-layer-open #site-back {
   top: 0;
   left: 0;
   width: 100%;
-  height: 100vh;
-  height: var(--kb-vh, 100vh);
+  height: var(--kb-vh, var(--kb-game-h));
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
   background: #02030c;
 }
 
 #stage-frame {
   position: relative;
-  width: min(100vw, calc(var(--kb-vh, 100vh) * 540 / 960));
-  height: min(var(--kb-vh, 100vh), calc(100vw * 960 / 540));
+  /* Containing block for the fixed #game-container below, so the container
+     still fills the framed desktop stage while reaching the full mobile view. */
+  transform: translateZ(0);
+  width: min(100vw, calc(var(--kb-vh, var(--kb-game-h)) * 540 / 960));
+  height: min(var(--kb-vh, var(--kb-game-h)), calc(100vw * 960 / 540));
   aspect-ratio: 540 / 960;
   border-radius: 20px;
   overflow: hidden;
@@ -133,12 +164,23 @@ body.kb-layer-open #site-back {
     0 0 180px rgba(138, 92, 255, 0.12);
 }
 
+/* Fills the stage frame edge-to-edge (the canvas backdrop runs straight behind
+   the home indicator; HUD controls keep their own safe-area inset). */
 #game-container {
-  position: absolute;
-  inset: 0;
+  position: fixed;
+  top: 0;
+  left: 0;
   width: 100%;
   height: 100%;
+  min-height: -webkit-fill-available;
+  overflow: hidden;
   background: #02030c;
+}
+
+@media (max-width: 620px) {
+  html.ios-standalone #game-container {
+    height: var(--kb-vh, calc(100dvh + env(safe-area-inset-bottom, 0px)));
+  }
 }
 
 #game-container canvas {

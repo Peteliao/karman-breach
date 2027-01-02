@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { GAME_HEIGHT, GAME_WIDTH, SAFE_BOTTOM, SAFE_TOP, VIEW_RESIZE_EVENT, setViewMetrics } from './constants';
 import { syncPhysicsDebug } from './core/PhysicsLifecycle';
+import { syncDisplayModeClass } from './utils/displayMode';
 import { BootScene } from './scenes/BootScene';
 import { PreloadScene } from './scenes/PreloadScene';
 import { TitleScene } from './scenes/TitleScene';
@@ -31,6 +32,8 @@ let monitorTimer: number | null = null;
 let systemToastTimer: number | null = null;
 let resizeTimer: number | null = null;
 let lastViewHeight = 0;
+let lastSafeTop = 0;
+let lastSafeBottom = 0;
 let contextLostTimer: number | null = null;
 let docListenersInstalled = false;
 
@@ -65,11 +68,11 @@ function readSafeAreaInsets(): { top: number; bottom: number } {
  *   - standalone: the large viewport (100lvh, full screen incl. home bar area);
  *   - browser:    the live visible viewport (innerHeight / visualViewport).
  */
-function readLargeViewportHeight(): number {
+function measureCssViewportHeight(cssHeight: string): number {
   try {
     const probe = document.createElement('div');
     probe.style.cssText =
-      'position:fixed;top:0;left:0;width:1px;height:100vh;height:100lvh;visibility:hidden;pointer-events:none;';
+      `position:fixed;top:0;left:0;width:1px;visibility:hidden;pointer-events:none;height:${cssHeight};`;
     document.body.appendChild(probe);
     const h = probe.getBoundingClientRect().height;
     probe.remove();
@@ -79,14 +82,47 @@ function readLargeViewportHeight(): number {
   }
 }
 
+function isIOSDevice(): boolean {
+  try {
+    if (/iPhone|iPad|iPod/i.test(navigator.userAgent || '')) return true;
+    // iPadOS 13+ masquerades as macOS desktop but reports touch points.
+    return navigator.platform === 'MacIntel' && (navigator.maxTouchPoints ?? 0) > 1;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Publishes `--kb-vh` (the CSS height the game frame should fill).
+ *
+ * On iOS Home-Screen (standalone) webviews `100dvh` / `innerHeight` /
+ * `visualViewport.height` can all report the layout viewport WITHOUT the bottom
+ * home-indicator safe area (~34px), which left a dead black band under the
+ * canvas. There the physical screen height (CSS px) is used when it is only
+ * ~one safe area taller than the reported viewport; desktop PWAs, Safari tabs
+ * and other browsers keep the plain live viewport height.
+ */
 function syncAppHeightVar(): void {
   try {
-    const standalone =
-      window.matchMedia?.('(display-mode: standalone)').matches === true
-      || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+    const root = document.documentElement;
+    const standalone = syncDisplayModeClass();
     const visible = Math.max(window.innerHeight || 0, window.visualViewport?.height || 0);
-    const h = standalone ? Math.max(visible, readLargeViewportHeight()) : visible;
-    if (h > 0) document.documentElement.style.setProperty('--kb-vh', `${Math.round(h)}px`);
+    let h = visible;
+    if (standalone) {
+      const dvh = measureCssViewportHeight('100dvh');
+      const lvh = measureCssViewportHeight('100lvh');
+      const base = Math.max(visible, dvh, lvh);
+      h = base;
+      if (isIOSDevice()) {
+        const screenH = Math.max(window.screen?.width || 0, window.screen?.height || 0);
+        const shortfall = screenH - base;
+        if (shortfall > 0 && shortfall <= 140) h = screenH;
+      }
+    }
+    if (h > 0) {
+      root.style.setProperty('--kb-vh', `${Math.round(h)}px`);
+      root.style.setProperty('--kb-visible-h', `${Math.round(visible)}px`);
+    }
   } catch {
     /* never block boot on a CSS var */
   }
@@ -121,8 +157,12 @@ function applyGameSize(): void {
   if (!game) return;
   computeViewMetrics();
   syncOverlayScale();
-  if (GAME_HEIGHT !== lastViewHeight) {
+  const changed =
+    GAME_HEIGHT !== lastViewHeight || SAFE_TOP !== lastSafeTop || SAFE_BOTTOM !== lastSafeBottom;
+  if (changed) {
     lastViewHeight = GAME_HEIGHT;
+    lastSafeTop = SAFE_TOP;
+    lastSafeBottom = SAFE_BOTTOM;
     try {
       game.scale.setGameSize(GAME_WIDTH, GAME_HEIGHT);
     } catch {
@@ -235,8 +275,11 @@ export function bootGame(): Phaser.Game {
     return game;
   }
 
+  syncDisplayModeClass();
   computeViewMetrics();
   lastViewHeight = GAME_HEIGHT;
+  lastSafeTop = SAFE_TOP;
+  lastSafeBottom = SAFE_BOTTOM;
   installDocListeners();
 
   const params = new URLSearchParams(window.location.search);
@@ -316,7 +359,14 @@ export function bootGame(): Phaser.Game {
 
     // Viewport / orientation / visual-viewport changes re-derive the view metrics.
     window.addEventListener('resize', handleViewportResize);
+    window.addEventListener('orientationchange', handleViewportResize);
+    window.addEventListener('pageshow', handleViewportResize);
     window.visualViewport?.addEventListener('resize', handleViewportResize);
+    try {
+      window.matchMedia?.('(display-mode: standalone)')?.addEventListener?.('change', handleViewportResize);
+    } catch {
+      /* older Safari has no MediaQueryList listener */
+    }
 
     installTouchPointerHealer(g);
     startBackButtonMonitor();
