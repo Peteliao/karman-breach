@@ -66,6 +66,9 @@ class HdAssetLoaderImpl {
   private atlasFrames = new Map<string, ResolvedTexture>();
   private pending = new Set<string>();
   private done = new Set<string>();
+  /** stageId -> promise resolving once that stage's terrain batch settled. */
+  private stageLoads = new Map<string, Promise<void>>();
+  private stageSettled = new Set<string>();
   private sfxRequested = false;
   private scene: Phaser.Scene | null = null;
 
@@ -277,18 +280,66 @@ class HdAssetLoaderImpl {
     if (keys.length > 0) this.emit({ kind: 'terrain', stageId, keys });
   }
 
-  /** Kicks off (once) the HD terrain download for a stage. */
-  prefetchStage(scene: Phaser.Scene, stageId: string): void {
-    void this.init(scene).then((m) => {
-      if (!m || !m.terrain?.[stageId]) return;
-      const jobKey = `stage:${stageId}`;
-      if (this.pending.has(jobKey) || this.done.has(jobKey)) return;
-      this.pending.add(jobKey);
-      void this.stageOf(m, scene, stageId).finally(() => {
-        this.pending.delete(jobKey);
-        this.done.add(jobKey);
-      });
+  /** Whether the manifest declares any HD terrain entry for this stage. */
+  hasTerrain(stageId: string): boolean {
+    const terrain = this.manifest?.terrain?.[stageId];
+    if (!terrain || typeof terrain !== 'object') return false;
+    for (const entry of Object.values(terrain)) {
+      if (entry && typeof entry === 'object' && entry.url) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Whether the loader still owes this stage an HD terrain attempt: either the
+   * manifest is not in yet, or it declares terrain that has not settled yet.
+   */
+  expectsTerrain(stageId: string): boolean {
+    if (!this.manifestLoaded) return true;
+    return this.hasTerrain(stageId);
+  }
+
+  /** True once the stage's terrain batch has finished (loaded or failed). */
+  isStageSettled(stageId: string): boolean {
+    return this.stageSettled.has(stageId);
+  }
+
+  /**
+   * Kicks off (once) the HD terrain download for a stage and resolves when the
+   * batch has finished loading, failed, or `timeoutMs` elapsed (0 = no cap).
+   * Never rejects.
+   */
+  waitStage(scene: Phaser.Scene, stageId: string, timeoutMs = 2500): Promise<void> {
+    const p = this.prefetchStage(scene, stageId);
+    if (!(timeoutMs > 0)) return p;
+    return new Promise<void>((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const done = () => {
+        if (timer !== undefined) clearTimeout(timer);
+        resolve();
+      };
+      timer = setTimeout(done, timeoutMs);
+      void p.then(done, done);
     });
+  }
+
+  /** Kicks off (once) the HD terrain download for a stage. */
+  prefetchStage(scene: Phaser.Scene, stageId: string): Promise<void> {
+    const existing = this.stageLoads.get(stageId);
+    if (existing) return existing;
+    const job = this.init(scene)
+      .then((m) => {
+        if (!m || !this.hasTerrain(stageId)) return;
+        return this.stageOf(m, scene, stageId);
+      })
+      .catch(() => {
+        /* terrain HD is strictly best-effort: procedural fallback stays */
+      })
+      .finally(() => {
+        this.stageSettled.add(stageId);
+      });
+    this.stageLoads.set(stageId, job);
+    return job;
   }
 
   /** Kicks off the HD download for player / enemies / bosses / mini-bosses / particles. */

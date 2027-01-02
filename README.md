@@ -13,6 +13,12 @@
 
 **在线试玩地址：** <https://peteliao.github.io/karman-breach/> · **开源协议：** [GNU GPL-3.0](LICENSE) · **运行平台：** 桌面浏览器、iOS、Android
 
+> **v3.5.2 · 新地图纯净渲染：修复熔岩关旧图叠加与进关旧图闪现**
+>
+> - **HD 新地图优先渲染**：`ParallaxBg` 改为 `hd / legacy / pending` 三态——HD 地形就绪时只渲染 HD 地面层，不再叠加旧程序化地图层与旧特效层（熔岩关按旧图坐标重绘岩浆河/铁桥的 `s6_glow`、`s6_fore` 等已彻底移除）；仅当 HD 不可用或加载失败时才回退完整五层程序化底图。同步排查并清理全部 15 关的同类旧图残留（如基地关 `s3_beacons` 旧信标层、各关旧前景层与遮挡层）。
+> - **进关不再闪现老地图**：`HdAssetLoader` 新增按关卡缓存的加载 Promise 与 `waitStage / hasTerrain / expectsTerrain / isStageSettled`；标题页选关即预取 HD 地形，出发时先等待目标关 HD 地形就绪（最长 2.5s，黑屏淡出中完成）再启动 `GameScene`，首帧即为新地图。HD 加载中（切关 / 重开等路径）不绘制任何底图，加载完成淡入新地图，失败或超时才回退旧底图。
+> - 校验：15 关逐个进入首帧即 `hd_*` 单层新地图，零旧图叠加；模拟 HD 延迟 900ms / 4500ms 与 404 失败，均不闪老地图且失败可正常回退；关卡切换、暂停重开正常零报错；`npm run qa:visuals` 26/26，`npm run qa:newstages` 48/50（2 项为既有标题文案断言），`tsc` / `npm run build` 通过。
+
 > **v3.5.1 · 弹层穿透 / 选关保持打开 / 水晶柱响应 / 返回首页加固**
 >
 > - **修复 DOM 弹层点击穿透**：Phaser 的 TouchManager / MouseManager 在 `window` 上监听 `touchstart / mousedown` 并同步向当前场景派发按下事件，之前点「⚙ 设置」里的说明文字（如「自动连射」）会命中标题页底层「出征关卡」热区而弹出 15 关选关面板。现给 `#kb-overlay` 根节点挂完整输入屏蔽（touch / mouse / pointer 共 11 类事件），开场健康提示层也补齐 `mousedown / mouseup` 屏蔽；所有 DOM 弹层按压不再泄漏进 Phaser，也不再误占触摸指针。

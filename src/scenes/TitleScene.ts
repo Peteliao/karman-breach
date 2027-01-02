@@ -12,7 +12,7 @@ import {
   applyTextResolution,
   clamp,
 } from '../constants';
-import { CAMPAIGN_STAGES } from '../config/stages';
+import { ALL_STAGES, CAMPAIGN_STAGES } from '../config/stages';
 import { getStageVisual } from '../config/stageVisuals';
 import { ensureTitleTextures } from '../core/BackgroundArt';
 import { HdAssetLoader } from '../core/HdAssetLoader';
@@ -130,6 +130,7 @@ export class TitleScene extends Phaser.Scene {
     // destroyed Text reference before refreshDifficultySelector touches it.
     this.genText = null;
     this.selectedStage = clamp(storage.data.unlockedStage, 0, CAMPAIGN_STAGES.length - 1);
+    this.prefetchSelectedStageHd();
     this.diffButtons = [];
     this.diffPillMeta = [];
     domUi.hideStageSelect();
@@ -827,6 +828,7 @@ export class TitleScene extends Phaser.Scene {
     const next = clamp(index, 0, max);
     if (next === this.selectedStage) return;
     this.selectedStage = next;
+    this.prefetchSelectedStageHd();
     audio.unlock();
     audio.playSfx('click');
     this.refreshStageSelector();
@@ -893,6 +895,7 @@ export class TitleScene extends Phaser.Scene {
     audio.playSfx('click');
     const next = clamp(index, 0, CAMPAIGN_STAGES.length - 1);
     this.selectedStage = next;
+    this.prefetchSelectedStageHd();
     this.refreshStageSelector();
     domUi.setStageSelectSelected(next);
     if (this.selectorText?.scene) {
@@ -1048,11 +1051,58 @@ export class TitleScene extends Phaser.Scene {
     });
   }
 
-  /** Final hand-off: camera fade-out, then boot GameScene. */
+  /** Warms the HD terrain cache for whichever stage the player is highlighting. */
+  private prefetchSelectedStageHd(): void {
+    const stage = CAMPAIGN_STAGES[clamp(this.selectedStage, 0, CAMPAIGN_STAGES.length - 1)];
+    if (stage) HdAssetLoader.prefetchStage(this, stage.theme.id);
+  }
+
+  /** Resolves which stage id GameScene will boot into (null when unknown/random). */
+  private enterStageId(data: GameStartData): string | null {
+    if (data.resumeCheckpoint) {
+      return loadCheckpointData()?.stageId ?? null;
+    }
+    const mode: GameMode = data.mode ?? 'campaign';
+    if (mode === 'endless') return null;
+    const order = mode === 'bossRush' ? ALL_STAGES : CAMPAIGN_STAGES;
+    const idx = clamp(Math.floor(data.startStageIndex ?? 0), 0, order.length - 1);
+    return order[idx]?.theme.id ?? null;
+  }
+
+  /** Final hand-off: camera fade-out, HD terrain preload, then boot GameScene. */
   private enterGameScene(data: GameStartData): void {
-    this.cameras.main.fadeOut(240, 3, 5, 15);
-    this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+    const cam = this.cameras.main;
+    const targetStageId = this.enterStageId(data);
+    if (targetStageId) HdAssetLoader.prefetchStage(this, targetStageId);
+
+    let fadeDone = false;
+    let hdDone = !targetStageId;
+    let started = false;
+    const tryStart = () => {
+      if (started || !fadeDone || !hdDone || !this.scene.isActive('TitleScene')) return;
+      started = true;
       this.scene.start('GameScene', data);
+    };
+
+    cam.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+      fadeDone = true;
+      tryStart();
     });
+    cam.fadeOut(240, 3, 5, 15);
+    // Safety net if the fade-complete event is ever swallowed.
+    this.time.delayedCall(360, () => {
+      fadeDone = true;
+      tryStart();
+    });
+
+    if (targetStageId) {
+      // Wait (bounded) for the target stage's HD map so GameScene builds its
+      // background straight from the HD texture — the legacy procedural map
+      // must never flash on screen before being swapped out.
+      void HdAssetLoader.waitStage(this, targetStageId, 2500).then(() => {
+        hdDone = true;
+        tryStart();
+      });
+    }
   }
 }

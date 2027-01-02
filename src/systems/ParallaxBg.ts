@@ -185,6 +185,16 @@ export class ParallaxBg {
   private moodCur: MoodState = { ...ZERO_MOOD };
   private moodTarget: MoodState = { ...ZERO_MOOD };
   private stageId = '';
+  /** Theme currently driving the background (used by deferred HD activation). */
+  private theme: StageThemeConfig | null = null;
+  /**
+   * hd      = HD ground map only (legacy procedural map layers are never built)
+   * legacy  = full procedural five-layer fallback (HD terrain unavailable)
+   * pending = HD terrain still loading: show neither map yet so the old
+   *           procedural map never flashes before the HD map takes over
+   */
+  private renderMode: 'none' | 'hd' | 'legacy' | 'pending' = 'none';
+  private pendingHdToken = 0;
   /** Overall mood progress 0..1 (drives the ColorMatrix grade). */
   private moodP = 0;
   private terrainLit = false;
@@ -255,45 +265,49 @@ export class ParallaxBg {
     for (const l of this.fadingFxLayers) l.sprite.setLighting(false);
   }
 
+  private groundDef(theme: StageThemeConfig): StageThemeConfig['layers'][number] | undefined {
+    return theme.layers.find((l) => l.role === 'L3_GROUND') ?? theme.layers[0];
+  }
+
+  private hdResolved(theme: StageThemeConfig): boolean {
+    const g = this.groundDef(theme);
+    return !!g && !!HdAssetLoader.resolve(g.key);
+  }
+
+  private hdState(theme: StageThemeConfig): 'hd' | 'pending' | 'legacy' {
+    if (this.hdResolved(theme)) return 'hd';
+    if (HdAssetLoader.expectsTerrain(theme.id) && !HdAssetLoader.isStageSettled(theme.id)) return 'pending';
+    return 'legacy';
+  }
+
+  private cancelPendingHd(): void {
+    this.pendingHdToken += 1;
+  }
+
   /**
-   * Re-resolves every layer texture after an HD terrain batch finished
-   * loading (hot-plug): swaps tile sprites to the HD key and refreshes tile
-   * metrics so scrolling stays seamless.
+   * Re-evaluates the current stage once HD terrain state changed:
+   *  - HD just arrived  → swap to the HD map (crossfade from a legacy fallback)
+   *  - HD failed / timed out while pending → build the procedural fallback
+   * `forceFallback` lets the pending grace timer resolve the waiting state even
+   * while the request is technically still in flight.
    */
-  refreshHd(): void {
-    const swap = (sprite: Phaser.GameObjects.TileSprite, baseKey: string): { w: number; h: number } => {
-      const texKey = HdAssetLoader.resolve(baseKey)?.key ?? baseKey;
-      if (sprite.scene && sprite.texture && sprite.texture.key !== texKey) {
-        try {
-          sprite.setTexture(texKey);
-        } catch {
-          /* keep procedural texture */
-        }
+  refreshHd(forceFallback = false): void {
+    const theme = this.theme;
+    if (!theme) return;
+    const state = this.hdState(theme);
+    if (state === 'hd') {
+      if (this.renderMode !== 'hd') {
+        this.cancelPendingHd();
+        const hadLegacy = this.renderMode === 'legacy';
+        this.applyStageLayers(theme, 'hd', hadLegacy ? 260 : 0, hadLegacy ? 260 : 180);
       }
-      this.applyHdTileScale(sprite, baseKey);
-      return this.texSize(sprite.texture?.key ?? baseKey);
-    };
-    for (const l of this.layers) {
-      const s = swap(l.sprite, l.def.key);
-      l.tileW = s.w;
-      l.tileH = s.h;
+      return;
     }
-    for (const l of this.fxLayers) {
-      const s = swap(l.sprite, l.def.key);
-      l.tileW = s.w;
-      l.tileH = s.h;
+    if (state === 'pending' && !forceFallback) return;
+    if (this.renderMode !== 'legacy') {
+      this.cancelPendingHd();
+      this.applyStageLayers(theme, 'legacy', 0, this.renderMode === 'pending' ? 120 : 260);
     }
-    for (const l of this.fadingLayers) {
-      const s = swap(l.sprite, l.def.key);
-      l.tileW = s.w;
-      l.tileH = s.h;
-    }
-    for (const l of this.fadingFxLayers) {
-      const s = swap(l.sprite, l.def.key);
-      l.tileW = s.w;
-      l.tileH = s.h;
-    }
-    this.applyLayerLighting();
   }
 
   /** Writes the interpolated stage grade into the camera ColorMatrix. */
@@ -505,91 +519,186 @@ export class ParallaxBg {
     return { sprite, def, baseAlpha, drift: 0 };
   }
 
-  loadStage(theme: StageThemeConfig, transitionMs = 0): void {
-    this.stageId = theme.id;
-    if (this.layers.length === 0 || transitionMs <= 0) {
-      this.destroy();
-      this.ensureOverlays();
-      for (const def of theme.layers) {
-        this.layers.push(this.makeLayer(def, def.alpha ?? 1));
+  /**
+   * Retires the layers currently on screen: either fades them out into the
+   * fading pools (withFade) or destroys them immediately.
+   */
+  private retireCurrent(
+    prevLayers: ActiveLayer[],
+    prevFx: ActiveFxLayer[],
+    prevEarth: ActiveEarth | null,
+    outMs: number,
+  ): void {
+    if (prevLayers.length === 0 && prevFx.length === 0 && !prevEarth) return;
+    const fadeOut = (sprite: Phaser.GameObjects.GameObject & { scene?: Phaser.Scene }, onDone?: () => void) => {
+      if (outMs <= 0) {
+        try {
+          this.scene.tweens.killTweensOf(sprite);
+        } catch {
+          /* already gone */
+        }
+        if (sprite.scene) sprite.destroy();
+        onDone?.();
+        return;
       }
-      for (const def of theme.fxLayers ?? []) {
-        this.fxLayers.push(this.makeFxLayer(def, def.alpha ?? 1));
-      }
-      if (theme.earth) this.earth = this.makeEarth(theme.earth, theme.earth.alpha ?? 1);
-      this.moodCur = { ...ZERO_MOOD };
-      this.moodTarget = { ...ZERO_MOOD };
-      this.syncViewSize();
-      this.refreshTier();
-      return;
-    }
-
-    this.ensureOverlays();
-    const previous = this.layers;
-    const prevFx = this.fxLayers;
-    const prevEarth = this.earth;
-    this.layers = [];
-    this.fxLayers = [];
-    this.earth = null;
-    for (const def of theme.layers) {
-      const layer = this.makeLayer(def, 0);
-      this.layers.push(layer);
-      this.scene.tweens.add({ targets: layer.sprite, alpha: layer.baseAlpha, duration: transitionMs, ease: 'Sine.easeInOut' });
-    }
-    for (const def of theme.fxLayers ?? []) {
-      const layer = this.makeFxLayer(def, 0);
-      this.fxLayers.push(layer);
-      this.scene.tweens.add({ targets: layer.sprite, alpha: layer.baseAlpha, duration: transitionMs, ease: 'Sine.easeInOut' });
-    }
-    if (theme.earth) {
-      const earth = this.makeEarth(theme.earth, 0);
-      this.earth = earth;
-      this.scene.tweens.add({ targets: earth.sprite, alpha: earth.baseAlpha, duration: transitionMs, ease: 'Sine.easeInOut' });
-    }
-    const fadeOut = (
-      sprite: Phaser.GameObjects.GameObject & { scene?: Phaser.Scene },
-      onDone?: () => void,
-    ) => {
       this.scene.tweens.add({
         targets: sprite,
         alpha: 0,
-        duration: transitionMs,
+        duration: outMs,
         ease: 'Sine.easeInOut',
         onComplete: () => {
           onDone?.();
-          if (sprite.scene) (sprite as Phaser.GameObjects.GameObject).destroy();
+          if (sprite.scene) sprite.destroy();
         },
       });
     };
-    for (const old of previous) {
-      this.fadingLayers.push(old);
-      fadeOut(old.sprite, () => {
-        const idx = this.fadingLayers.indexOf(old);
-        if (idx >= 0) this.fadingLayers.splice(idx, 1);
-      });
+    for (const old of prevLayers) {
+      if (outMs > 0) {
+        this.fadingLayers.push(old);
+        fadeOut(old.sprite, () => {
+          const idx = this.fadingLayers.indexOf(old);
+          if (idx >= 0) this.fadingLayers.splice(idx, 1);
+        });
+      } else {
+        fadeOut(old.sprite);
+      }
     }
     for (const old of prevFx) {
-      this.fadingFxLayers.push(old);
-      fadeOut(old.sprite, () => {
-        const idx = this.fadingFxLayers.indexOf(old);
-        if (idx >= 0) this.fadingFxLayers.splice(idx, 1);
-      });
+      if (outMs > 0) {
+        this.fadingFxLayers.push(old);
+        fadeOut(old.sprite, () => {
+          const idx = this.fadingFxLayers.indexOf(old);
+          if (idx >= 0) this.fadingFxLayers.splice(idx, 1);
+        });
+      } else {
+        fadeOut(old.sprite);
+      }
     }
     if (prevEarth) fadeOut(prevEarth.sprite);
+  }
 
+  /**
+   * Builds the active background for a stage.
+   *  - 'hd'     : ONLY the HD ground map (old procedural map layers are dropped
+   *               so they can never double-expose over the new map)
+   *  - 'legacy' : the full procedural five-layer fallback (HD unavailable)
+   */
+  private applyStageLayers(theme: StageThemeConfig, mode: 'hd' | 'legacy', outMs: number, inMs: number): void {
+    const prevLayers = this.layers;
+    const prevFx = this.fxLayers;
+    const prevEarth = this.earth;
+    this.retireCurrent(prevLayers, prevFx, prevEarth, outMs);
+
+    this.layers = [];
+    this.fxLayers = [];
+    this.earth = null;
+    this.renderMode = mode;
+    this.ensureOverlays();
+
+    if (mode === 'hd') {
+      const g = this.groundDef(theme);
+      if (g) {
+        const layer = this.makeLayer(g, inMs > 0 ? 0 : 1);
+        this.layers.push(layer);
+        if (inMs > 0) {
+          this.scene.tweens.add({ targets: layer.sprite, alpha: 1, duration: inMs, ease: 'Sine.easeInOut' });
+        }
+      }
+    } else {
+      for (const def of theme.layers) {
+        const layer = this.makeLayer(def, inMs > 0 ? 0 : (def.alpha ?? 1));
+        this.layers.push(layer);
+        if (inMs > 0) {
+          this.scene.tweens.add({ targets: layer.sprite, alpha: layer.baseAlpha, duration: inMs, ease: 'Sine.easeInOut' });
+        }
+      }
+      for (const def of theme.fxLayers ?? []) {
+        const layer = this.makeFxLayer(def, inMs > 0 ? 0 : (def.alpha ?? 1));
+        this.fxLayers.push(layer);
+        if (inMs > 0) {
+          this.scene.tweens.add({ targets: layer.sprite, alpha: layer.baseAlpha, duration: inMs, ease: 'Sine.easeInOut' });
+        }
+      }
+      if (theme.earth) {
+        const earth = this.makeEarth(theme.earth, inMs > 0 ? 0 : (theme.earth.alpha ?? 1));
+        this.earth = earth;
+        if (inMs > 0) {
+          this.scene.tweens.add({ targets: earth.sprite, alpha: earth.baseAlpha, duration: inMs, ease: 'Sine.easeInOut' });
+        }
+      }
+    }
+
+    if (outMs <= 0) {
+      this.moodCur = { ...ZERO_MOOD };
+      this.moodTarget = { ...ZERO_MOOD };
+    }
     this.syncViewSize();
     this.refreshTier();
 
     // Subtle cinematic vignette breath during stage crossfade
-    if (this.vignette) {
+    if (outMs > 0 && prevLayers.length > 0 && this.vignette) {
       this.scene.tweens.add({
         targets: this.vignette,
         alpha: 0.92,
-        duration: transitionMs * 0.35,
+        duration: outMs * 0.35,
         yoyo: true,
         ease: 'Sine.easeInOut',
       });
     }
+  }
+
+  /** HD map is loading: retire the previous stage and wait before painting anything. */
+  private beginPendingHd(theme: StageThemeConfig, transitionMs: number): void {
+    const prevLayers = this.layers;
+    const prevFx = this.fxLayers;
+    const prevEarth = this.earth;
+    const prevHasLayers = prevLayers.length > 0 || prevFx.length > 0 || !!prevEarth;
+    const outMs = prevHasLayers && transitionMs > 0 ? transitionMs : 0;
+    this.retireCurrent(prevLayers, prevFx, prevEarth, outMs);
+    this.layers = [];
+    this.fxLayers = [];
+    this.earth = null;
+    this.renderMode = 'pending';
+    this.ensureOverlays();
+    if (outMs <= 0) {
+      this.moodCur = { ...ZERO_MOOD };
+      this.moodTarget = { ...ZERO_MOOD };
+    }
+    this.syncViewSize();
+    this.refreshTier();
+    if (outMs > 0 && this.vignette) {
+      this.scene.tweens.add({
+        targets: this.vignette,
+        alpha: 0.92,
+        duration: outMs * 0.35,
+        yoyo: true,
+        ease: 'Sine.easeInOut',
+      });
+    }
+    // Reveal whatever is available once the batch settles (or the grace period
+    // lapses): the HD map when it loaded, the procedural fallback otherwise.
+    const token = this.pendingHdToken;
+    void HdAssetLoader.waitStage(this.scene, theme.id, 6000).then(() => {
+      if (token !== this.pendingHdToken) return;
+      if (this.theme !== theme || this.renderMode !== 'pending') return;
+      this.refreshHd(true);
+    });
+  }
+
+  loadStage(theme: StageThemeConfig, transitionMs = 0): void {
+    this.stageId = theme.id;
+    this.theme = theme;
+    this.cancelPendingHd();
+    // Make sure the terrain batch is in flight so hdState() can classify it.
+    HdAssetLoader.prefetchStage(this.scene, theme.id);
+    const state = this.hdState(theme);
+    if (state === 'pending') {
+      this.beginPendingHd(theme, transitionMs);
+      return;
+    }
+    const prevHasLayers = this.layers.length > 0 || this.fxLayers.length > 0 || !!this.earth;
+    const crossfade = prevHasLayers && transitionMs > 0;
+    this.applyStageLayers(theme, state, crossfade ? transitionMs : 0, crossfade ? transitionMs : 0);
   }
 
   /**
@@ -767,8 +876,17 @@ export class ParallaxBg {
   }
 
   destroy(): void {
-    for (const l of this.layers) l.sprite.destroy();
-    for (const l of this.fxLayers) l.sprite.destroy();
+    this.cancelPendingHd();
+    this.theme = null;
+    this.renderMode = 'none';
+    for (const l of this.layers) {
+      this.scene.tweens.killTweensOf(l.sprite);
+      l.sprite.destroy();
+    }
+    for (const l of this.fxLayers) {
+      this.scene.tweens.killTweensOf(l.sprite);
+      l.sprite.destroy();
+    }
     for (const l of this.fadingLayers) {
       this.scene.tweens.killTweensOf(l.sprite);
       l.sprite.destroy();
@@ -782,6 +900,7 @@ export class ParallaxBg {
     this.fadingLayers = [];
     this.fadingFxLayers = [];
     if (this.earth) {
+      this.scene.tweens.killTweensOf(this.earth.sprite);
       this.earth.sprite.destroy();
       this.earth = null;
     }
