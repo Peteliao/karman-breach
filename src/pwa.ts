@@ -1,4 +1,5 @@
 import { registerSW } from 'virtual:pwa-register';
+import { runPostUpgradeCleanup } from './systems/LocalCacheCleanup';
 
 /* ------------------------------------------------------------------ */
 /*  PWA: offline-first cache, safe prompt-to-update, quiet offline UI  */
@@ -53,18 +54,41 @@ export function setupPwa(): void {
   updateBar.append(updateText, updateBtn, laterBtn);
   document.body.appendChild(updateBar);
 
+  // ---- v3.2.0: post-upgrade local cache cleanup (never blocks boot) ----
+  // Runs on the landing page BEFORE the game bundle loads: removes retired
+  // CacheStorage buckets, prunes HD terrain entries that are no longer in the
+  // current manifest, and drops obsolete localStorage / IndexedDB leftovers
+  // from older versions while preserving saves, checkpoints, AI profile,
+  // quality, duration preset, mute and site analytics.
+  void runPostUpgradeCleanup().then((report) => {
+    if (!report) return;
+    const cleaned =
+      report.cachesRemoved.length +
+      report.cacheEntriesRemoved +
+      report.localStorageRemoved.length +
+      report.indexedDbRemoved.length;
+    if (cleaned > 0) {
+      showToast(`已清理旧版本缓存 · ${cleaned} 项`, 2600);
+      try {
+        console.info(
+          `[KB] 升级缓存清理 v${report.version}: caches=${report.cachesRemoved.join(',') || '-'} ` +
+          `entries=${report.cacheEntriesRemoved} ls=${report.localStorageRemoved.join(',') || '-'} ` +
+          `idb=${report.indexedDbRemoved.join(',') || '-'}`,
+        );
+      } catch {
+        /* ignore */
+      }
+    }
+  }).catch(() => { /* cleanup is best-effort */ });
+
   if (!('serviceWorker' in navigator)) return;
 
-  // Forced map/asset update (v1.9.2): old PWA installs pinned the retired HD
-  // fighter/enemy/boss skins and the old manifest inside `kb-hd-assets-v1`
-  // (CacheFirst, 90 days). Purge that legacy cache immediately on boot and ask
-  // the active SW to check for a new build — even if the player never saw the
-  // update bar. The new SW also renames its runtime cache to `kb-hd-assets-v2`.
+  // Ask the active SW to check for a new build on every boot — even if the
+  // player never saw the update bar — so stale PWA clients converge quickly.
   try {
-    void caches.delete('kb-hd-assets-v1').catch(() => { /* ignore */ });
     void navigator.serviceWorker.getRegistration().then((reg) => reg?.update()).catch(() => { /* ignore */ });
   } catch {
-    /* caches API unavailable */
+    /* service worker unavailable */
   }
 
   let dismissed = false;

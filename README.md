@@ -13,6 +13,12 @@
 
 **在线试玩地址：** <https://peteliao.github.io/karman-breach/> · **开源协议：** [GNU GPL-3.0](LICENSE) · **运行平台：** 桌面浏览器、iOS、Android
 
+> **v3.2.0 · 升级后自动清理本机旧缓存**
+>
+> - 新增 `src/systems/LocalCacheCleanup.ts`，在站点入口启动时（游戏包加载前）执行：删除旧版 Service Worker 缓存桶（如 `kb-hd-assets-v1`、试验性 `kb-*` 缓存），按当前 `manifest.json` 裁剪 `kb-hd-assets-v2` 中已下线的旧地图/皮肤条目，清理废弃的 `kb_*` / `karman-*` localStorage 键与遗留 IndexedDB。
+> - 现役数据全部保留：存档、检查点、AI 导演档案、画质档、时长预设、静音与站点统计；清理只作用于本应用命名空间，不影响同源其他项目缓存。
+> - 版本变化（`APP_VERSION` / 清理 schema 令牌 `kb_clean_cache_ver`）时自动触发一次，首次清理会提示「已清理旧版本缓存 · N 项」；同版本启动仅做无网络轻量检查；支持 `?clearcache=1` 手动强制清理。校验：`npm run qa:cache` 12/12。
+
 > **v3.1.0 · 十五关统一视觉身份与精细化粒子**
 >
 > - 新增数据驱动配置 `src/config/stageVisuals.ts`：15 关各自拥有主角机专属涂装（沙金迷彩 / 黑漆朱红金纹 / 钛灰青光耐压壳 / 极光银白 / 棱彩虹边 / 暗紫甲壳骨纹 / 黑曜金辉 / 青黑全息线框等）、敌机生态叠加部件（飞檐暖灯 / 声呐眼 / 棱面晶盾 / 触须尾囊 / 扫描线框 + 矩阵 glitch 偏移）与环境尾流（扬沙 / 红枫瓣 / 汽泡 / 凝霜 / 孢子 / 二进制流光）。
