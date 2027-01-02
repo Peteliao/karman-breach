@@ -7,13 +7,16 @@ import { ensureCoreNormalMaps, ensureStageNormalMaps } from '../core/NormalMapGe
 import { HdAssetLoader } from '../core/HdAssetLoader';
 import { quality } from '../core/Quality';
 import { audio } from '../systems/AudioManager';
+import { t } from '../i18n';
 
-const LOADING_TIPS = [
-  '正在锻造战机与十五大首领…',
-  '正在铺设荒漠、雨林与深空战场…',
-  '正在校准小判定点与擦弹火花…',
-  '正在为隐藏圣殿点亮金色光柱…',
-];
+function loadingTips(): string[] {
+  return [
+    t('preload.tip1'),
+    t('preload.tip2'),
+    t('preload.tip3'),
+    t('preload.tip4'),
+  ];
+}
 
 export class PreloadScene extends Phaser.Scene {
   private fill!: Phaser.GameObjects.Rectangle;
@@ -49,14 +52,15 @@ export class PreloadScene extends Phaser.Scene {
     g.lineStyle(1, 0xa78bfa, 0.25);
     g.strokeCircle(270, 360, 142);
 
+    const tips = loadingTips();
     const brand = this.add.text(270, 292, 'KARMAN BREACH', {
       fontFamily: MONO, fontSize: '15px', fontStyle: 'bold', color: '#5fe8ff',
     }).setOrigin(0.5);
     brand.setLetterSpacing(6);
-    this.add.text(270, 348, '卡门线突围', {
+    this.add.text(270, 348, t('preload.title'), {
       fontFamily: FONT, fontSize: '58px', fontStyle: 'bold', color: '#f2fbff', stroke: '#071330', strokeThickness: 8,
     }).setOrigin(0.5);
-    this.add.text(270, 398, '从地表一路战至深空', {
+    this.add.text(270, 398, t('preload.tagline'), {
       fontFamily: FONT, fontSize: '14px', color: '#90a9c7',
     }).setOrigin(0.5);
 
@@ -71,10 +75,10 @@ export class PreloadScene extends Phaser.Scene {
       fontFamily: MONO, fontSize: '10px', color: '#6f8db0',
     }).setOrigin(0.5);
     this.stepText.setLetterSpacing(3);
-    this.tipText = this.add.text(270, 634, LOADING_TIPS[0], {
+    this.tipText = this.add.text(270, 634, tips[0], {
       fontFamily: FONT, fontSize: '12px', color: '#8aa2bd',
     }).setOrigin(0.5);
-    this.add.text(270, H - 60, 'PHASER 4 · 程序化美术 + 自动法线光照 · 支持高清素材热插拔', {
+    this.add.text(270, H - 60, t('preload.footer'), {
       fontFamily: FONT, fontSize: '10px', color: '#536b8c',
     }).setOrigin(0.5);
 
@@ -94,17 +98,17 @@ export class PreloadScene extends Phaser.Scene {
     });
 
     const tasks: { label: string; tip: string; run: () => void }[] = [
-      { label: 'CORE / PARTICLES & BULLETS', tip: LOADING_TIPS[2], run: () => generateBasics(this) },
-      { label: 'HANGAR / PLAYER FIGHTER', tip: LOADING_TIPS[0], run: () => generateShips(this) },
-      { label: 'FACTORY / ENEMY UNITS', tip: LOADING_TIPS[0], run: () => generateEnemies(this) },
-      { label: 'THREAT / 15 BOSSES', tip: LOADING_TIPS[0], run: () => generateBosses(this) },
-      { label: 'VANGUARDS / 15 MINI-BOSSES', tip: LOADING_TIPS[0], run: () => generateMiniBossArt(this) },
+      { label: 'CORE / PARTICLES & BULLETS', tip: tips[2], run: () => generateBasics(this) },
+      { label: 'HANGAR / PLAYER FIGHTER', tip: tips[0], run: () => generateShips(this) },
+      { label: 'FACTORY / ENEMY UNITS', tip: tips[0], run: () => generateEnemies(this) },
+      { label: 'THREAT / 15 BOSSES', tip: tips[0], run: () => generateBosses(this) },
+      { label: 'VANGUARDS / 15 MINI-BOSSES', tip: tips[0], run: () => generateMiniBossArt(this) },
       // Sobel luminance -> tangent-space normal maps for every core sprite.
-      { label: 'RELIEF / NORMAL MAPS', tip: LOADING_TIPS[0], run: () => ensureCoreNormalMaps(this) },
-      { label: 'ORBIT / TITLE SCENE', tip: LOADING_TIPS[1], run: () => ensureTitleTextures(this) },
+      { label: 'RELIEF / NORMAL MAPS', tip: tips[0], run: () => ensureCoreNormalMaps(this) },
+      { label: 'ORBIT / TITLE SCENE', tip: tips[1], run: () => ensureTitleTextures(this) },
       {
         label: 'DESERT / STAGE 01',
-        tip: LOADING_TIPS[1],
+        tip: tips[1],
         run: () => {
           ensureStageTextures(this, 'stage1_desert');
           ensureStageNormalMaps(this, 'stage1_desert');
@@ -119,7 +123,7 @@ export class PreloadScene extends Phaser.Scene {
         this.fill.setScale(1, 1);
         this.pctText.setText('100%');
         this.stepText.setText('READY');
-        this.tipText.setText('准备就绪 · 即将进入主菜单');
+        this.tipText.setText(t('preload.ready'));
         this.time.delayedCall(260, () => {
           this.cameras.main.fadeOut(260, 3, 5, 15);
           this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {

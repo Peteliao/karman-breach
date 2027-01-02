@@ -388,7 +388,7 @@ export class HUDScene extends Phaser.Scene {
     parts.push(this.actLabelText, this.timeText);
 
     /* ---- row 1 · right: compact stage name + pause / mute ---- */
-    this.stageNameText = this.text(420, 27, '01 荒漠', 14, '#f2fbff', {
+    this.stageNameText = this.text(420, 27, `01 ${t('stage.stage1_desert.short')}`, 14, '#f2fbff', {
       bold: true, origin: [1, 0.5], stroke: '#050814', strokeThickness: 3,
     }).setDepth(HUD_DEPTH.content);
     parts.push(this.stageNameText);

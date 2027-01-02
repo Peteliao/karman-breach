@@ -30,6 +30,7 @@ import { audio } from '../systems/AudioManager';
 import { getWakeLockStatus, requestWakeLock } from '../utils/wakeLock';
 import { supportsCanvasFilter } from '../core/SurfaceFinish';
 import { quality } from '../core/Quality';
+import { t } from '../i18n';
 
 type Game = Phaser.Game;
 
@@ -487,6 +488,8 @@ interface StorageReport {
   totalGameBytes: number;
   totalLocalStorageBytes: number;
   issues: string[];
+  parseIssues: string[];
+  valueIssues: string[];
   known: {
     hasSave: boolean;
     hasDirector: boolean;
@@ -1807,25 +1810,25 @@ function buildPerfChecks(d: PerfData): DiagCheck[] {
   // 1. WebGL context
   checks.push({
     id: 'webgl_lost',
-    label: 'WebGL 上下文健康',
+    label: t('diag.webgl.label'),
     status: d.webgl.contextLost ? 'FAIL' : 'PASS',
-    actual: `isContextLost()=${d.webgl.contextLost} · renderer=${d.webgl.rendererType}${d.webgl.glAvailable ? '' : '（无 gl 上下文）'} · GPU=${d.webgl.gpuRenderer} · vendor=${d.webgl.gpuVendor}`,
-    cause: d.webgl.contextLost ? 'WebGL 上下文已丢失（显存不足、后台切换或驱动重置），画面可能冻结/黑屏' : undefined,
-    fix: d.webgl.contextLost ? '触发页面恢复流程（contextrestored）或刷新页面；若反复丢失请降一档画质并检查设备显存' : undefined,
+    actual: t('diag.webgl.actual', { lost: String(d.webgl.contextLost), renderer: d.webgl.rendererType, noGl: d.webgl.glAvailable ? '' : t('diag.webgl.noGl'), gpu: d.webgl.gpuRenderer, vendor: d.webgl.gpuVendor }),
+    cause: d.webgl.contextLost ? t('diag.webgl.cause') : undefined,
+    fix: d.webgl.contextLost ? t('diag.webgl.fix') : undefined,
   });
 
   // 2. FPS
   const fpsBad = !d.fps.ok || d.fps.avgFps < 45;
   checks.push({
     id: 'fps_avg',
-    label: '平均帧率（最近帧采样）',
+    label: t('diag.fps.label'),
     status: !d.fps.ok ? 'WARN' : fpsBad ? 'WARN' : 'PASS',
     actual: d.fps.ok
-      ? `平均 ${d.fps.avgFps} FPS · 最低 ${d.fps.minFps} FPS · p95 帧耗时 ${d.fps.p95FrameMs}ms · 卡顿帧 ${d.fps.jankFrames}（>33ms）· 样本 ${d.fps.samples}（${d.fps.source}）`
-      : `采样不足（${d.fps.source}）· 页面可能被节流或处于后台`,
-    cause: fpsBad ? '当前画质档位渲染压力过高、设备发热降频或后台占用' : undefined,
+      ? t('diag.fps.actualOk', { avg: d.fps.avgFps, min: d.fps.minFps, p95: d.fps.p95FrameMs, jank: d.fps.jankFrames, samples: d.fps.samples, source: d.fps.source })
+      : t('diag.fps.actualNoSample', { source: d.fps.source }),
+    cause: fpsBad ? t('diag.fps.cause') : undefined,
     fix: fpsBad
-      ? `建议降一档画质：${d.quality.tier}（${d.quality.label}）→ ${d.quality.nextTier}；可关闭高耗特效/降低灯光池`
+      ? t('diag.fps.fix', { tier: d.quality.tier, label: d.quality.label, next: d.quality.nextTier })
       : undefined,
   });
 
@@ -1836,24 +1839,24 @@ function buildPerfChecks(d: PerfData): DiagCheck[] {
     .join('；');
   checks.push({
     id: 'ghost_bodies',
-    label: '幽灵碰撞圈（!visible/!active 但 body.enable=true）',
+    label: t('diag.ghost.label'),
     status: ghosts.total > 0 ? 'FAIL' : 'PASS',
     actual: ghosts.total > 0
-      ? `发现 ${ghosts.total} 个异常残留：${ghostSamples}${ghosts.total > ghosts.samples.length ? ' 等' : ''}`
-      : `0 个异常残留（已扫描 playerBullets / enemyBullets / enemies / pickups）`,
-    cause: ghosts.total > 0 ? '池化对象回收时只隐藏/停用精灵，未 disableBody，旧碰撞圆仍参与 overlap 判定（幽灵命中/漏判）' : undefined,
-    fix: ghosts.total > 0 ? '回收路径统一调用 disablePooledBody()（disableBody(true,true) + 清除 debug 标记），排查直接 setVisible(false) 的路径' : undefined,
+      ? t('diag.ghost.actualBad', { total: ghosts.total, samples: ghostSamples, more: ghosts.total > ghosts.samples.length ? t('diag.common.etc') : '' })
+      : t('diag.ghost.actualOk'),
+    cause: ghosts.total > 0 ? t('diag.ghost.cause') : undefined,
+    fix: ghosts.total > 0 ? t('diag.ghost.fix') : undefined,
   });
 
   // 4. Scene children
-  const perSceneText = Object.entries(d.sceneChildren.perScene).map(([k, v]) => `${k}:${v}`).join(' / ') || '无';
+  const perSceneText = Object.entries(d.sceneChildren.perScene).map(([k, v]) => `${k}:${v}`).join(' / ') || t('diag.common.none');
   checks.push({
     id: 'scene_children',
-    label: 'scene.children 总数',
+    label: t('diag.scene.label'),
     status: d.sceneChildren.total > 650 ? 'WARN' : 'PASS',
-    actual: `总数 ${d.sceneChildren.total}（${perSceneText}）· 阈值 650`,
-    cause: d.sceneChildren.total > 650 ? '特效/池化对象未回收或场景叠加过多，继续增长会拖慢遍历与渲染' : undefined,
-    fix: d.sceneChildren.total > 650 ? '检查场景切换是否清理旧对象；合并/回收离屏精灵与粒子，避免无限 add.*' : undefined,
+    actual: t('diag.scene.actual', { total: d.sceneChildren.total, scenes: perSceneText }),
+    cause: d.sceneChildren.total > 650 ? t('diag.scene.cause') : undefined,
+    fix: d.sceneChildren.total > 650 ? t('diag.scene.fix') : undefined,
   });
 
   // 5. FX pools
@@ -1863,11 +1866,11 @@ function buildPerfChecks(d: PerfData): DiagCheck[] {
     || pools.fxImages >= FX_MAX_IMAGES - 4;
   checks.push({
     id: 'fx_pools',
-    label: '焦痕 / 浮字 / 闪光池占用',
+    label: t('diag.pools.label'),
     status: poolNearCap ? 'WARN' : 'PASS',
-    actual: `fxImages ${pools.fxImages}/${FX_MAX_IMAGES} · scorches ${pools.scorches}/${FX_MAX_SCORCHES} · popupPool ${pools.popupPool}/${FX_MAX_IMAGES}`,
-    cause: poolNearCap ? '池逼近上限，继续增长会开始循环覆盖最旧对象（视觉闪断）' : undefined,
-    fix: poolNearCap ? '正常长局可忽略；若开局即接近上限，检查 clear 时未重置池游标/未释放旧对象' : undefined,
+    actual: t('diag.pools.actual', { fx: pools.fxImages, fxMax: FX_MAX_IMAGES, scorches: pools.scorches, scorchMax: FX_MAX_SCORCHES, popup: pools.popupPool }),
+    cause: poolNearCap ? t('diag.pools.cause') : undefined,
+    fix: poolNearCap ? t('diag.pools.fix') : undefined,
   });
 
   return checks;
@@ -2013,33 +2016,33 @@ function buildGameplayChecks(d: GameplayData): DiagCheck[] {
   if (!d.inBattle) {
     checks.push({
       id: 'invincible_leak',
-      label: '无敌计时器（invincibleUntil）',
+      label: t('diag.gameplay.invLabel'),
       status: 'PASS',
-      actual: '未在战斗中（GameScene 未激活），跳过玩家判定',
+      actual: t('diag.gameplay.skippedInactive'),
     });
     checks.push({
       id: 'hit_radius',
-      label: '玩家命中圈（世界半径 / 圆心偏移）',
+      label: t('diag.gameplay.hitLabel'),
       status: 'PASS',
-      actual: '未在战斗中，跳过玩家判定',
+      actual: t('diag.gameplay.skippedPlayer'),
     });
     checks.push({
       id: 'enemy_bullet_radius',
-      label: '敌弹世界判定半径',
+      label: t('diag.gameplay.bulletLabel'),
       status: 'PASS',
-      actual: '未在战斗中（期望区间 3.5–16px）',
+      actual: t('diag.gameplay.skippedRadius'),
     });
     checks.push({
       id: 'bullet_cap',
-      label: '敌弹数量 vs 难度软上限',
+      label: t('diag.gameplay.capLabel'),
       status: 'PASS',
-      actual: `未在战斗中 · 当前难度 ${d.enemyBullets.difficulty}`,
+      actual: t('diag.gameplay.skippedCap', { diff: d.enemyBullets.difficulty }),
     });
     checks.push({
       id: 'combat_flags',
-      label: '战斗状态（autopilot / telemetryPaused / LOCK_ON）',
+      label: t('diag.gameplay.flagsLabel'),
       status: 'PASS',
-      actual: `autopilot=${d.flags.autopilot ? 'on' : 'off'} · telemetryPaused=${d.flags.telemetryPaused} · LOCK_ON=${d.flags.lockOn ? 'on' : 'off'} · 战斗=${d.paused ? '已暂停' : '未进行'}`,
+      actual: t('diag.gameplay.skippedFlags', { ap: d.flags.autopilot ? 'on' : 'off', tp: String(d.flags.telemetryPaused), lock: d.flags.lockOn ? 'on' : 'off', battle: d.paused ? t('diag.common.paused') : t('diag.common.notRunning') }),
     });
     return checks;
   }
@@ -2048,26 +2051,26 @@ function buildGameplayChecks(d: GameplayData): DiagCheck[] {
   const invBad = d.player.found && d.player.invincibleRemainMs > 8000;
   checks.push({
     id: 'invincible_leak',
-    label: '无敌计时器（invincibleUntil）',
+    label: t('diag.gameplay.invLabel'),
     status: invBad ? 'FAIL' : 'PASS',
     actual: d.player.found
-      ? `invincibleUntil - now = ${d.player.invincibleRemainMs}ms（阈值 8000ms）· now=${d.sceneTime} · invincibleUntil=${d.player.invincibleUntil}`
-      : '未找到 player 对象',
-    cause: invBad ? '无敌时间被异常拉长（grantInvincible/resetInvincible 传入超大 ms，或暂停/恢复后时间基准错位）' : undefined,
-    fix: invBad ? '检查无敌授予调用方传入的 ms；切关/恢复存档后调用 resetInvincible(now, 1500) 清零残留；确认 now 取自 scene.time.now' : undefined,
+      ? t('diag.gameplay.invActual', { remain: d.player.invincibleRemainMs, now: d.sceneTime, until: d.player.invincibleUntil })
+      : t('diag.gameplay.playerNotFound'),
+    cause: invBad ? t('diag.gameplay.invCause') : undefined,
+    fix: invBad ? t('diag.gameplay.invFix') : undefined,
   });
 
   // 2. Player hit radius
   const rBad = d.player.found && (d.player.worldRadius < 3.5 || d.player.centerOffset > 4);
   checks.push({
     id: 'hit_radius',
-    label: '玩家命中圈（世界半径 / 圆心偏移）',
+    label: t('diag.gameplay.hitLabel'),
     status: rBad ? 'FAIL' : 'PASS',
     actual: d.player.found
-      ? `世界半径 ${d.player.worldRadius}px（源半径 ${d.player.bodyRadius} × scaleX ${d.player.scaleX}）· 圆心偏移 ${d.player.centerOffset}px · 期望 ≥3.5px 且偏移 ≤4px · body.enable=${d.player.bodyEnable}`
-      : '未找到 player 对象',
-    cause: rBad ? 'HD 皮肤缩放后直接 setCircle 未按缩放反算，或 offset 未按缩放补偿 → 命中圈塌缩/偏心' : undefined,
-    fix: rBad ? '统一用 setWorldCircleBody(player, coreRadius) 重设；禁止在缩放后直接 body.setCircle()' : undefined,
+      ? t('diag.gameplay.hitActual', { world: d.player.worldRadius, body: d.player.bodyRadius, scale: d.player.scaleX, offset: d.player.centerOffset, enable: String(d.player.bodyEnable) })
+      : t('diag.gameplay.playerNotFound'),
+    cause: rBad ? t('diag.gameplay.hitCause') : undefined,
+    fix: rBad ? t('diag.gameplay.hitFix') : undefined,
   });
 
   // 3. Enemy bullet radius
@@ -2075,32 +2078,32 @@ function buildGameplayChecks(d: GameplayData): DiagCheck[] {
   const ebBad = eb.outOfRange > 0;
   checks.push({
     id: 'enemy_bullet_radius',
-    label: '敌弹世界判定半径',
+    label: t('diag.gameplay.bulletLabel'),
     status: ebBad ? 'WARN' : 'PASS',
     actual: eb.active > 0
-      ? `活跃敌弹 ${eb.active}/${eb.total} 枚 · 世界半径 ${eb.minRadius}–${eb.maxRadius}px（期望 3.5–16px）· 越界 ${eb.outOfRange}${eb.samples.length ? `（${eb.samples.map((s) => `${s.frame}:${s.radius}px`).join('，')}）` : ''}`
-      : `当前无敌弹（期望 3.5–16px）· 池内对象 ${eb.total} 个`,
-    cause: ebBad ? '敌弹缩放/半径计算错误，或池化复用 fire() 时未重新按世界空间设置圆 body' : undefined,
-    fix: ebBad ? '核对 setWorldCircleBody / radiusScale；确保 fire() 内每次重新调用 setWorldCircleBody(this, radius)' : undefined,
+      ? t('diag.gameplay.bulletActual', { active: eb.active, total: eb.total, min: eb.minRadius, max: eb.maxRadius, out: eb.outOfRange, samples: eb.samples.length ? t('diag.gameplay.sampleList', { list: eb.samples.map((s) => `${s.frame}:${s.radius}px`).join(t('diag.common.comma')) }) : '' })
+      : t('diag.gameplay.bulletActualNone', { total: eb.total }),
+    cause: ebBad ? t('diag.gameplay.bulletCause') : undefined,
+    fix: ebBad ? t('diag.gameplay.bulletFix') : undefined,
   });
 
   // 4. Bullet cap
   const capBad = eb.active > eb.cap && eb.cap > 0;
   checks.push({
     id: 'bullet_cap',
-    label: '敌弹数量 vs 难度软上限',
+    label: t('diag.gameplay.capLabel'),
     status: capBad ? 'WARN' : 'PASS',
-    actual: `活跃 ${eb.active} / 软上限 ${eb.cap}（难度 ${eb.difficulty}${eb.bossActive ? ' · BOSS 扩展' : ''}）`,
-    cause: capBad ? '上限判定被绕过，或清屏/分裂后计数超出软上限' : undefined,
-    fix: capBad ? '检查 canSpawnEnemyBullets / aiDirector.enemyBulletCap 分支，分裂弹生成前同样要走上限判定' : undefined,
+    actual: t('diag.gameplay.capActual', { active: eb.active, cap: eb.cap, diff: eb.difficulty, boss: eb.bossActive ? t('diag.gameplay.capBossSuffix') : '' }),
+    cause: capBad ? t('diag.gameplay.capCause') : undefined,
+    fix: capBad ? t('diag.gameplay.capFix') : undefined,
   });
 
   // 5. Combat flags
   checks.push({
     id: 'combat_flags',
-    label: '战斗状态（autopilot / telemetryPaused / LOCK_ON）',
+    label: t('diag.gameplay.flagsLabel'),
     status: 'PASS',
-    actual: `autopilot=${d.flags.autopilot ? 'on' : 'off'}${d.flags.autopilotManual ? '（手动接管）' : ''} · telemetryPaused=${d.flags.telemetryPaused} · LOCK_ON=${d.flags.lockOn ? 'on' : 'off'}（触发 ${d.flags.lockOnTriggers} 次）· 暂停=${d.paused} · modalOpen=${d.flags.modalOpen} · gameOver=${d.flags.gameOver} · finished=${d.flags.finished}`,
+    actual: t('diag.gameplay.flagsActual', { ap: d.flags.autopilot ? 'on' : 'off', manual: d.flags.autopilotManual ? t('diag.gameplay.manualSuffix') : '', tp: String(d.flags.telemetryPaused), lock: d.flags.lockOn ? 'on' : 'off', triggers: d.flags.lockOnTriggers, paused: String(d.paused), modal: String(d.flags.modalOpen), over: String(d.flags.gameOver), fin: String(d.flags.finished) }),
   });
 
   return checks;
@@ -2175,25 +2178,25 @@ function isGameStorageKey(key: string): boolean {
   return /^(karman[-_]|kb[-_])/i.test(key);
 }
 
-function scanNumbers(value: unknown, path: string, issues: string[], depth = 0): void {
+function scanNumbers(value: unknown, path: string, push: (msg: string) => void, depth = 0): void {
   if (depth > 8) return;
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) {
-      issues.push(`${path}=${String(value)}`);
+      push(`${path}=${String(value)}`);
       return;
     }
     const leaf = path.slice(path.lastIndexOf('.') + 1).replace(/\[\d+\]$/, '');
-    if (value < 0 && NON_NEGATIVE_KEYS.has(leaf)) issues.push(`${path}=${value}（异常负值）`);
-    if (leaf === 'savedAt' && value <= 0) issues.push(`${path}=${value}（无效时间戳）`);
+    if (value < 0 && NON_NEGATIVE_KEYS.has(leaf)) push(t('diag.storage.issue.negative', { path, v: value }));
+    if (leaf === 'savedAt' && value <= 0) push(t('diag.storage.issue.invalidTs', { path, v: value }));
     return;
   }
   if (Array.isArray(value)) {
-    value.forEach((item, i) => scanNumbers(item, `${path}[${i}]`, issues, depth + 1));
+    value.forEach((item, i) => scanNumbers(item, `${path}[${i}]`, push, depth + 1));
     return;
   }
   if (value && typeof value === 'object') {
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      scanNumbers(v, path ? `${path}.${k}` : k, issues, depth + 1);
+      scanNumbers(v, path ? `${path}.${k}` : k, push, depth + 1);
     }
   }
 }
@@ -2201,6 +2204,8 @@ function scanNumbers(value: unknown, path: string, issues: string[], depth = 0):
 function scanLocalStorage(): StorageReport {
   const keys: StorageKeyReport[] = [];
   const issues: string[] = [];
+  const parseIssues: string[] = [];
+  const valueIssues: string[] = [];
   let totalGameBytes = 0;
   let totalLocalStorageBytes = 0;
   let available = true;
@@ -2226,11 +2231,19 @@ function scanLocalStorage(): StorageReport {
       const trimmed = raw.trim();
       const kind: StorageKeyReport['kind'] = trimmed === '' ? 'empty' : (trimmed.startsWith('{') || trimmed.startsWith('[') ? 'json' : 'string');
       const keyIssues: string[] = [];
+      const pushParse = (msg: string): void => {
+        keyIssues.push(msg);
+        parseIssues.push(`${key}: ${msg}`);
+      };
+      const pushValue = (msg: string): void => {
+        keyIssues.push(msg);
+        valueIssues.push(`${key}: ${msg}`);
+      };
       let parsed: unknown = undefined;
       let parsedOk = true;
 
       if (/(^|[^A-Za-z0-9_])(-?Infinity|NaN)([^A-Za-z0-9_]|$)/.test(trimmed)) {
-        keyIssues.push('含 NaN / Infinity 字面量');
+        pushValue(t('diag.storage.issue.nanInf'));
       }
 
       if (kind === 'json') {
@@ -2238,9 +2251,9 @@ function scanLocalStorage(): StorageReport {
           parsed = JSON.parse(trimmed);
         } catch (err) {
           parsedOk = false;
-          keyIssues.push(`JSON 解析失败：${errorMessage(err).slice(0, 80)}`);
+          pushParse(t('diag.storage.issue.jsonFail', { err: errorMessage(err).slice(0, 80) }));
         }
-        if (parsedOk) scanNumbers(parsed, key, keyIssues);
+        if (parsedOk) scanNumbers(parsed, key, pushValue);
       }
 
       // Known-key validation
@@ -2250,16 +2263,16 @@ function scanLocalStorage(): StorageReport {
           case 'karman-ai-director-v1': {
             known.hasDirector = true;
             if (!obj || typeof obj !== 'object') {
-              keyIssues.push('结构非对象');
+              pushParse(t('diag.storage.issue.notObject'));
             } else {
               const gen = Number(obj.generation);
               known.directorGeneration = Number.isFinite(gen) ? gen : 0;
-              if (!Number.isFinite(gen) || gen < 1) keyIssues.push(`generation=${String(obj.generation)} 异常`);
+              if (!Number.isFinite(gen) || gen < 1) pushParse(t('diag.storage.issue.genAbnormal', { v: String(obj.generation) }));
               if (obj.difficulty !== 'easy' && obj.difficulty !== 'normal' && obj.difficulty !== 'hard') {
-                keyIssues.push(`difficulty=${String(obj.difficulty)} 非法`);
+                pushParse(t('diag.storage.issue.diffIllegal', { v: String(obj.difficulty) }));
               }
               if (!obj.difficultyProfiles || typeof obj.difficultyProfiles !== 'object') {
-                keyIssues.push('缺少 difficultyProfiles');
+                pushParse(t('diag.storage.issue.missingDiffProfiles'));
               }
             }
             break;
@@ -2267,15 +2280,15 @@ function scanLocalStorage(): StorageReport {
           case 'karman-checkpoint-v1': {
             known.hasCheckpoint = true;
             if (!obj || typeof obj !== 'object') {
-              keyIssues.push('结构非对象');
+              pushParse(t('diag.storage.issue.notObject'));
             } else {
-              if (obj.version !== 1) keyIssues.push(`version=${String(obj.version)} 非 1`);
-              if (typeof obj.stageId !== 'string' || !obj.stageId) keyIssues.push('缺少 stageId');
+              if (obj.version !== 1) pushParse(t('diag.storage.issue.verNot1', { v: String(obj.version) }));
+              if (typeof obj.stageId !== 'string' || !obj.stageId) pushParse(t('diag.storage.issue.missingStageId'));
               if (obj.mode !== 'campaign' && obj.mode !== 'endless' && obj.mode !== 'bossRush') {
-                keyIssues.push(`mode=${String(obj.mode)} 非法`);
+                pushParse(t('diag.storage.issue.modeIllegal', { v: String(obj.mode) }));
               }
               const savedAt = Number(obj.savedAt);
-              if (!Number.isFinite(savedAt) || savedAt <= 0) keyIssues.push(`savedAt=${String(obj.savedAt)} 无效`);
+              if (!Number.isFinite(savedAt) || savedAt <= 0) pushParse(t('diag.storage.issue.savedAtInvalid', { v: String(obj.savedAt) }));
               known.checkpointSummary = `stage=${String(obj.stageId ?? '?')} · mode=${String(obj.mode ?? '?')} · act=${String(obj.actNumber ?? '?')} · savedAt=${Number.isFinite(savedAt) ? new Date(savedAt).toISOString() : 'invalid'}`;
             }
             break;
@@ -2283,11 +2296,11 @@ function scanLocalStorage(): StorageReport {
           case 'karman-breach-save-v1': {
             known.hasSave = true;
             if (!obj || typeof obj !== 'object') {
-              keyIssues.push('结构非对象');
+              pushParse(t('diag.storage.issue.notObject'));
             } else {
               const hs = obj.highScores as Record<string, unknown> | undefined;
               if (!hs || typeof hs !== 'object') {
-                keyIssues.push('缺少 highScores');
+                pushParse(t('diag.storage.issue.missingHighScores'));
               } else {
                 known.highScores = {
                   campaign: n(hs.campaign),
@@ -2301,23 +2314,23 @@ function scanLocalStorage(): StorageReport {
           case 'karman-lang-v1': {
             known.hasLang = true;
             known.lang = trimmed;
-            if (!trimmed || trimmed.length > 16) keyIssues.push('语言代码为空或过长');
+            if (!trimmed || trimmed.length > 16) pushParse(t('diag.storage.issue.langBad'));
             break;
           }
           case 'kb_quality': {
             known.quality = trimmed;
             if (trimmed !== 'flagship' && trimmed !== 'balanced' && trimmed !== 'saver') {
-              keyIssues.push(`未知画质档位 "${trimmed}"`);
+              pushParse(t('diag.storage.issue.qualityUnknown', { v: trimmed }));
             }
             break;
           }
           case 'kb_muted': {
-            if (trimmed !== '0' && trimmed !== '1') keyIssues.push(`非法静音值 "${trimmed}"`);
+            if (trimmed !== '0' && trimmed !== '1') pushParse(t('diag.storage.issue.mutedIllegal', { v: trimmed }));
             break;
           }
           case 'karman-duration-preset-v1': {
             if (trimmed !== 'min15' && trimmed !== 'min20' && trimmed !== 'min25' && trimmed !== 'infinite') {
-              keyIssues.push(`未知时长预设 "${trimmed}"`);
+              pushParse(t('diag.storage.issue.durationUnknown', { v: trimmed }));
             }
             break;
           }
@@ -2325,7 +2338,7 @@ function scanLocalStorage(): StorageReport {
             break;
         }
       } catch {
-        keyIssues.push('已知键校验异常');
+        pushParse(t('diag.storage.issue.knownCheckError'));
       }
 
       keys.push({ key, bytes, kind, parsed: parsedOk, issues: keyIssues });
@@ -2333,7 +2346,7 @@ function scanLocalStorage(): StorageReport {
     }
   } catch {
     available = false;
-    issues.push('localStorage 不可访问（隐私模式/被策略禁用）');
+    issues.push(t('diag.storage.issue.localStorageUnavailable'));
   }
 
   return {
@@ -2342,6 +2355,8 @@ function scanLocalStorage(): StorageReport {
     totalGameBytes,
     totalLocalStorageBytes,
     issues,
+    parseIssues,
+    valueIssues,
     known,
   };
 }
@@ -2350,31 +2365,38 @@ function buildDirectorChecks(d: DirectorData, storage: StorageReport): DiagCheck
   const checks: DiagCheck[] = [];
 
   // 1. Storage parse
-  const parseIssues = storage.issues.filter((i) => /解析失败|结构非对象|缺少|非法|非 1|未知|为空|过长|无效|异常/.test(i) && !/异常负值|NaN|Infinity/.test(i));
-  const valueIssues = storage.issues.filter((i) => /NaN|Infinity|异常负值|无效时间戳/.test(i));
+  const parseIssues = storage.parseIssues;
+  const valueIssues = storage.valueIssues;
+  const sep = t('diag.common.semicolon');
   checks.push({
     id: 'storage_parse',
-    label: 'localStorage 游戏键可解析性',
+    label: t('diag.storage.parseLabel'),
     status: !storage.available ? 'FAIL' : parseIssues.length > 0 ? 'FAIL' : 'PASS',
     actual: storage.available
       ? (parseIssues.length > 0
-        ? `解析/结构异常 ${parseIssues.length} 处：${parseIssues.slice(0, 4).join('；')}`
-        : `已扫描 ${storage.keys.length} 个游戏键 · 已用 ${fmtBytes(storage.totalGameBytes)}（UTF-16 估算）· 全部可解析`)
-      : 'localStorage 不可访问',
-    cause: parseIssues.length > 0 ? '存档写入中断/旧版本字段缺失/手工修改导致结构损坏' : undefined,
-    fix: parseIssues.length > 0 ? '备份后清理对应键（设置 → 重置 AI 档案，或重新开始）；检查写入处 JSON.stringify 失败处理' : undefined,
+        ? t('diag.storage.parseBad', { n: parseIssues.length, list: parseIssues.slice(0, 4).join(sep) })
+        : t('diag.storage.parseOk', { n: storage.keys.length, size: fmtBytes(storage.totalGameBytes) }))
+      : t('diag.storage.unavailable'),
+    cause: parseIssues.length > 0 ? t('diag.storage.parseCause') : undefined,
+    fix: parseIssues.length > 0 ? t('diag.storage.parseFix') : undefined,
   });
 
   // 2. Storage values
   checks.push({
     id: 'storage_values',
-    label: '存储数值健康（NaN / Infinity / 异常负值）',
+    label: t('diag.storage.valuesLabel'),
     status: valueIssues.length > 0 ? 'FAIL' : 'PASS',
     actual: valueIssues.length > 0
-      ? `发现 ${valueIssues.length} 处异常：${valueIssues.slice(0, 4).join('；')}`
-      : `未发现 NaN / Infinity / 异常负值 · 最高分 ${storage.known.highScores.campaign}/${storage.known.highScores.bossRush}/${storage.known.highScores.endless} · 语言 ${storage.known.lang || '-'} · 画质 ${storage.known.quality || '-'}`,
-    cause: valueIssues.length > 0 ? '数值写入前未校验，或旧存档字段缺失/被污染' : undefined,
-    fix: valueIssues.length > 0 ? '在写入处 clamp 校验；清理对应键或重置 AI 档案/存档' : undefined,
+      ? t('diag.storage.valuesBad', { n: valueIssues.length, list: valueIssues.slice(0, 4).join(sep) })
+      : t('diag.storage.valuesOk', {
+        c: storage.known.highScores.campaign,
+        b: storage.known.highScores.bossRush,
+        e: storage.known.highScores.endless,
+        lang: storage.known.lang || '-',
+        quality: storage.known.quality || '-',
+      }),
+    cause: valueIssues.length > 0 ? t('diag.storage.valuesCause') : undefined,
+    fix: valueIssues.length > 0 ? t('diag.storage.valuesFix') : undefined,
   });
 
   // 3. Director HP multipliers
@@ -2384,31 +2406,40 @@ function buildDirectorChecks(d: DirectorData, storage: StorageReport): DiagCheck
   const bhpBad = !Number.isFinite(bhp) || bhp <= 0 || bhp < d.bossHpClamp[0] * 0.5 || bhp > d.bossHpClamp[1] * 2;
   checks.push({
     id: 'director_hp',
-    label: 'AI 导演倍率（enemyHpMult / bossHpMult）',
+    label: t('diag.director.hpLabel'),
     status: ehpBad || bhpBad ? 'FAIL' : 'PASS',
-    actual: `enemyHpMult=${fmtNum(ehp)}（合法 ${fmtNum(d.hpClamp[0])}–${fmtNum(d.hpClamp[1])}）· bossHpMult=${fmtNum(bhp)}（合法 ${fmtNum(d.bossHpClamp[0])}–${fmtNum(d.bossHpClamp[1])}）· ${d.evoLabel}（evoHpMult ${fmtNum(d.evoHpMult)}）`,
-    cause: ehpBad || bhpBad ? 'TTK 闭环 / 进化乘区异常（NaN、负值或超出安全包络），可能由存档污染或除零引起' : undefined,
-    fix: ehpBad || bhpBad ? '重置 AI 导演档案（设置 → 重置），并检查 computeModifiers / computeArtillery 的 clamp 与输入' : undefined,
+    actual: t('diag.director.hpActual', {
+      e: fmtNum(ehp), emin: fmtNum(d.hpClamp[0]), emax: fmtNum(d.hpClamp[1]),
+      b: fmtNum(bhp), bmin: fmtNum(d.bossHpClamp[0]), bmax: fmtNum(d.bossHpClamp[1]),
+      evo: d.evoLabel, evom: fmtNum(d.evoHpMult),
+    }),
+    cause: ehpBad || bhpBad ? t('diag.director.hpCause') : undefined,
+    fix: ehpBad || bhpBad ? t('diag.director.hpFix') : undefined,
   });
 
   // 4. Boss expected duration
   const bossBad = d.bossExists && (!Number.isFinite(d.expectedBossMs) || d.expectedBossMs <= 0);
   checks.push({
     id: 'director_boss',
-    label: 'BOSS 目标时长（expectedBossMs）',
+    label: t('diag.director.bossLabel'),
     status: bossBad ? 'FAIL' : 'PASS',
-    actual: `expectedBossMs=${d.expectedBossMs}ms · bossExists=${d.bossExists} · bossActive=${d.bossActive}`,
-    cause: bossBad ? 'BOSS 存在但目标时长 ≤0 / 非有限值，TTK 控制器会除零或失去目标' : undefined,
-    fix: bossBad ? '确认 prepareStage / computeArtillery 已设置 expectedBossMs > 0，并校验存档 ai 字段' : undefined,
+    actual: t('diag.director.bossActual', { ms: d.expectedBossMs, exists: String(d.bossExists), active: String(d.bossActive) }),
+    cause: bossBad ? t('diag.director.bossCause') : undefined,
+    fix: bossBad ? t('diag.director.bossFix') : undefined,
   });
 
   // 5. Director summary
-  const logsText = d.logs.length > 0 ? d.logs.map((l) => oneLine(l)).join(' / ') : '无';
+  const logsText = d.logs.length > 0 ? d.logs.map((l) => oneLine(l)).join(' / ') : t('diag.common.none');
   checks.push({
     id: 'director_summary',
-    label: '导演状态摘要（GEN / EVO / RANK / REQ / BATT / last3Logs）',
+    label: t('diag.director.summaryLabel'),
     status: 'PASS',
-    actual: `GEN #${d.generation} · ${d.evoLabel} · RANK ${d.scoreRank} · REQ ${d.reqPoints} · BATT ${r2(d.batteryMs / 1000)}s/${r2(d.maxBatteryMs / 1000)}s · liveSkill ${fmtNum(d.liveSkill)} · phase ${d.phase} · 难度 ${d.difficulty} · ACT ${d.actNumber}${d.overtimeLevel > 0 ? `+OT${d.overtimeLevel}` : ''} · last3Logs: ${logsText}`,
+    actual: t('diag.director.summaryActual', {
+      gen: d.generation, evo: d.evoLabel, rank: d.scoreRank, req: d.reqPoints,
+      batt: r2(d.batteryMs / 1000), battMax: r2(d.maxBatteryMs / 1000),
+      skill: fmtNum(d.liveSkill), phase: d.phase, diff: d.difficulty, act: d.actNumber,
+      ot: d.overtimeLevel > 0 ? `+OT${d.overtimeLevel}` : '', logs: logsText,
+    }),
   });
 
   return checks;
@@ -2512,15 +2543,15 @@ function buildOfflineChecks(d: OfflineData): DiagCheck[] {
   const offlineNoCache = !d.onLine && !d.swControlled && d.cacheTotal === 0;
   checks.push({
     id: 'network',
-    label: '网络状态（navigator.onLine）',
+    label: t('diag.network.label'),
     status: offlineNoCache ? 'WARN' : 'PASS',
     actual: d.onLine
-      ? `online · SW controlled=${d.swControlled} · 离线缓存 ${d.cacheTotal} 条`
+      ? t('diag.network.actualOnline', { sw: String(d.swControlled), total: d.cacheTotal })
       : (offlineNoCache
-        ? 'offline · 未检测到 Service Worker 控制与离线缓存，离线可能无法启动'
-        : `offline · 离线缓存可用（SW controlled=${d.swControlled} · 缓存 ${d.cacheTotal} 条）`),
-    cause: offlineNoCache ? '首次访问尚未完成预缓存，或浏览器禁用了 Service Worker' : undefined,
-    fix: offlineNoCache ? '联网后刷新一次等待预缓存完成；确认通过 HTTPS/localhost 访问以启用 SW' : undefined,
+        ? t('diag.network.actualOfflineNoCache')
+        : t('diag.network.actualOfflineCached', { sw: String(d.swControlled), total: d.cacheTotal })),
+    cause: offlineNoCache ? t('diag.network.cause') : undefined,
+    fix: offlineNoCache ? t('diag.network.fix') : undefined,
   });
 
   // 2. SW state
@@ -2530,25 +2561,25 @@ function buildOfflineChecks(d: OfflineData): DiagCheck[] {
   let swFix: string | undefined;
   if (!d.swSupported) {
     swStatus = 'WARN';
-    swActual = '浏览器不支持 Service Worker（无法离线缓存）';
-    swCause = '当前 WebView/浏览器版本过旧或隐私模式禁用';
-    swFix = '使用现代浏览器或安装为 PWA；开发环境可忽略';
+    swActual = t('diag.sw.actualUnsupported');
+    swCause = t('diag.sw.causeUnsupported');
+    swFix = t('diag.sw.fixUnsupported');
   } else if (!d.swRegistered) {
     swStatus = 'WARN';
-    swActual = `未检测到已注册的 Service Worker · controlled=${d.swControlled}`;
-    swCause = '开发服务器（vite dev）或首次加载尚未完成注册';
-    swFix = '生产构建（npm run build && preview）下验证；首次加载后刷新一次使 SW 接管';
+    swActual = t('diag.sw.actualUnregistered', { sw: String(d.swControlled) });
+    swCause = t('diag.sw.causeUnregistered');
+    swFix = t('diag.sw.fixUnregistered');
   } else if (d.swWaiting) {
     swStatus = 'WARN';
-    swActual = `waiting=true（${d.swWaitingState}）· active=${d.swActiveState} · controlled=${d.swControlled} · 发现新版本等待激活`;
-    swCause = '新版本 Service Worker 已安装，但旧页面仍占用控制权';
-    swFix = '点击底部「检查更新」触发 reg.update()；退出战斗回到标题后会自动应用更新，不会强制刷新正在进行的战斗';
+    swActual = t('diag.sw.actualWaiting', { waiting: d.swWaitingState, active: d.swActiveState, sw: String(d.swControlled) });
+    swCause = t('diag.sw.causeWaiting');
+    swFix = t('diag.sw.fixWaiting');
   } else {
     swActual = `controlled=${d.swControlled} · active=${d.swActiveState} · waiting=none · installing=${d.swInstalling ? d.swInstallingState : 'none'}`;
   }
   checks.push({
     id: 'sw_state',
-    label: 'Service Worker 状态',
+    label: t('diag.sw.label'),
     status: swStatus,
     actual: swActual,
     cause: swCause,
@@ -2559,35 +2590,35 @@ function buildOfflineChecks(d: OfflineData): DiagCheck[] {
   const cacheBad = !d.cacheApi || d.cacheTotal === 0 || !!d.cacheError;
   const cacheNames = d.cacheNames.length > 0
     ? d.cacheNames.map((name) => `${name}(${d.cacheEntries[name] ?? 0})`).join('，')
-    : '无';
+    : t('diag.common.none');
   checks.push({
     id: 'cache_storage',
-    label: 'Cache Storage 离线缓存',
+    label: t('diag.cache.label'),
     status: cacheBad ? 'WARN' : 'PASS',
     actual: !d.cacheApi
-      ? 'Cache Storage API 不可用'
-      : `缓存桶 ${d.cacheNames.length} 个 · 条目 ${d.cacheTotal} 条 · ${cacheNames}${d.cacheError ? ` · 错误：${d.cacheError}` : ''}`,
-    cause: cacheBad ? '尚未完成预缓存（首次访问/开发模式），或缓存 API 被禁用' : undefined,
-    fix: cacheBad ? '联网访问一次让 SW 完成 precache；生产构建后确认 workbox-precache 桶存在' : undefined,
+      ? t('diag.cache.actualNoApi')
+      : t('diag.cache.actual', { buckets: d.cacheNames.length, total: d.cacheTotal, names: cacheNames, err: d.cacheError ? t('diag.cache.errSuffix', { err: d.cacheError }) : '' }),
+    cause: cacheBad ? t('diag.cache.cause') : undefined,
+    fix: cacheBad ? t('diag.cache.fix') : undefined,
   });
 
   // 4. Storage estimate
   const usagePct = d.quota > 0 ? r2((d.usage / d.quota) * 100) : 0;
   checks.push({
     id: 'storage_estimate',
-    label: '存储配额（navigator.storage.estimate）',
+    label: t('diag.estimate.label'),
     status: d.estimateSupported && usagePct > 90 ? 'WARN' : 'PASS',
     actual: d.estimateSupported
       ? `${fmtBytes(d.usage)} / ${fmtBytes(d.quota)}（${usagePct}%）`
-      : '浏览器不支持 storage.estimate()（已跳过）',
-    cause: d.estimateSupported && usagePct > 90 ? '站点存储占用接近配额上限，写入可能失败' : undefined,
-    fix: d.estimateSupported && usagePct > 90 ? '清理旧缓存（设置或升级后自动清理）并检查 HD 资源缓存' : undefined,
+      : t('diag.estimate.actualUnsupported'),
+    cause: d.estimateSupported && usagePct > 90 ? t('diag.estimate.cause') : undefined,
+    fix: d.estimateSupported && usagePct > 90 ? t('diag.estimate.fix') : undefined,
   });
 
   // 5. Version / display mode
   checks.push({
     id: 'version_display',
-    label: '版本与显示模式',
+    label: t('diag.version.label'),
     status: 'PASS',
     actual: `appVersion v${d.appVersion} · displayMode=${d.displayMode} · controlled=${d.swControlled} · scope=${d.swScope || '-'}`,
   });
@@ -2660,18 +2691,18 @@ function buildDeviceChecks(d: DeviceData, errors: ErrorEntry[]): DiagCheck[] {
   let wlFix: string | undefined;
   if (!d.wakeLock.supported) {
     wlStatus = 'WARN';
-    wlActual = '不支持 Screen Wake Lock API（supported=false）';
-    wlCause = '浏览器/WebView 版本不支持，或非安全上下文';
-    wlFix = '升级系统浏览器 / 使用 HTTPS 或已安装 PWA；游戏仍可运行，但需手动防止锁屏';
+    wlActual = t('diag.wake.actualUnsupported');
+    wlCause = t('diag.wake.causeUnsupported');
+    wlFix = t('diag.wake.fixUnsupported');
   } else if (d.wakeLock.blocked) {
     wlStatus = 'WARN';
-    wlActual = 'supported=true · active=false · blocked=true（被低电量模式/策略阻止）';
-    wlCause = '低电量模式或页面策略拒绝了 Wake Lock 请求（NotAllowedError）';
-    wlFix = '关闭低电量模式后任意点击屏幕重试；确认页面处于前台可见状态';
+    wlActual = t('diag.wake.actualBlocked');
+    wlCause = t('diag.wake.causeBlocked');
+    wlFix = t('diag.wake.fixBlocked');
   } else {
-    wlActual = `supported=true · ${d.wakeLock.active ? 'active（已激活）' : 'inactive（未激活/页面不可见）'}`;
+    wlActual = t('diag.wake.actualState', { state: d.wakeLock.active ? t('diag.wake.active') : t('diag.wake.inactive') });
   }
-  checks.push({ id: 'wake_lock', label: '屏幕常亮（Wake Lock）', status: wlStatus, actual: wlActual, cause: wlCause, fix: wlFix });
+  checks.push({ id: 'wake_lock', label: t('diag.wake.label'), status: wlStatus, actual: wlActual, cause: wlCause, fix: wlFix });
 
   // 2. AudioContext
   let audioStatus: DiagStatus = 'PASS';
@@ -2683,38 +2714,38 @@ function buildDeviceChecks(d: DeviceData, errors: ErrorEntry[]): DiagCheck[] {
   if (a.state === 'closed') {
     audioStatus = 'FAIL';
     audioActual = `AudioContext=closed · ${rateText} · muted=${a.muted}`;
-    audioCause = 'AudioContext 被关闭（资源释放/异常），后续音效全部静音';
-    audioFix = '刷新页面重新创建音频图；检查是否有代码调用 ctx.close()';
+    audioCause = t('diag.audio.causeClosed');
+    audioFix = t('diag.audio.fixClosed');
   } else if (!a.unlocked || a.state === 'suspended' || a.state === 'interrupted') {
     audioStatus = 'WARN';
     audioActual = `AudioContext=${a.unlocked ? a.state : 'uninitialized'} · ${rateText} · muted=${a.muted} · unlocked=${a.unlocked}`;
     audioCause = !a.unlocked
-      ? '尚未发生用户交互，自动播放策略阻止 AudioContext 创建'
-      : 'AudioContext 被挂起（等待手势解锁，或后台恢复未调用 resumeOutput）';
-    audioFix = '点击底部「测试音效解锁」或任意交互；确认 visibilitychange 可见时调用了 resumeOutput()';
+      ? t('diag.audio.causeUninitialized')
+      : t('diag.audio.causeSuspended');
+    audioFix = t('diag.audio.fixSuspended');
   } else {
     audioActual = `AudioContext=${a.state} · ${rateText} · muted=${a.muted} · unlocked=${a.unlocked}`;
   }
-  checks.push({ id: 'audio_state', label: '音频上下文（AudioContext）', status: audioStatus, actual: audioActual, cause: audioCause, fix: audioFix });
+  checks.push({ id: 'audio_state', label: t('diag.audio.label'), status: audioStatus, actual: audioActual, cause: audioCause, fix: audioFix });
 
   // 3. Canvas filter
   checks.push({
     id: 'canvas_filter',
-    label: 'Canvas 2D filter 支持（supportsCanvasFilter）',
+    label: t('diag.filter.label'),
     status: d.canvasFilter ? 'PASS' : 'WARN',
     actual: `supportsCanvasFilter()=${d.canvasFilter}`,
-    cause: d.canvasFilter ? undefined : '旧版 Safari/WebView 忽略 ctx.filter，表面材质走降级合成路径（画质略低）',
-    fix: d.canvasFilter ? undefined : '无需处理；若画面异常请升级系统浏览器',
+    cause: d.canvasFilter ? undefined : t('diag.filter.cause'),
+    fix: d.canvasFilter ? undefined : t('diag.filter.fix'),
   });
 
   // 4. Clipboard API
   checks.push({
     id: 'clipboard_api',
-    label: 'Clipboard API 可用性',
+    label: t('diag.clipboard.label'),
     status: d.clipboard ? 'PASS' : 'WARN',
-    actual: d.clipboard ? 'navigator.clipboard.writeText 可用（安全上下文）' : '不可用（非 HTTPS / 旧浏览器），复制将回退到 textarea 自动选中',
-    cause: d.clipboard ? undefined : '页面不在安全上下文（HTTPS/localhost）或浏览器未实现异步剪贴板',
-    fix: d.clipboard ? undefined : '使用「复制精简诊断报告」的 textarea 自动选中回退，长按全选复制即可',
+    actual: d.clipboard ? t('diag.clipboard.actualOk') : t('diag.clipboard.actualBad'),
+    cause: d.clipboard ? undefined : t('diag.clipboard.cause'),
+    fix: d.clipboard ? undefined : t('diag.clipboard.fix'),
   });
 
   // 5. Reduced motion
@@ -2735,19 +2766,19 @@ function buildDeviceChecks(d: DeviceData, errors: ErrorEntry[]): DiagCheck[] {
   const latest = errors[0];
   checks.push({
     id: 'error_log',
-    label: '全局错误黑匣子（最近 10 条）',
+    label: t('diag.errorLog.label'),
     status: errStatus,
     actual: total === 0
-      ? '未捕获到 window.error / unhandledrejection / webglcontextlost'
-      : `共 ${total} 条（error ${d.errorCounts.error} · rejection ${d.errorCounts.rejection} · glLost ${d.errorCounts.glLost} · glRestored ${d.errorCounts.glRestored}）· 最近：${latest.time} [${latest.type}] ${latest.message}`,
-    cause: total > 0 ? '运行时未捕获异常 / Promise 拒绝 / WebGL 上下文丢失' : undefined,
-    fix: total > 0 ? '查看本模块下方「错误黑匣子」堆栈摘要定位模块；WebGL 丢失请检查显存/后台切换，必要时降档或刷新' : undefined,
+      ? t('diag.errorLog.actualNone')
+      : t('diag.errorLog.actual', { total, e: d.errorCounts.error, r: d.errorCounts.rejection, l: d.errorCounts.glLost, lr: d.errorCounts.glRestored, time: latest.time, type: latest.type, msg: latest.message }),
+    cause: total > 0 ? t('diag.errorLog.cause') : undefined,
+    fix: total > 0 ? t('diag.errorLog.fix') : undefined,
   });
 
   // 7. Device summary
   checks.push({
     id: 'device_info',
-    label: '设备与视口摘要',
+    label: t('diag.deviceInfo.label'),
     status: 'PASS',
     actual: `isIOS=${d.isIOS} · ${d.viewport} · screen ${d.screen} · DPR ${d.dpr} · ${d.orientation} · ${d.platform}`,
   });
@@ -2788,10 +2819,10 @@ function makeModule(
 }
 
 function gradeFor(score: number, fail: number, warn: number): string {
-  if (fail >= 2 || score < 50) return '异常';
-  if (fail > 0) return '存在故障';
-  if (warn > 0) return score >= 90 ? '良好' : '需关注';
-  return '健康';
+  if (fail >= 2 || score < 50) return t('diag.grade.critical');
+  if (fail > 0) return t('diag.grade.fault');
+  if (warn > 0) return score >= 90 ? t('diag.grade.good') : t('diag.grade.attention');
+  return t('diag.grade.healthy');
 }
 
 function buildReport(snapshot: ViewportSnapshot, frames: FrameStats, offline: OfflineData, errors: ErrorEntry[]): DiagReport {
@@ -2812,12 +2843,12 @@ function buildReport(snapshot: ViewportSnapshot, frames: FrameStats, offline: Of
   const deviceChecks = buildDeviceChecks(deviceData, errors);
 
   const modules: DiagModule[] = [
-    makeModule('viewport', 1, '视口与全面屏体检', viewportChecks, snapshot as unknown as Record<string, unknown>),
-    makeModule('perf', 2, '性能、WebGL 与对象池体检', perfChecks, perfData as unknown as Record<string, unknown>),
-    makeModule('gameplay', 3, '战斗完整性体检（纯只读）', gameplayChecks, gameplayData as unknown as Record<string, unknown>),
-    makeModule('director', 4, 'AI 导演与存档体检', directorChecks, { director: directorData, storage: storageData } as unknown as Record<string, unknown>),
-    makeModule('offline', 5, 'PWA 离线与版本更新体检', offlineChecks, offline as unknown as Record<string, unknown>),
-    makeModule('device', 6, '移动端能力与错误黑匣子', deviceChecks, { ...deviceData, errors } as unknown as Record<string, unknown>),
+    makeModule('viewport', 1, t('diag.module.viewport'), viewportChecks, snapshot as unknown as Record<string, unknown>),
+    makeModule('perf', 2, t('diag.module.perf'), perfChecks, perfData as unknown as Record<string, unknown>),
+    makeModule('gameplay', 3, t('diag.module.gameplay'), gameplayChecks, gameplayData as unknown as Record<string, unknown>),
+    makeModule('director', 4, t('diag.module.director'), directorChecks, { director: directorData, storage: storageData } as unknown as Record<string, unknown>),
+    makeModule('offline', 5, t('diag.module.offline'), offlineChecks, offline as unknown as Record<string, unknown>),
+    makeModule('device', 6, t('diag.module.device'), deviceChecks, { ...deviceData, errors } as unknown as Record<string, unknown>),
   ];
 
   let pass = 0;
@@ -2872,13 +2903,13 @@ function buildViewportChecks(s: ViewportSnapshot): DiagCheck[] {
   // 1. Root clipping
   checks.push({
     id: 'clip_body',
-    label: '根容器裁切（html/body 底边 vs canvas 底边）',
+    label: t('diag.vp.clipLabel'),
     status: clipped ? 'FAIL' : 'PASS',
     actual: clipped
-      ? `html/body 仅 ${r2(minRootBottom)}px，截断 canvas ${cut}px（body.bottom ${bodyBottom} / html.bottom ${htmlBottom} / canvas.bottom ${canvasBottom} · isClippedByBody=${s.isClippedByBody}）`
-      : `body.bottom ${bodyBottom}px · html.bottom ${htmlBottom}px ≥ canvas.bottom ${canvasBottom}px（未裁切 · isClippedByBody=${s.isClippedByBody}）`,
-    cause: clipped ? 'html/body 高度被 100% / dvh 锁在较短布局视口，overflow:hidden 把画布底部裁进黑带' : undefined,
-    fix: clipped ? 'iOS standalone 下把 html/body 高度设为 var(--kb-vh) 且 overflow:visible；核对 --kb-vh 是否取到物理屏高' : undefined,
+      ? t('diag.vp.clipActualBad', { root: r2(minRootBottom), cut, body: bodyBottom, html: htmlBottom, canvas: canvasBottom, clipped: String(s.isClippedByBody) })
+      : t('diag.vp.clipActualOk', { body: bodyBottom, html: htmlBottom, canvas: canvasBottom, clipped: String(s.isClippedByBody) }),
+    cause: clipped ? t('diag.vp.clipCause') : undefined,
+    fix: clipped ? t('diag.vp.clipFix') : undefined,
   });
 
   // 2. Canvas fills physical screen
@@ -2886,13 +2917,13 @@ function buildViewportChecks(s: ViewportSnapshot): DiagCheck[] {
   const fillBad = fullBleed && canvasBottom < screenH - 2;
   checks.push({
     id: 'fill_screen',
-    label: '画布铺满物理屏（canvas.bottom vs screen.height）',
+    label: t('diag.vp.fillLabel'),
     status: fillBad ? 'FAIL' : 'PASS',
     actual: fillBad
-      ? `canvas.bottom ${canvasBottom}px < screen.height ${screenH}px，底部缺口 ${gap}px`
-      : `canvas.bottom ${canvasBottom}px / screen.height ${screenH}px${fullBleed ? '' : '（桌面卡片模式，按设计不铺满物理屏）'}`,
-    cause: fillBad ? '画布容器高度未跟随物理屏（100dvh / innerHeight 短于 screen.height）' : undefined,
-    fix: fillBad ? '确认 --kb-vh = max(screenH, 100lvh) 已写入 :root，且 #game-container / #stage-frame 使用 var(--kb-vh)' : undefined,
+      ? t('diag.vp.fillActualBad', { canvas: canvasBottom, screen: screenH, gap })
+      : t('diag.vp.fillActualOk', { canvas: canvasBottom, screen: screenH, note: fullBleed ? '' : t('diag.vp.fillDesktopNote') }),
+    cause: fillBad ? t('diag.vp.fillCause') : undefined,
+    fix: fillBad ? t('diag.vp.fillFix') : undefined,
   });
 
   // 3. --kb-game-h sync
@@ -2904,11 +2935,11 @@ function buildViewportChecks(s: ViewportSnapshot): DiagCheck[] {
   const varBad = diffLvh > 2 || (fullBleed && diffScreen > 2);
   checks.push({
     id: 'game_h_var',
-    label: '--kb-game-h 与 100lvh / screenH 一致性',
+    label: t('diag.vp.varLabel'),
     status: varBad ? 'WARN' : 'PASS',
-    actual: `--kb-game-h ${gameH}px · 100lvh ${lvh}px（Δ${diffLvh}px）· screenH ${screenH}px（Δ${diffScreen}px）· 阈值 >2px`,
-    cause: varBad ? 'CSS 变量未更新，或 standalone 媒体查询回退到了 100dvh' : undefined,
-    fix: varBad ? '在 syncAppHeightVar() 后确认 --kb-game-h = var(--kb-vh, 100lvh)，并在 resize / visibilitychange 重新计算' : undefined,
+    actual: t('diag.vp.varActual', { gameH, lvh, dlvh: diffLvh, screen: screenH, dscreen: diffScreen }),
+    cause: varBad ? t('diag.vp.varCause') : undefined,
+    fix: varBad ? t('diag.vp.varFix') : undefined,
   });
 
   // 4. Background coverage
@@ -2918,17 +2949,17 @@ function buildViewportChecks(s: ViewportSnapshot): DiagCheck[] {
   const bgBad = !bgNone && bgDelta < -2;
   checks.push({
     id: 'bg_cover',
-    label: '背景贴图覆盖到画布底边',
+    label: t('diag.vp.bgLabel'),
     status: bgNone ? 'WARN' : bgBad ? 'FAIL' : 'PASS',
     actual: bgNone
-      ? `未检测到背景层（bgSource=none · bgBottom 0px · canvas.bottom ${canvasBottom}px）`
-      : `bgSource=${bg.bgSource} · bgBottom ${bg.bgBottomCss}px · canvas.bottom ${canvasBottom}px · Δ${bgDelta}px（阈值 < -2px）`,
+      ? t('diag.vp.bgActualNone', { canvas: canvasBottom })
+      : t('diag.vp.bgActual', { src: bg.bgSource, bottom: bg.bgBottomCss, canvas: canvasBottom, delta: bgDelta }),
     cause: bgNone
-      ? '场景尚未就绪或背景精灵被销毁'
-      : (bgBad ? '背景层仍按 960 设计高或未随 GAME_HEIGHT 拉伸，底部露出 #02030c 底色' : undefined),
+      ? t('diag.vp.bgCauseNone')
+      : (bgBad ? t('diag.vp.bgCauseBad') : undefined),
     fix: bgNone
-      ? '确认 TitleScene.bgImage / GameScene.bg.layers 已创建'
-      : (bgBad ? '在 syncViewSize() / setDisplaySize(W, GAME_HEIGHT) 让背景 displayHeight ≥ 画布高' : undefined),
+      ? t('diag.vp.bgFixNone')
+      : (bgBad ? t('diag.vp.bgFixBad') : undefined),
   });
 
   // 5. Bottom pixel
@@ -2945,25 +2976,25 @@ function buildViewportChecks(s: ViewportSnapshot): DiagCheck[] {
     || /earth/i.test(String((gs as unknown as GameSceneLike | null)?.stageCfg?.theme?.id ?? ''));
   const pureBlack = color === '#000000' || color === '#02030c';
   let colorStatus: DiagStatus = 'PASS';
-  let colorActual = `底边采样 ${color}（${colorDetail.x},${colorDetail.y} · ${colorDetail.method} · ${colorDetail.rgba}）`;
+  let colorActual = t('diag.vp.colorActual', { color, x: colorDetail.x, y: colorDetail.y, method: colorDetail.method, rgba: colorDetail.rgba });
   let colorCause: string | undefined;
   let colorFix: string | undefined;
   if (color === 'unreadable') {
     colorStatus = 'WARN';
-    colorActual = `底边取色不可读（${colorDetail.method} · WebGL 读回受限）`;
-    colorCause = 'WebGL 帧缓冲读回失败或画布尚未渲染';
-    colorFix = '确认画布已完成首帧渲染；必要时开启参考线用肉眼核对底边';
+    colorActual = t('diag.vp.colorUnreadable', { method: colorDetail.method });
+    colorCause = t('diag.vp.colorCauseUnreadable');
+    colorFix = t('diag.vp.colorFixUnreadable');
   } else if (pureBlack && (battle || earth)) {
     colorStatus = 'WARN';
-    colorActual = `底边采样 ${color}（${colorDetail.x},${colorDetail.y}）· 区域=${battle ? '战斗页' : '地球区域'}`;
-    colorCause = '画布/背景未画到底或该区域本身为纯黑底色，底部出现黑条';
-    colorFix = '开启参考线核对 bgBottom 与 canvas.bottom；让背景拉伸到 GAME_HEIGHT 或补充底部渐变';
+    colorActual = t('diag.vp.colorBlackRegion', { color, x: colorDetail.x, y: colorDetail.y, region: battle ? t('diag.vp.regionBattle') : t('diag.vp.regionEarth') });
+    colorCause = t('diag.vp.colorCauseBlack');
+    colorFix = t('diag.vp.colorFixBlack');
   } else if (pureBlack) {
-    colorActual = `底边采样 ${color}（${colorDetail.x},${colorDetail.y} · 非战斗页）`;
+    colorActual = t('diag.vp.colorBlackNonBattle', { color, x: colorDetail.x, y: colorDetail.y });
   }
   checks.push({
     id: 'bottom_color',
-    label: '画布底边像素非纯黑（#000000 / #02030c）',
+    label: t('diag.vp.colorLabel'),
     status: colorStatus,
     actual: colorActual,
     cause: colorCause,
@@ -2982,19 +3013,19 @@ function buildViewportChecks(s: ViewportSnapshot): DiagCheck[] {
   const padBad = htmlPadTop > 0.5 || htmlPadBottom > 0.5 || bodyPadTop > 0.5 || bodyPadBottom > 0.5;
   checks.push({
     id: 'root_padding',
-    label: 'html/body 非零 padding 检测',
+    label: t('diag.vp.padLabel'),
     status: padBad ? 'WARN' : 'PASS',
     actual: `html padding-top/bottom=${htmlPadTop}/${htmlPadBottom}px · body padding-top/bottom=${bodyPadTop}/${bodyPadBottom}px`,
-    cause: padBad ? '根元素被注入 padding 挤占视口，导致画布与安全区错位' : undefined,
-    fix: padBad ? '确保 html, body { padding: 0 }；安全区改用 env(safe-area-inset-*) 单独处理' : undefined,
+    cause: padBad ? t('diag.vp.padCause') : undefined,
+    fix: padBad ? t('diag.vp.padFix') : undefined,
   });
 
   // 7. Safe area info
   checks.push({
     id: 'safe_area',
-    label: '安全区参考（safeTop / safeBottom）',
+    label: t('diag.vp.safeLabel'),
     status: 'PASS',
-    actual: `safeTop ${n(units.safeTop)}px · safeBottom ${n(units.safeBottom)}px · 画布底距 safeBottom ${r2(canvasBottom - n(units.safeBottom))}px · stageFrame.styleHeight=${s.stageFrame.styleHeight} · inlineHeight=${s.stageFrame.inlineHeight}`,
+    actual: t('diag.vp.safeActual', { top: n(units.safeTop), bottom: n(units.safeBottom), gap: r2(canvasBottom - n(units.safeBottom)), sh: s.stageFrame.styleHeight, ih: s.stageFrame.inlineHeight }),
   });
 
   return checks;
@@ -3024,48 +3055,132 @@ function buildMarkdown(report: DiagReport): string {
   const off = report.offline;
   const dev = report.device;
   const lines: string[] = [];
+  const battleText = report.meta.inBattle
+    ? (report.meta.pausedByDiag ? t('diag.md.battlePausedDiag') : gp.paused ? t('diag.md.battlePaused') : t('diag.md.battleOngoing'))
+    : t('diag.md.battleNo');
 
-  lines.push('# 卡门线突围 · 全维自检诊断报告');
-  lines.push(`v${report.meta.appVersion} · ${report.meta.generatedAt} · ${vp.window.innerWidth}×${vp.window.innerHeight} · DPR ${vp.devicePixelRatio} · iOS=${dev.isIOS} · 战斗=${report.meta.inBattle ? (report.meta.pausedByDiag ? '已暂停（诊断）' : gp.paused ? '已暂停' : '进行中') : '否'}`);
+  lines.push(t('diag.md.title'));
+  lines.push(t('diag.md.head', {
+    ver: report.meta.appVersion,
+    time: report.meta.generatedAt,
+    w: vp.window.innerWidth,
+    h: vp.window.innerHeight,
+    dpr: vp.devicePixelRatio,
+    ios: String(dev.isIOS),
+    battle: battleText,
+  }));
   lines.push('');
-  lines.push(`## 总览：健康评分 ${s.score}/100 · ${s.pass} 通过 · ${s.warn} 警告 · ${s.fail} 失败（${s.grade}）`);
+  lines.push(t('diag.md.overview', { score: s.score, pass: s.pass, warn: s.warn, fail: s.fail, grade: s.grade }));
 
   const issues = collectIssueList(report);
   if (issues.length > 0) {
     lines.push('');
-    lines.push(`## 问题项（FAIL 优先，共 ${issues.length}）`);
+    lines.push(t('diag.md.issues', { n: issues.length }));
     for (const it of issues.slice(0, 8)) {
-      lines.push(`- [${it.status}] ${it.moduleTitle} · ${it.label}: ${oneLine(it.actual)}`);
-      if (it.fix) lines.push(`  建议: ${oneLine(it.fix)}`);
+      lines.push(t('diag.md.issueLine', { status: it.status, module: it.moduleTitle, label: it.label, actual: oneLine(it.actual) }));
+      if (it.fix) lines.push(t('diag.md.advice', { fix: oneLine(it.fix) }));
     }
-    if (issues.length > 8) lines.push(`- …其余 ${issues.length - 8} 项见完整 JSON`);
+    if (issues.length > 8) lines.push(t('diag.md.moreIssues', { n: issues.length - 8 }));
   }
 
   lines.push('');
-  lines.push('## 关键指标');
+  lines.push(t('diag.md.metrics'));
   const vd = vp.deltas;
-  lines.push(`- 视口: inner ${vp.window.innerWidth}×${vp.window.innerHeight} · canvas ${vp.dom.canvas.rect.width}×${vp.dom.canvas.rect.height} @bottom ${vp.dom.canvas.rect.bottom} · body.bottom ${vp.dom.body.rect.bottom} · html.bottom ${vp.dom.html.rect.bottom} · screenH ${vp.screen.height} · --kb-game-h ${vp.meta.cssUnitsPx['--kb-game-h']}px（100lvh ${vp.meta.cssUnitsPx['100lvh']}px）· safeT/B ${vp.meta.cssUnitsPx.safeTop}/${vp.meta.cssUnitsPx.safeBottom} · bgΔ ${vd.bgBottom_minus_canvasBottom}px · bottom ${vd.colorAtSampledBottom}`);
-  lines.push(`- 性能: FPS 均 ${perf.fps.avgFps}/最低 ${perf.fps.minFps} · p95 ${perf.fps.p95FrameMs}ms · 卡顿 ${perf.fps.jankFrames} · children ${perf.sceneChildren.total} · 光源 ${perf.lights.active}/${perf.lights.pool}（${perf.quality.tier}）· WebGL lost=${perf.webgl.contextLost} · GPU ${perf.webgl.gpuRenderer} · 幽灵圈 ${perf.ghostBodies.total}`);
-  lines.push(`- 玩法: 无敌剩余 ${gp.player.invincibleRemainMs}ms · 命中圈 ${gp.player.worldRadius}px/偏移 ${gp.player.centerOffset}px · 敌弹 ${gp.enemyBullets.active}/${gp.enemyBullets.cap}（半径 ${gp.enemyBullets.minRadius}–${gp.enemyBullets.maxRadius}px 越界 ${gp.enemyBullets.outOfRange}）· autopilot=${gp.flags.autopilot ? 'on' : 'off'} · telemetryPaused=${gp.flags.telemetryPaused} · LOCK_ON=${gp.flags.lockOn ? 'on' : 'off'}`);
-  lines.push(`- 导演: GEN #${dir.generation} · ${dir.evoLabel} · RANK ${dir.scoreRank} · REQ ${dir.reqPoints} · BATT ${r2(dir.batteryMs / 1000)}s/${r2(dir.maxBatteryMs / 1000)}s · liveSkill ${fmtNum(dir.liveSkill)} · enemyHpMult ${fmtNum(dir.enemyHpMult)} · bossHpMult ${fmtNum(dir.bossHpMult)} · expectedBossMs ${dir.expectedBossMs} · 日志 ${dir.logs.length ? dir.logs.map((l) => oneLine(l)).join(' | ').slice(0, 160) : '无'}`);
-  lines.push(`- 离线: online=${off.onLine} · SW ${off.swRegistered ? `active=${off.swActiveState} waiting=${off.swWaiting} controlled=${off.swControlled}` : (off.swSupported ? '未注册' : '不支持')} · caches ${off.cacheNames.length} 桶/${off.cacheTotal} 条 · 存储 ${off.estimateSupported ? `${fmtBytes(off.usage)}/${fmtBytes(off.quota)}` : 'n/a'} · localStorage ${report.storage.keys.length} 键/${fmtBytes(report.storage.totalGameBytes)}`);
-  lines.push(`- 设备: WakeLock ${dev.wakeLock.supported ? (dev.wakeLock.blocked ? 'blocked' : dev.wakeLock.active ? 'active' : 'inactive') : 'unsupported'} · Audio ${dev.audio.state}${dev.audio.sampleRate ? ` ${dev.audio.sampleRate}Hz` : ''} muted=${dev.audio.muted} · canvasFilter=${dev.canvasFilter} · clipboard=${dev.clipboard} · reducedMotion=${dev.reducedMotion}`);
+  lines.push(t('diag.md.vpLine', {
+    innerW: vp.window.innerWidth,
+    innerH: vp.window.innerHeight,
+    cw: vp.dom.canvas.rect.width,
+    ch: vp.dom.canvas.rect.height,
+    cbottom: vp.dom.canvas.rect.bottom,
+    body: vp.dom.body.rect.bottom,
+    html: vp.dom.html.rect.bottom,
+    screenH: vp.screen.height,
+    gameH: vp.meta.cssUnitsPx['--kb-game-h'],
+    lvh: vp.meta.cssUnitsPx['100lvh'],
+    safeT: vp.meta.cssUnitsPx.safeTop,
+    safeB: vp.meta.cssUnitsPx.safeBottom,
+    bgDelta: vd.bgBottom_minus_canvasBottom,
+    bottom: vd.colorAtSampledBottom,
+  }));
+  lines.push(t('diag.md.perfLine', {
+    avg: perf.fps.avgFps,
+    min: perf.fps.minFps,
+    p95: perf.fps.p95FrameMs,
+    jank: perf.fps.jankFrames,
+    children: perf.sceneChildren.total,
+    lights: perf.lights.active,
+    lightsPool: perf.lights.pool,
+    tier: perf.quality.tier,
+    lost: String(perf.webgl.contextLost),
+    gpu: perf.webgl.gpuRenderer,
+    ghosts: perf.ghostBodies.total,
+  }));
+  lines.push(t('diag.md.gameLine', {
+    inv: gp.player.invincibleRemainMs,
+    world: gp.player.worldRadius,
+    offset: gp.player.centerOffset,
+    ebActive: gp.enemyBullets.active,
+    ebCap: gp.enemyBullets.cap,
+    ebMin: gp.enemyBullets.minRadius,
+    ebMax: gp.enemyBullets.maxRadius,
+    ebOut: gp.enemyBullets.outOfRange,
+    ap: gp.flags.autopilot ? 'on' : 'off',
+    tp: String(gp.flags.telemetryPaused),
+    lock: gp.flags.lockOn ? 'on' : 'off',
+  }));
+  lines.push(t('diag.md.dirLine', {
+    gen: dir.generation,
+    evo: dir.evoLabel,
+    rank: dir.scoreRank,
+    req: dir.reqPoints,
+    batt: r2(dir.batteryMs / 1000),
+    battMax: r2(dir.maxBatteryMs / 1000),
+    skill: fmtNum(dir.liveSkill),
+    ehp: fmtNum(dir.enemyHpMult),
+    bhp: fmtNum(dir.bossHpMult),
+    bossMs: dir.expectedBossMs,
+    logs: dir.logs.length ? dir.logs.map((l) => oneLine(l)).join(' | ').slice(0, 160) : t('diag.common.none'),
+  }));
+  lines.push(t('diag.md.offLine', {
+    online: String(off.onLine),
+    sw: off.swRegistered
+      ? `active=${off.swActiveState} waiting=${off.swWaiting} controlled=${off.swControlled}`
+      : (off.swSupported ? t('diag.md.swUnregistered') : t('diag.md.swUnsupported')),
+    buckets: off.cacheNames.length,
+    total: off.cacheTotal,
+    storage: off.estimateSupported ? `${fmtBytes(off.usage)}/${fmtBytes(off.quota)}` : 'n/a',
+    lsKeys: report.storage.keys.length,
+    lsSize: fmtBytes(report.storage.totalGameBytes),
+  }));
+  lines.push(t('diag.md.devLine', {
+    wake: dev.wakeLock.supported
+      ? (dev.wakeLock.blocked ? 'blocked' : dev.wakeLock.active ? 'active' : 'inactive')
+      : 'unsupported',
+    audio: dev.audio.state,
+    hz: dev.audio.sampleRate ? ` ${dev.audio.sampleRate}Hz` : '',
+    muted: String(dev.audio.muted),
+    filter: String(dev.canvasFilter),
+    clipboard: String(dev.clipboard),
+    reduced: String(dev.reducedMotion),
+  }));
 
   lines.push('');
-  lines.push('## 模块结果');
+  lines.push(t('diag.md.modules'));
   for (const m of report.modules) {
-    lines.push(`- ${m.index}. ${m.title}: ${m.status}（${m.pass} 通过 · ${m.warn} 警告 · ${m.fail} 失败）`);
+    lines.push(t('diag.md.moduleLine', {
+      i: m.index, title: m.title, status: m.status, pass: m.pass, warn: m.warn, fail: m.fail,
+    }));
   }
 
   lines.push('');
-  lines.push(`## 最近错误（${report.errors.length}/${MAX_ERROR_LOG}）`);
+  lines.push(t('diag.md.errors', { n: report.errors.length, max: MAX_ERROR_LOG }));
   if (report.errors.length === 0) {
-    lines.push('- 无');
+    lines.push(t('diag.md.none'));
   } else {
     for (const e of report.errors.slice(0, 4)) {
       lines.push(`- ${e.time} [${e.type}] ${oneLine(e.message).slice(0, 120)}${e.stack ? ` | ${oneLine(e.stack).slice(0, 120)}` : ''}`);
     }
-    if (report.errors.length > 4) lines.push(`- …其余 ${report.errors.length - 4} 条见完整 JSON`);
+    if (report.errors.length > 4) lines.push(t('diag.md.moreErrors', { n: report.errors.length - 4 }));
   }
 
   return lines.join('\n');
@@ -3247,8 +3362,8 @@ function mountCapsule(): void {
   btn.id = CAPSULE_ID;
   btn.type = 'button';
   btn.textContent = 'DIAG';
-  btn.setAttribute('aria-label', '系统诊断');
-  btn.title = '系统诊断';
+  btn.setAttribute('aria-label', t('diag.settingTitle'));
+  btn.title = t('diag.settingTitle');
   installShield(btn);
   btn.addEventListener('click', (event) => {
     event.preventDefault();
@@ -3279,9 +3394,9 @@ function ensureGuidesDom(): HTMLElement {
   }
 
   const solid: Array<{ key: string; label: string; color: string; align: 'left' | 'center' | 'right' }> = [
-    { key: 'stageFrame', label: '#stage-frame 底边', color: '#2bff6a', align: 'left' },
-    { key: 'gameContainer', label: '#game-container 底边', color: '#ff3348', align: 'center' },
-    { key: 'canvas', label: '<canvas> 物理底边', color: '#ff4fd8', align: 'right' },
+    { key: 'stageFrame', label: t('diag.guide.stageFrame'), color: '#2bff6a', align: 'left' },
+    { key: 'gameContainer', label: t('diag.guide.gameContainer'), color: '#ff3348', align: 'center' },
+    { key: 'canvas', label: t('diag.guide.canvas'), color: '#ff4fd8', align: 'right' },
   ];
   for (const def of solid) {
     const line = document.createElement('div');
@@ -3325,9 +3440,9 @@ function ensureGuidesDom(): HTMLElement {
 function positionGuideLines(): void {
   if (!guideEl) return;
   const defs: Array<{ key: string; selector: string; label: string }> = [
-    { key: 'stageFrame', selector: '#stage-frame', label: '#stage-frame 底边' },
-    { key: 'gameContainer', selector: '#game-container', label: '#game-container 底边' },
-    { key: 'canvas', selector: '#game-container canvas', label: '<canvas> 物理底边' },
+    { key: 'stageFrame', selector: '#stage-frame', label: t('diag.guide.stageFrame') },
+    { key: 'gameContainer', selector: '#game-container', label: t('diag.guide.gameContainer') },
+    { key: 'canvas', selector: '#game-container canvas', label: t('diag.guide.canvas') },
   ];
   for (const def of defs) {
     const line = guideEl.querySelector<HTMLElement>(`.kb-vp-guide[data-guide="${def.key}"]`);
@@ -3480,7 +3595,7 @@ function updateGuideButton(): void {
   if (!btn) return;
   btn.classList.toggle('is-on', guidesOn);
   btn.setAttribute('aria-pressed', guidesOn ? 'true' : 'false');
-  btn.textContent = `开关参考线：${guidesOn ? '开' : '关'}`;
+  btn.textContent = guidesOn ? t('diag.guidesOn') : t('diag.guidesOff');
 }
 
 function renderCheckHtml(c: DiagCheck, compact: boolean): string {
@@ -3495,8 +3610,8 @@ function renderCheckHtml(c: DiagCheck, compact: boolean): string {
   return `<div class="kb-diag-check is-${cls}">
     <div class="kb-diag-check-head">${badge}<b>${escHtml(c.label)}</b></div>
     <span class="kb-diag-actual">${escHtml(c.actual)}</span>
-    ${c.cause ? `<p class="kb-diag-cause"><b>疑似根因：</b>${escHtml(c.cause)}</p>` : ''}
-    ${c.fix ? `<p class="kb-diag-fix"><b>修复建议：</b>${escHtml(c.fix)}</p>` : ''}
+    ${c.cause ? `<p class="kb-diag-cause"><b>${escHtml(t('diag.causeLabel'))}</b>${escHtml(c.cause)}</p>` : ''}
+    ${c.fix ? `<p class="kb-diag-fix"><b>${escHtml(t('diag.fixLabel'))}</b>${escHtml(c.fix)}</p>` : ''}
   </div>`;
 }
 
@@ -3512,14 +3627,14 @@ function renderModuleHtml(m: DiagModule, report: DiagReport): string {
   const passes = m.checks.filter((c) => c.status === 'PASS');
   const problemHtml = problems.map((c) => renderCheckHtml(c, false)).join('');
   const passHtml = passes.length > 0
-    ? `<details class="kb-diag-passgroup"><summary>通过项 ${passes.length} 项（默认折叠 · 点击展开）</summary>${passes.map((c) => renderCheckHtml(c, true)).join('')}</details>`
+    ? `<details class="kb-diag-passgroup"><summary>${escHtml(t('diag.passGroup', { n: passes.length }))}</summary>${passes.map((c) => renderCheckHtml(c, true)).join('')}</details>`
     : '';
   const errorBlock = m.id === 'device' ? renderErrorList(report.errors) : '';
   const updateBlock = m.id === 'offline'
-    ? '<div class="kb-diag-inline-actions"><button type="button" class="kb-diag-btn" data-diag-act="check-update">检查更新</button></div>'
+    ? `<div class="kb-diag-inline-actions"><button type="button" class="kb-diag-btn" data-diag-act="check-update">${escHtml(t('diag.checkUpdate'))}</button></div>`
     : '';
-  const rawHtml = `<details class="kb-diag-raw"><summary>原始数据 JSON</summary><pre>${escHtml(JSON.stringify(m.data, null, 2))}</pre></details>`;
-  const counts = `${m.fail > 0 ? `${m.fail} 失败 · ` : ''}${m.warn > 0 ? `${m.warn} 警告 · ` : ''}${m.pass} 通过`;
+  const rawHtml = `<details class="kb-diag-raw"><summary>${escHtml(t('diag.rawJson'))}</summary><pre>${escHtml(JSON.stringify(m.data, null, 2))}</pre></details>`;
+  const counts = `${m.fail > 0 ? `${t('diag.count.fail', { n: m.fail })} · ` : ''}${m.warn > 0 ? `${t('diag.count.warn', { n: m.warn })} · ` : ''}${t('diag.count.pass', { n: m.pass })}`;
   return `<details class="kb-diag-mod is-${m.status.toLowerCase()}" data-module="${m.id}" data-status="${m.status}"${hasIssue ? ' open' : ''}>
     <summary class="kb-diag-modsum">
       <span class="kb-diag-badge is-${m.status.toLowerCase()}">${m.status}</span>
@@ -3550,15 +3665,15 @@ function renderReport(report: DiagReport): void {
   if (overview) {
     overview.className = `kb-diag-overview is-${s.status.toLowerCase()}`;
     overview.innerHTML = `
-      <div class="kb-diag-score"><b>${s.score}</b><span>健康评分</span></div>
+      <div class="kb-diag-score"><b>${s.score}</b><span>${escHtml(t('diag.scoreLabel'))}</span></div>
       <div class="kb-diag-summary">
         <div class="kb-diag-counts">
-          <span class="ok">${s.pass} 通过</span><span class="sep">·</span>
-          <span class="warn">${s.warn} 警告</span><span class="sep">·</span>
-          <span class="bad">${s.fail} 失败</span>
+          <span class="ok">${escHtml(t('diag.count.pass', { n: s.pass }))}</span><span class="sep">·</span>
+          <span class="warn">${escHtml(t('diag.count.warn', { n: s.warn }))}</span><span class="sep">·</span>
+          <span class="bad">${escHtml(t('diag.count.fail', { n: s.fail }))}</span>
         </div>
-        <div class="kb-diag-grade">${escHtml(s.grade)}${s.fail > 0 ? ' · 请优先处理 FAIL 项' : s.warn > 0 ? ' · 建议关注 WARN 项' : ' · 全部检查通过'}</div>
-        <div class="kb-diag-meta">v${escHtml(report.meta.appVersion)} · ${report.viewport.window.innerWidth}×${report.viewport.window.innerHeight} · DPR ${report.viewport.devicePixelRatio} · 采样 ${report.meta.samplingMs}ms${report.meta.pausedByDiag ? ' · 战斗已安全暂停' : ''}</div>
+        <div class="kb-diag-grade">${escHtml(s.grade)}${s.fail > 0 ? escHtml(t('diag.gradeHintFail')) : s.warn > 0 ? escHtml(t('diag.gradeHintWarn')) : escHtml(t('diag.gradeHintPass'))}</div>
+        <div class="kb-diag-meta">${escHtml(t('diag.metaLine', { ver: report.meta.appVersion, w: report.viewport.window.innerWidth, h: report.viewport.window.innerHeight, dpr: report.viewport.devicePixelRatio, ms: report.meta.samplingMs }))}${report.meta.pausedByDiag ? escHtml(t('diag.pausedSafeSuffix')) : ''}</div>
       </div>`;
   }
   const sub = panelEl.querySelector<HTMLElement>('[data-diag-role="sub"]');
@@ -3587,15 +3702,15 @@ function renderLoading(): void {
   if (overview && !currentReport) {
     overview.className = 'kb-diag-overview';
     overview.innerHTML = `
-      <div class="kb-diag-score"><b>…</b><span>健康评分</span></div>
+      <div class="kb-diag-score"><b>…</b><span>${escHtml(t('diag.scoreLabel'))}</span></div>
       <div class="kb-diag-summary">
-        <div class="kb-diag-counts">正在采样…</div>
-        <div class="kb-diag-grade">执行 6 大模块自检（帧率采样约 0.5s）</div>
+        <div class="kb-diag-counts">${escHtml(t('diag.samplingShort'))}</div>
+        <div class="kb-diag-grade">${escHtml(t('diag.loadingGrade'))}</div>
       </div>`;
   }
   const mods = panelEl.querySelector<HTMLElement>('[data-diag-role="modules"]');
   if (mods && !currentReport) {
-    mods.innerHTML = '<div class="kb-diag-loading">正在执行 6 大模块自检（视口 / 性能 / 战斗 / 导演存档 / 离线 / 设备与错误）…</div>';
+    mods.innerHTML = `<div class="kb-diag-loading">${escHtml(t('diag.loadingModules'))}</div>`;
   }
   panelEl.setAttribute('data-loading', '1');
 }
@@ -3606,37 +3721,37 @@ function buildPanel(): HTMLElement {
   root.id = PANEL_ID;
   root.setAttribute('role', 'dialog');
   root.setAttribute('aria-modal', 'true');
-  root.setAttribute('aria-label', '全维自检诊断中心');
+  root.setAttribute('aria-label', t('diag.panelTitle'));
   root.setAttribute('data-ready', '0');
   root.innerHTML = `
     <div class="kb-diag-card">
       <div class="kb-diag-head">
         <div>
-          <h2>全维自检诊断中心<span>LOCAL · OFFLINE</span></h2>
-          <p class="kb-diag-sub" data-diag-role="sub">采样中…</p>
+          <h2>${escHtml(t('diag.panelTitle'))}<span>LOCAL · OFFLINE</span></h2>
+          <p class="kb-diag-sub" data-diag-role="sub">${escHtml(t('diag.sampling'))}</p>
         </div>
-        <button type="button" class="kb-diag-x" data-diag-act="close" aria-label="关闭">✕</button>
+        <button type="button" class="kb-diag-x" data-diag-act="close" aria-label="${escHtml(t('diag.close'))}">✕</button>
       </div>
       <div class="kb-diag-scroll">
         <div class="kb-diag-overview" data-diag-role="overview">
-          <div class="kb-diag-score"><b>…</b><span>健康评分</span></div>
-          <div class="kb-diag-summary"><div class="kb-diag-counts">正在采样…</div></div>
+          <div class="kb-diag-score"><b>…</b><span>${escHtml(t('diag.scoreLabel'))}</span></div>
+          <div class="kb-diag-summary"><div class="kb-diag-counts">${escHtml(t('diag.samplingShort'))}</div></div>
         </div>
         <div class="kb-diag-copybar">
-          <button type="button" class="kb-diag-btn primary" data-diag-act="copy-md">复制精简诊断报告</button>
-          <button type="button" class="kb-diag-btn" data-diag-act="copy-json">复制完整 JSON</button>
+          <button type="button" class="kb-diag-btn primary" data-diag-act="copy-md">${escHtml(t('diag.copyMd'))}</button>
+          <button type="button" class="kb-diag-btn" data-diag-act="copy-json">${escHtml(t('diag.copyJson'))}</button>
         </div>
         <div class="kb-diag-status" data-diag-role="status" role="status"></div>
         <div class="kb-diag-modules" data-diag-role="modules">
-          <div class="kb-diag-loading">正在执行 6 大模块自检…</div>
+          <div class="kb-diag-loading">${escHtml(t('diag.loadingInit'))}</div>
         </div>
-        <textarea class="kb-diag-clip" data-diag-role="clipboard" readonly spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="诊断输出文本"></textarea>
+        <textarea class="kb-diag-clip" data-diag-role="clipboard" readonly spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="${escHtml(t('diag.clipAria'))}"></textarea>
       </div>
       <div class="kb-diag-foot">
-        <button type="button" class="kb-diag-btn" data-diag-act="refresh">重新体检</button>
-        <button type="button" class="kb-diag-btn" data-diag-act="guides" aria-pressed="false">开关参考线：关</button>
-        <button type="button" class="kb-diag-btn" data-diag-act="audio-test">测试音效解锁</button>
-        <button type="button" class="kb-diag-btn" data-diag-act="close">关闭</button>
+        <button type="button" class="kb-diag-btn" data-diag-act="refresh">${escHtml(t('diag.refresh'))}</button>
+        <button type="button" class="kb-diag-btn" data-diag-act="guides" aria-pressed="false">${escHtml(t('diag.guidesOff'))}</button>
+        <button type="button" class="kb-diag-btn" data-diag-act="audio-test">${escHtml(t('diag.audioTest'))}</button>
+        <button type="button" class="kb-diag-btn" data-diag-act="close">${escHtml(t('diag.close'))}</button>
       </div>
     </div>`;
   installShield(root);
@@ -3658,7 +3773,7 @@ function buildPanel(): HTMLElement {
   });
   bind('[data-diag-act="guides"]', () => toggleGuides());
   bind('[data-diag-act="refresh"]', () => {
-    setStatus('正在重新体检…', false);
+    setStatus(t('diag.status.rechecking'), false);
     readyPromise = runDiagnostics({ keepStatus: false });
   });
   bind('[data-diag-act="audio-test"]', () => testAudioUnlock());
@@ -3676,7 +3791,7 @@ async function runDiagnostics(opts: { keepStatus?: boolean } = {}): Promise<Diag
   const startedAt = performance.now();
   panelEl.setAttribute('data-ready', '0');
   renderLoading();
-  if (!opts.keepStatus) setStatus('正在采样最新诊断数据…', false);
+  if (!opts.keepStatus) setStatus(t('diag.status.sampling'), false);
   try {
     // 1. Viewport snapshot (+ async bottom pixel read)
     const snapshot = collectSnapshot(gameRef);
@@ -3712,14 +3827,14 @@ async function runDiagnostics(opts: { keepStatus?: boolean } = {}): Promise<Diag
     renderReport(report);
     if (guidesOn) positionGuideLines();
     if (!opts.keepStatus) {
-      setStatus(`体检完成：健康评分 ${report.meta.summary.score} · ${report.meta.summary.pass} 通过 · ${report.meta.summary.warn} 警告 · ${report.meta.summary.fail} 失败`, report.meta.summary.fail > 0);
+      setStatus(t('diag.status.done', { score: report.meta.summary.score, pass: report.meta.summary.pass, warn: report.meta.summary.warn, fail: report.meta.summary.fail }), report.meta.summary.fail > 0);
     }
     return report;
   } catch (err) {
     if (token === runToken && panelEl && panelEl.isConnected) {
       panelEl.setAttribute('data-ready', '1');
       panelEl.removeAttribute('data-loading');
-      setStatus(`体检过程出现异常：${errorMessage(err).slice(0, 140)}`, true);
+      setStatus(t('diag.status.error', { err: errorMessage(err).slice(0, 140) }), true);
     }
     return null;
   }
@@ -3744,7 +3859,7 @@ async function handleCopy(kind: 'md' | 'json'): Promise<string> {
     }
     const report = currentReport;
     if (!report) {
-      setStatus('尚未完成体检，请稍候再试…', true);
+      setStatus(t('diag.status.notReady'), true);
       return '';
     }
     const text = kind === 'md' ? buildMarkdown(report) : buildJson(report);
@@ -3766,8 +3881,8 @@ async function handleCopy(kind: 'md' | 'json'): Promise<string> {
     if (copied) {
       setStatus(
         kind === 'md'
-          ? '已复制精简诊断报告，可直接粘贴给 AI'
-          : '已复制完整诊断 JSON（已剥离敏感 URL 参数）',
+          ? t('diag.copy.mdDone')
+          : t('diag.copy.jsonDone'),
         false,
       );
       return text;
@@ -3798,7 +3913,7 @@ async function handleCopy(kind: 'md' | 'json'): Promise<string> {
         /* iOS may reject execCommand without a direct gesture */
       }
     }
-    setStatus('已自动选中下方文本，请长按全选复制（iOS 剪贴板限制）', true);
+    setStatus(t('diag.copy.fallback'), true);
     return text;
   } finally {
     copyBusy = false;
@@ -3830,9 +3945,9 @@ function toggleGuides(force?: boolean): void {
   }
   updateGuideButton();
   if (guidesOn) {
-    setStatus('参考线已开启：绿=#stage-frame · 红=#game-container · 洋红=<canvas> · 淡紫虚线=safeTop/safeBottom · 青色线=Phaser 底边', false);
+    setStatus(t('diag.guidesOnStatus'), false);
   } else {
-    setStatus('参考线已关闭并清除', false);
+    setStatus(t('diag.guidesOffStatus'), false);
   }
 }
 
@@ -3854,7 +3969,7 @@ function testAudioUnlock(): void {
     /* ignore */
   }
   setStatus(
-    `音频解锁测试：AudioContext=${info.state}${info.sampleRate ? ` · ${info.sampleRate}Hz` : ''} · muted=${info.muted} · unlocked=${info.unlocked}`,
+    t('diag.audioStatus', { state: info.state, rate: info.sampleRate ? t('diag.audioHz', { hz: info.sampleRate }) : '', muted: String(info.muted), unlocked: String(info.unlocked) }),
     info.state !== 'running',
   );
   // Silent refresh so the device module reflects the new AudioContext state.
@@ -3865,26 +3980,30 @@ function testAudioUnlock(): void {
 /*  SW update check                                                    */
 /* ------------------------------------------------------------------ */
 
-async function triggerSwUpdate(): Promise<string> {
-  if (!('serviceWorker' in navigator)) return '当前环境不支持 Service Worker，无法检查更新';
+async function triggerSwUpdateDetailed(): Promise<{ msg: string; ok: boolean }> {
+  if (!('serviceWorker' in navigator)) return { msg: t('diag.update.unsupported'), ok: false };
   try {
-    let reg = await navigator.serviceWorker.getRegistration();
+    const reg = await navigator.serviceWorker.getRegistration();
     if (!reg) {
-      return '未发现已注册的 Service Worker（开发模式或尚未完成首次注册）';
+      return { msg: t('diag.update.notRegistered'), ok: false };
     }
     await reg.update();
     return reg.waiting
-      ? '已检查更新：发现新版本等待激活（退出战斗回到标题后自动应用，不会强制刷新战斗）'
-      : '已检查更新：当前已是最新版本';
+      ? { msg: t('diag.update.waiting'), ok: true }
+      : { msg: t('diag.update.latest'), ok: true };
   } catch (err) {
-    return `检查更新失败：${errorMessage(err).slice(0, 100)}`;
+    return { msg: t('diag.update.failed', { err: errorMessage(err).slice(0, 100) }), ok: false };
   }
 }
 
+async function triggerSwUpdate(): Promise<string> {
+  return (await triggerSwUpdateDetailed()).msg;
+}
+
 async function handleSwUpdateClick(): Promise<void> {
-  setStatus('正在检查 Service Worker 更新…', false);
-  const msg = await triggerSwUpdate();
-  setStatus(msg, !/已是最新|发现新版本/.test(msg));
+  setStatus(t('diag.update.checking'), false);
+  const res = await triggerSwUpdateDetailed();
+  setStatus(res.msg, !res.ok);
   if (!panelEl) return;
   readyPromise = runDiagnostics({ keepStatus: true });
 }
@@ -3995,14 +4114,14 @@ function showResumeGate(): void {
     el.id = GATE_ID;
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-modal', 'true');
-    el.setAttribute('aria-label', '诊断完成 · 战斗已暂停');
+    el.setAttribute('aria-label', t('diag.gate.aria'));
     el.innerHTML = `
       <div class="kb-diag-gate-card">
-        <b>诊断中心已关闭 · 战斗已安全暂停</b>
-        <p>查看报告期间战斗保持冻结，避免被弹幕击中。请选择下一步：</p>
+        <b>${escHtml(t('diag.gate.title'))}</b>
+        <p>${escHtml(t('diag.gate.body'))}</p>
         <div class="kb-diag-gate-actions">
-          <button type="button" class="kb-diag-gbtn primary" data-gate-act="resume">继续战斗</button>
-          <button type="button" class="kb-diag-gbtn" data-gate-act="pause">打开暂停菜单</button>
+          <button type="button" class="kb-diag-gbtn primary" data-gate-act="resume">${escHtml(t('diag.gate.resume'))}</button>
+          <button type="button" class="kb-diag-gbtn" data-gate-act="pause">${escHtml(t('diag.gate.pause'))}</button>
         </div>
       </div>`;
     installShield(el);
@@ -4087,7 +4206,7 @@ export function openDiagnosticCenter(game?: Game): void {
   }
   window.addEventListener('keydown', onKeydownCapture, true);
   updateGuideButton();
-  setStatus('正在采样最新诊断数据…', false);
+  setStatus(t('diag.status.sampling'), false);
   readyPromise = runDiagnostics({ keepStatus: false });
 }
 
@@ -4173,9 +4292,9 @@ function installApi(): void {
     copyMarkdown: () => handleCopy('md'),
     copyJson: () => handleCopy('json'),
     toggleGuides: (on?: boolean) => toggleGuides(on),
-    checkUpdate: () => triggerSwUpdate().then((msg) => {
-      setStatus(msg, !/已是最新|已检查更新：发现新版本/.test(msg));
-      return msg;
+    checkUpdate: () => triggerSwUpdateDetailed().then((res) => {
+      setStatus(res.msg, !res.ok);
+      return res.msg;
     }),
     getErrors: () => deepCopy(errorRing),
     isPauseGateVisible: () => !!gateEl && gateEl.style.display !== 'none',

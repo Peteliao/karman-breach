@@ -3,7 +3,7 @@ import { GAME_HEIGHT, GAME_WIDTH, SAFE_BOTTOM, SAFE_TOP, VIEW_RESIZE_EVENT, setV
 import { syncPhysicsDebug } from './core/PhysicsLifecycle';
 import { syncDisplayModeClass } from './utils/displayMode';
 import './config/localizeConfigs';
-import { bootstrapI18n } from './i18n';
+import { bootstrapI18n, t } from './i18n';
 import { BootScene } from './scenes/BootScene';
 import { PreloadScene } from './scenes/PreloadScene';
 import { TitleScene } from './scenes/TitleScene';
@@ -269,7 +269,7 @@ function bindContextRecovery(canvas: HTMLCanvasElement): void {
       contextLostTimer = null;
     }
     hideContextRecovery();
-    showSystemToast('画面已恢复 · 继续突围');
+    showSystemToast(t('boot.recovered'));
   });
 }
 

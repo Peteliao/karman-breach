@@ -9,6 +9,7 @@ import {
   type PerkTier,
 } from '../config/perks';
 import { aiDirector } from './AIDirector';
+import { t } from '../i18n';
 
 export interface PerkEffects {
   weaponDamageMult: number;
@@ -188,7 +189,7 @@ export class PerkSystem {
       const n = this.stacks[id] ?? 0;
       if (n > 0) parts.push(`${PERK_BY_ID[id].name}×${n}`);
     }
-    return parts.length > 0 ? parts.join(' / ') : '无';
+    return parts.length > 0 ? parts.join(' / ') : t('common.none');
   }
 
   serialize(): Record<string, number> {

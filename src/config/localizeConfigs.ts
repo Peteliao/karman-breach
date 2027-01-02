@@ -12,6 +12,7 @@ import { WEAPONS } from './weapons';
 import { PERKS, PERK_TIER_LABEL } from './perks';
 import { DURATION_PRESETS, ACT_PHASE_LABEL } from './runModes';
 import { DIFFICULTY_SPECS, SHOP_ITEM_DEFS } from '../systems/AIDirector';
+import { QUALITY_PROFILES } from '../core/Quality';
 
 const APPROX: Record<string, Record<string, string>> = {
   'zh-CN': { min15: '≈ 17~19 分钟/关', min20: '≈ 23 分钟/关', min25: '≈ 28~30 分钟/关', infinite: '15 分钟起 · 上不封顶' },
@@ -66,6 +67,10 @@ export function applyLocaleToConfigs(): void {
   ACT_PHASE_LABEL.melee = t('hud.actPhaseMelee');
   ACT_PHASE_LABEL.elite = t('hud.actPhaseElite');
   ACT_PHASE_LABEL.miniboss = t('hud.actPhaseMini');
+  // Quality tier labels (pause menu, diagnostics).
+  QUALITY_PROFILES.flagship.label = t('quality.flagship');
+  QUALITY_PROFILES.balanced.label = t('quality.balanced');
+  QUALITY_PROFILES.saver.label = t('quality.saver');
   // Requisition shop item names.
   (Object.keys(SHOP_ITEM_DEFS) as (keyof typeof SHOP_ITEM_DEFS)[]).forEach((id) => {
     SHOP_ITEM_DEFS[id].name = t(`shop.item.${id}.name` as MessageKey);

@@ -6,6 +6,7 @@ import { AWAKEN_LABEL, AWAKEN_MAX_TIER, AWAKEN_NEED } from '../config/perks';
 import { disablePooledBody, setWorldCircleBody } from '../core/PhysicsLifecycle';
 import { HdAssetLoader } from '../core/HdAssetLoader';
 import { quality } from '../core/Quality';
+import { t } from '../i18n';
 import { addInternalGlow } from '../systems/PostFx';
 import type { WeaponVisualId } from '../systems/weapons/WeaponVisualProfile';
 import type { GameScene } from '../scenes/GameScene';
@@ -529,7 +530,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
         this.scene.fx.hitSpark(this.x, this.y, 0x7ef5ff, 6);
         this.scene.fx.pulseRing(this.x, this.y, 0x4ff3ff, 0.15, 1.7, 400, 0.7);
         this.scene.lightRig?.flashExplosion(this.x, this.y, 1.1, 0x4ff3ff);
-        this.scene.fx.popupText(this.x, this.y - 52, '护盾能量耗散', '#7ef5ff', 15);
+        this.scene.fx.popupText(this.x, this.y - 52, t('player.shieldDissipate'), '#7ef5ff', 15);
       }
       this.shieldVisual.setPosition(this.x, this.y);
       this.shieldVisual.setRotation(time * 0.0008);

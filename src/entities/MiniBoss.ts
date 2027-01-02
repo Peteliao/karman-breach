@@ -4,6 +4,7 @@ import type { MiniBossAttack, MiniBossDef } from '../config/miniBosses';
 import { disablePooledBody, enablePooledBody, setWorldCircleBody } from '../core/PhysicsLifecycle';
 import { HdAssetLoader } from '../core/HdAssetLoader';
 import { quality } from '../core/Quality';
+import { t } from '../i18n';
 import { addInternalGlow } from '../systems/PostFx';
 import { ShieldHalo } from './ShieldHalo';
 import type { GameScene } from '../scenes/GameScene';
@@ -139,7 +140,7 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
         0xffc857,
         this.scene.time.now,
         () => {
-          self.scene.fx.popupText(self.x, self.y - 52, '中 Boss 护盾破碎!', '#ffd76a', 20);
+          self.scene.fx.popupText(self.x, self.y - 52, t('miniboss.shieldBreak'), '#ffd76a', 20);
           self.attackTimer += 0.5;
         },
       );
@@ -269,7 +270,7 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
           0xffc857,
           this.scene.time.now,
           () => {
-            self.scene.fx.popupText(self.x, self.y - 52, '中 Boss 护盾破碎!', '#ffd76a', 20);
+            self.scene.fx.popupText(self.x, self.y - 52, t('miniboss.shieldBreak'), '#ffd76a', 20);
             self.attackTimer += 0.5;
           },
         );
@@ -277,9 +278,9 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
       const acc = this.def?.accent ?? 0xffc857;
       this.scene.fx.pulseRing(this.x, this.y, acc, 0.25, 3.2, 560, 0.9);
       this.scene.fx.shake(220, 0.01);
-      this.scene.fx.popupText(this.x, this.y - 44, '中 Boss 狂暴!', '#ff8a6a', 20);
+      this.scene.fx.popupText(this.x, this.y - 44, t('miniboss.enrage'), '#ff8a6a', 20);
       this.scene.audio.playSfx('warning');
-      this.scene.events.emit(EVENTS.TOAST, { text: '幕末中 Boss 进入狂暴 · 武器库切换！', color: '#ff9a6a' });
+      this.scene.events.emit(EVENTS.TOAST, { text: t('miniboss.enrageToast'), color: '#ff9a6a' });
     }
     return applied;
   }
@@ -309,9 +310,9 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
       this.scene.addScore(900, { useCombo: false, source: 'minibossPart' });
       this.scene.onMiniBossPartDestroyed(px, py);
       if (this.alivePartCount === 0) {
-        this.scene.fx.popupText(this.x, this.y + 42, '装甲击穿 · 核心暴露!', '#ffe27a', 20);
+        this.scene.fx.popupText(this.x, this.y + 42, t('miniboss.coreExposed'), '#ffe27a', 20);
         this.scene.audio.playSfx('secret');
-        this.scene.events.emit(EVENTS.TOAST, { text: '中 Boss 炮塔全毁 · 核心承受全额伤害！', color: '#ffe27a' });
+        this.scene.events.emit(EVENTS.TOAST, { text: t('miniboss.coreExposedToast'), color: '#ffe27a' });
       } else {
         this.scene.fx.popupText(px, py, '+900', '#ffe27a', 15);
       }
@@ -384,7 +385,7 @@ export class MiniBoss extends Phaser.Physics.Arcade.Sprite {
         s.enemyAimedFan(q.x, q.y, 3, 16, 248, true);
       });
     }
-    s.fx.popupText(this.x, this.y - 44, use === 'blue' ? '镜像·蓝激光' : use === 'purple' ? '镜像·紫追踪' : '镜像·红弹幕', '#ff8ae8', 15);
+    s.fx.popupText(this.x, this.y - 44, use === 'blue' ? t('mirror.blue') : use === 'purple' ? t('mirror.purple') : t('mirror.red'), '#ff8ae8', 15);
   }
 
   /**

@@ -4,6 +4,7 @@ import type { BossConfig } from '../config/stages/types';
 import { disablePooledBody, enablePooledBody, setWorldCircleBody } from '../core/PhysicsLifecycle';
 import { HdAssetLoader } from '../core/HdAssetLoader';
 import { quality } from '../core/Quality';
+import { t } from '../i18n';
 import { addInternalGlow } from '../systems/PostFx';
 import { ShieldHalo } from './ShieldHalo';
 import type { GameScene } from '../scenes/GameScene';
@@ -502,9 +503,9 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
       const remaining = this.partAliveCount();
       if (remaining === 0) {
         this.revealCore();
-        this.scene.fx.popupText(this.x, this.y + 40, '核心暴露!', '#ffe27a', 22);
+        this.scene.fx.popupText(this.x, this.y + 40, t('boss.coreExposed'), '#ffe27a', 22);
         this.scene.audio.playSfx('secret');
-        this.scene.events.emit(EVENTS.TOAST, { text: '装甲炮台已全部摧毁 · 核心暴露，伤害全开！', color: '#ffe27a' });
+        this.scene.events.emit(EVENTS.TOAST, { text: t('boss.coreExposedToast'), color: '#ffe27a' });
       } else {
         this.scene.fx.popupText(px, py, '+1500', '#ffe27a', 16);
       }
@@ -548,9 +549,9 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
       this.scene.audio.playSfx('bossExplosion');
       this.scene.audio.playSfx('warning');
       this.armPhaseShield(this.phaseIndex);
-      this.scene.fx.popupText(this.x, this.y - 40, `阶段 ${this.phaseIndex + 1} · ${ph.name}`, '#ffffff', 22);
+      this.scene.fx.popupText(this.x, this.y - 40, t('boss.phaseFmt', { n: this.phaseIndex + 1, name: ph.name }), '#ffffff', 22);
       this.scene.events.emit(EVENTS.TOAST, {
-        text: `BOSS 进入新阶段：${ph.name}`,
+        text: t('boss.phaseToast', { name: ph.name }),
         color: '#ffd76a',
       });
       this.updateEnrage();
@@ -618,7 +619,7 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     if (this.shieldSegLeft > 0) {
       // Multi-segment HARD shield: re-arm the next hex shell immediately.
       this.armShieldSegment();
-      this.scene.fx.popupText(this.x, this.y - 54, `护盾碎裂 · 剩 ${this.shieldSegLeft} 段`, '#7ef5ff', 16);
+      this.scene.fx.popupText(this.x, this.y - 54, t('boss.shieldChipFmt', { n: this.shieldSegLeft }), '#7ef5ff', 16);
       this.scene.audio.playSfx('shieldBreak');
       return;
     }
@@ -626,9 +627,9 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     const stunMs = Math.max(0, art.bossShieldBreakStunMs);
     if (stunMs > 0) {
       this.phaseChargeUntil = Math.max(this.phaseChargeUntil, this.scene.time.now + stunMs);
-      this.scene.fx.popupText(this.x, this.y - 54, `破盾僵直 ${(stunMs / 1000).toFixed(1)}s!`, '#ffe27a', 20);
+      this.scene.fx.popupText(this.x, this.y - 54, t('boss.shieldBreakStunFmt', { s: (stunMs / 1000).toFixed(1) }), '#ffe27a', 20);
       this.scene.events.emit(EVENTS.TOAST, {
-        text: `BOSS 护盾击破 · 僵直 ${(stunMs / 1000).toFixed(1)} 秒，全力输出！`,
+        text: t('boss.shieldBreakToast', { s: (stunMs / 1000).toFixed(1) }),
         color: '#ffe27a',
       });
     }
@@ -648,9 +649,9 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
     this.scene.audio.playSfx('warning');
     // 音乐紧张度: transient high-cut swell under the roar, relaxing after 1.4s.
     this.scene.audio.pulseHighCut(0.68, 1400);
-    this.scene.fx.popupText(this.x, this.y - 56, '狂暴 · ENRAGE', '#ff7a6a', 22);
+    this.scene.fx.popupText(this.x, this.y - 56, t('boss.enragePopup'), '#ff7a6a', 22);
     this.scene.events.emit(EVENTS.TOAST, {
-      text: `BOSS 狂暴化（${Math.round(art.enrageThreshold * 100)}% 阈值）· 核心过载，弹道全面升阶！`,
+      text: t('boss.enrageToast', { pct: Math.round(art.enrageThreshold * 100) }),
       color: '#ff7a6a',
     });
     this.attackTimer = Math.min(this.attackTimer, 0.25);
@@ -1174,7 +1175,7 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
         // 旋转晶盾：短时高额减伤 + 缺口环
         this.guardUntil = s.time.now + 3600;
         s.fx.pulseRing(this.x, this.y, accent, 0.3, 3.0, 620, 0.9);
-        s.events.emit(EVENTS.TOAST, { text: '棱镜母核展开晶盾 · 4 秒内减伤 65%！', color: '#4aff6e' });
+        s.events.emit(EVENTS.TOAST, { text: t('boss.prismShieldToast'), color: '#4aff6e' });
         const c = this.corePos();
         s.enemyRing(c.x, c.y, 16, 170, 0, false, this.aimAngleDeg(), 80);
         break;
@@ -1259,7 +1260,7 @@ export class Boss extends Phaser.Physics.Arcade.Sprite {
             s.enemyAimedFan(q.x, q.y, 3, 18, 256, true);
           });
         }
-        s.fx.popupText(this.x, this.y - 46, wt === 'blue' ? '镜像·蓝激光' : wt === 'purple' ? '镜像·紫追踪' : '镜像·红弹幕', '#ff8ae8', 15);
+        s.fx.popupText(this.x, this.y - 46, wt === 'blue' ? t('mirror.blue') : wt === 'purple' ? t('mirror.purple') : t('mirror.red'), '#ff8ae8', 15);
         break;
       }
       /* ---------------- v3.4 高阶弹道库 (7 advanced patterns) ---------------- */

@@ -1,5 +1,6 @@
 import { AUTOPILOT_QUOTA, GAME_HEIGHT, GAME_WIDTH, clamp } from '../constants';
 import { PERK_EVO, type PerkId } from '../config/perks';
+import { t as translate } from '../i18n';
 
 export type DifficultyMode = 'easy' | 'normal' | 'hard';
 export type FlowPhase = 'BUILD_UP' | 'PEAK' | 'RELAX' | 'RESCUE';
@@ -951,7 +952,7 @@ export class AIDirector {
   private elitePressure = false;
 
   // Bounded decision log ring (preallocated)
-  private logs: string[] = ['[导演系统待命]', '', ''];
+  private logs: string[] = [translate('log.standby'), '', ''];
   private logHead = 0;
   private debugState: DirectorDebugState = {
     difficulty: 'normal', difficultyLabel: '王牌', generation: 1, lockedCurve: false,
@@ -966,7 +967,7 @@ export class AIDirector {
     telemetryPaused: false, autopilotQuotaLeft: 2, autopilotQuotaTotal: 2,
     actNumber: 1, overtimeLevel: 0, actBudgetLeft: 0, actBudgetMax: 0,
     missileTurn: 0.85, scatterDeg: 7, buffDur: 1, enemyTier: 1, t3Active: 0,
-    blitzPlanned: 0, blitzTriggered: 0, biasValue: 0, biasLabel: '维持',
+    blitzPlanned: 0, blitzTriggered: 0, biasValue: 0, biasLabel: translate('bias.maintain'),
     enemyShieldHpSample: 7, enemyShieldTtlSec: 9.5, playerShieldTtlSec: 26,
     playerPower: 1, avgTtlMs: -1, targetTtlMs: TARGET_TTL_LIGHT_MS,
     offscreenBlocked: 0, activeEnemies: 0, emptySec: 0, hpPi: 0,
@@ -1414,7 +1415,7 @@ export class AIDirector {
       this.milestoneIndex += 1;
       hits += 1;
       this.milestoneQueue.push(this.milestoneIndex);
-      this.pushLog(`[积分里程碑 #${this.milestoneIndex} 达成 → 指挥部嘉奖空投]`);
+      this.pushLog(translate('log.milestone', { n: this.milestoneIndex }));
       threshold = this.nextMilestoneThreshold();
     }
     // Rank rolling window (frozen while autopilot drives — intake is skipped then).
@@ -1560,7 +1561,7 @@ export class AIDirector {
       this.sinceSustainMs = 0;
       this.budget = Math.max(0, this.budget - 10);
     }
-    this.pushLog(`[军功补给站兑换 ${def.name} · -${cost} REQ · 余 ${this.reqPoints}]`);
+    this.pushLog(translate('log.shopRedeem', { name: def.name, cost, left: this.reqPoints }));
     return true;
   }
 
@@ -1594,7 +1595,7 @@ export class AIDirector {
     this.lockOnY = y;
     this.lockOnRushPending = true;
     this.lockOnTriggerCount += 1;
-    this.pushLog('[LOCK_ON 静止目标点名 · 敌方狙击精度归零]');
+    this.pushLog(translate('log.lockOn'));
   }
 
   /** 每帧调用：超时、或主动操作移动离开锁定点（>26px）立即解除；无输入慢速漂移时锚点跟随。 */
@@ -1755,7 +1756,7 @@ export class AIDirector {
     this.logHead = 0;
     this.prepareStage(opts.stageId);
 
-    this.pushLog(`[开局 GEN #${this.profile.generation} · ${this.spec.en} ${this.profile.lockedCurve ? '锁定' : '自适应'}]`);
+    this.pushLog(translate('log.runStart', { gen: this.profile.generation, diff: this.spec.en, mode: this.profile.lockedCurve ? translate('log.locked') : translate('log.adaptive') }));
     this.recomputeModifiers();
 
     if (this.sampleTimer) this.sampleTimer.remove(false);
@@ -1814,7 +1815,7 @@ export class AIDirector {
     if (!this.profile.lockedCurve && danger && danger.danger > 0.65) {
       this.phaseRemainingMs = 11000;
       this.stageDangerWarned = true;
-      this.pushLog(`[档案记忆：本关危险度 ${danger.danger.toFixed(2)} → 缓冲首轮峰值]`);
+      this.pushLog(translate('log.dangerMemory', { danger: danger.danger.toFixed(2) }));
     }
     // Outer loop: read bossLethalityMap so bosses that repeatedly killed the player yield more sustain.
     this.bossCaution = 0;
@@ -1825,7 +1826,7 @@ export class AIDirector {
       if (this.bossCaution > 0.2) {
         this.budget = Math.min(this.budgetMax, this.budget + Math.round(16 * this.bossCaution));
         this.sinceSustainMs = Math.round(6000 * this.bossCaution);
-        this.pushLog(`[档案记忆：BOSS 威胁 ${bossEntry.lethality.toFixed(2)} → 补给/保底提前 ${Math.round(this.bossCaution * 100)}%]`);
+        this.pushLog(translate('log.bossMemory', { threat: bossEntry.lethality.toFixed(2), pct: Math.round(this.bossCaution * 100) }));
       }
     }
   }
@@ -1882,7 +1883,7 @@ export class AIDirector {
 
     this.profile.generation += 1;
     this.saveProfile();
-    this.pushLog(`[局末迭代 GEN #${this.profile.generation} · 实力 ${runSkill.toFixed(2)} · 偏差 ${p.tuningBias >= 0 ? '+' : ''}${p.tuningBias.toFixed(3)}${telemetryPaused ? ' · 托管中跳过评估' : ''}]`);
+    this.pushLog(translate('log.endIter', { gen: this.profile.generation, skill: runSkill.toFixed(2), bias: `${p.tuningBias >= 0 ? '+' : ''}${p.tuningBias.toFixed(3)}`, skip: telemetryPaused ? translate('log.endIterSkip') : '' }));
   }
 
   onStageCleared(stageId: string): void {
@@ -1980,13 +1981,13 @@ export class AIDirector {
     if (!this.pendingBias) return;
     this.actBiasChoice = this.pendingBias;
     this.pendingBias = '';
-    const tag = context === 'finalBoss' ? '决战表态生效' : '表态生效';
+    const tag = context === 'finalBoss' ? translate('log.biasTagFinal') : translate('log.biasTag');
     this.pushLog(
       this.actBiasChoice === 'lower'
-        ? `[${tag}：敌方强度 −15% · 补给上探 · 积分 ×0.85]`
+        ? translate('log.biasLower', { tag })
         : this.actBiasChoice === 'raise'
-          ? `[${tag}：高强度压迫 / 稀有卡上探 · 积分 ×1.35]`
-          : `[${tag}：沿用 AI 导演递归曲线 · 积分 ×1.0]`,
+          ? translate('log.biasRaise', { tag })
+          : translate('log.biasMaintain', { tag }),
     );
   }
 
@@ -2033,7 +2034,7 @@ export class AIDirector {
       this.budgetOverflow = Math.min(80, this.budgetOverflow + 42);
       this.budget = Math.min(this.budgetMax + this.budgetOverflow, this.budget + 42);
     }
-    this.pushLog(`[ACT ${this.actNumber}${this.overtimeLevel > 0 ? ` · OT-${this.overtimeLevel} ×${(1 + 0.5 * this.overtimeLevel).toFixed(1)}` : ''} → 幕预算补满 · 1UP ${this.oneUpQuotaLeft}/${this.oneUpQuotaTotal} · 托管 ${this.autopilotQuotaLeft}/${this.autopilotQuotaTotal}]`);
+    this.pushLog(translate('log.actBudget', { act: this.actNumber, ot: this.overtimeLevel > 0 ? translate('log.actOtSuffix', { n: this.overtimeLevel, mult: (1 + 0.5 * this.overtimeLevel).toFixed(1) }) : '', up: this.oneUpQuotaLeft, upMax: this.oneUpQuotaTotal, auto: this.autopilotQuotaLeft, autoMax: this.autopilotQuotaTotal }));
   }
 
   /** Act phase pressure: elite phase + overtime escalate enemies without breaking bullet caps. */
@@ -2335,9 +2336,9 @@ export class AIDirector {
         || this.peakCombatScore >= 0.45;
       if (hadRealPeak) {
         this.relaxShowerPending = true;
-        this.pushLog(`[赏金期开启：高压峰值 ${Math.max(this.tensionPeakSinceRelax, this.peakCombatScore).toFixed(2)} → 战利品雨放行]`);
+        this.pushLog(translate('log.bountyOpen', { peak: Math.max(this.tensionPeakSinceRelax, this.peakCombatScore).toFixed(2) }));
       } else {
-        this.pushLog('[赏金期开启：空屏割草无真实高压 → 跳过战利品雨]');
+        this.pushLog(translate('log.bountySkip'));
       }
       this.tensionPeakSinceRelax = 0;
       this.peakCombatScore = 0;
@@ -2386,10 +2387,10 @@ export class AIDirector {
       this.lastTargetTtlMs = target;
 
       if (this.ttkPiTerm - this.lastLoggedPi > 0.28 && avg < target * 0.75) {
-        this.pushLog(`[TTK ${(avg / 1000).toFixed(2)}s 过快 → 敌机肉度抬升 ×${this.hpMultPreviewWith(this.ttkPiTerm).toFixed(1)}]`);
+        this.pushLog(translate('log.ttkFast', { s: (avg / 1000).toFixed(2), mult: this.hpMultPreviewWith(this.ttkPiTerm).toFixed(1) }));
         this.lastLoggedPi = this.ttkPiTerm;
       } else if (this.lastLoggedPi - this.ttkPiTerm > 0.3) {
-        this.pushLog(`[TTK ${(avg / 1000).toFixed(2)}s 偏慢 → 敌机肉度回调 ×${this.hpMultPreviewWith(this.ttkPiTerm).toFixed(1)}]`);
+        this.pushLog(translate('log.ttkSlow', { s: (avg / 1000).toFixed(2), mult: this.hpMultPreviewWith(this.ttkPiTerm).toFixed(1) }));
         this.lastLoggedPi = this.ttkPiTerm;
       }
 
@@ -2450,10 +2451,10 @@ export class AIDirector {
 
     if (next !== this.tactic) {
       this.tactic = next;
-      if (next === 'AGILE_SWEEP') this.pushLog('[识别直线激光割草 → 切入敏捷散开编队]');
-      else if (next === 'FLANK_RAID') this.pushLog('[识别底部蹲守 → 切入侧翼反蹲编队]');
-      else if (next === 'ARMOR_WALL') this.pushLog('[识别追踪/宽散弹割草 → 提升重甲护盾编队]');
-      else this.pushLog('[反制解除 → 回归常规波次组合]');
+      if (next === 'AGILE_SWEEP') this.pushLog(translate('log.aggroAgile'));
+      else if (next === 'FLANK_RAID') this.pushLog(translate('log.aggroFlank'));
+      else if (next === 'ARMOR_WALL') this.pushLog(translate('log.aggroArmor'));
+      else this.pushLog(translate('log.aggroOff'));
     }
     this.zoneMs.fill(0);
     this.bottomCampMs = 0;
@@ -2470,7 +2471,7 @@ export class AIDirector {
       this.copilotFlashMs = 0;
       this.tactic = 'REWARD_WAVE';
       this.rewardTacticHoldUntilMs = now + 8000;
-      this.pushLog('[爆发火力开启 → 补刷高价值赏金编队]');
+      this.pushLog(translate('log.burstBounty'));
       return;
     }
     if (this.liveSkill > 0.80 && this.telemetry.weaponLevel >= 5 && this.stompScore > 0.6 && this.rng() < 0.30) {
@@ -2512,7 +2513,7 @@ export class AIDirector {
       if (this.phaseRemainingMs <= 0) {
         this.phase = this.phaseBeforeRescue;
         this.phaseRemainingMs = this.phaseBeforeRescueRemainingMs;
-        this.pushLog('[救场结束 -> 恢复战场节奏]');
+        this.pushLog(translate('log.rescueEnd'));
       }
       return;
     }
@@ -2526,7 +2527,7 @@ export class AIDirector {
       this.rescueUsedThisStage += 1;
       this.lastRescueAt = now;
       this.sinceSupportMs = 0;
-      this.pushLog('[检测到濒危 -> 启动救场：空袭支援权重 x3]');
+      this.pushLog(translate('log.rescueStart'));
       return;
     }
 
@@ -2536,20 +2537,20 @@ export class AIDirector {
       const scale = this.stageDangerWarned ? 0.85 : 1;
       const peakSpec = PHASE_SPECS.PEAK;
       this.phaseRemainingMs = (peakSpec.minMs + this.rng() * (peakSpec.maxMs - peakSpec.minMs)) * scale;
-      this.pushLog('[蓄势完成 -> 切入 PEAK 精英压制]');
+      this.pushLog(translate('log.peakStart'));
     } else if (this.phase === 'PEAK') {
       this.phase = 'RELAX';
       const relaxSpec = PHASE_SPECS.RELAX;
       this.phaseRemainingMs = relaxSpec.minMs + this.rng() * (relaxSpec.maxMs - relaxSpec.minMs);
       this.budgetOverflow = Math.min(60, this.budgetOverflow + 36);
       this.budget = Math.min(this.budgetMax + this.budgetOverflow, this.budget + 36);
-      this.pushLog('[PEAK 结束 -> 切入 RELAX 赏金期]');
+      this.pushLog(translate('log.peakEnd'));
     } else {
       this.phase = 'BUILD_UP';
       const buildSpec = PHASE_SPECS.BUILD_UP;
       this.phaseRemainingMs = buildSpec.minMs + this.rng() * (buildSpec.maxMs - buildSpec.minMs);
       this.relaxShowerPending = false;
-      this.pushLog('[赏金期结束 -> 恢复 BUILD_UP 施压]');
+      this.pushLog(translate('log.relaxEnd'));
     }
   }
 
@@ -2740,8 +2741,8 @@ export class AIDirector {
       else b.maintain += 1;
       this.saveProfile();
     }
-    const label = choice === 'lower' ? '降低压力' : choice === 'raise' ? '提高挑战' : 'AI 维持';
-    this.pushLog(`[玩家表态：${label} → 写入 playerPreferenceBias]`);
+    const label = choice === 'lower' ? translate('log.prefLower') : choice === 'raise' ? translate('log.prefRaise') : translate('log.prefMaintain');
+    this.pushLog(translate('log.prefWrite', { label }));
   }
 
   /** Rolling value in [-1, 1]: negative = prefers easier, positive = prefers harder. */
@@ -2787,7 +2788,7 @@ export class AIDirector {
 
   noteBlitzTriggered(): void {
     this.blitzTriggered += 1;
-    this.pushLog('[导演调度：突袭部队（Blitz Squad）切入战场]');
+    this.pushLog(translate('log.blitzSchedule'));
   }
 
   private planBlitz(): void {
@@ -2968,7 +2969,7 @@ export class AIDirector {
     if (ITEM_CATEGORY[kind] === 'support') {
       this.sinceSupportMs = 0;
       this.rescueDropCooldown = Math.max(this.rescueDropCooldown, 8000);
-      if (kind === 'AI_COPILOT') this.pushLog('[拾取 AI 镜像副驾 · 接入协同火力/代拾]');
+      if (kind === 'AI_COPILOT') this.pushLog(translate('log.pickCopilot'));
     }
     if (kind === 'ONE_UP') {
       this.pendingOneUps = Math.max(0, this.pendingOneUps - 1);
@@ -2977,7 +2978,7 @@ export class AIDirector {
     if (kind === 'AI_AUTOPILOT') {
       this.pendingAutopilot = Math.max(0, this.pendingAutopilot - 1);
       this.autopilotUsed += 1;
-      this.pushLog(`[拾取 AI 战术托管芯片 → 存入主动槽 · 本局配额 ${this.autopilotQuotaLeft}/${this.autopilotQuotaTotal}]`);
+      this.pushLog(translate('log.pickAutopilot', { left: this.autopilotQuotaLeft, total: this.autopilotQuotaTotal }));
     }
   }
 
@@ -2994,7 +2995,7 @@ export class AIDirector {
       if (this.pendingAutopilot <= 0) return;
       this.pendingAutopilot -= 1;
       this.refundCategoryBudget('aiTactical');
-      this.pushLog('[AI 托管芯片漏接 · 配额已退还]');
+      this.pushLog(translate('log.autopilotMissed'));
       return;
     }
     if (kind !== 'MEDAL') {
@@ -3012,11 +3013,11 @@ export class AIDirector {
 
   /** Logged when the player activates the stored tactical autopilot chip. */
   noteAutopilotActivated(durationSec: number): void {
-    this.pushLog(`[战术托管启动 · ${durationSec.toFixed(0)}s · 剩余配额 ${this.autopilotQuotaLeft}/${this.autopilotQuotaTotal}]`);
+    this.pushLog(translate('log.autopilotStart', { s: durationSec.toFixed(0), left: this.autopilotQuotaLeft, total: this.autopilotQuotaTotal }));
   }
 
   noteAutopilotEnded(reason: string): void {
-    this.pushLog(`[战术托管结束 · ${reason}]`);
+    this.pushLog(translate('log.autopilotEnd', { reason }));
   }
 
   /**
@@ -3177,17 +3178,17 @@ export class AIDirector {
         }
       }
 
-      if (chosen === 'ONE_UP') d.reason = '1UP 绝境续命';
-      else if (chosen === 'AI_AUTOPILOT') d.reason = 'AI 战术托管芯片';
-      else if (chosen === 'AI_COPILOT') d.reason = 'AI 镜像副驾';
-      else if (ITEM_CATEGORY[chosen] === 'support') d.reason = `呼叫支援：${chosen}`;
-      else if (shower) d.reason = `赏金战利品雨：${chosen}`;
-      else if (ctx.isElite) d.reason = `精英厚赏：${chosen}`;
-      else if (pityActive) d.reason = `保底投放：${chosen}`;
-      else d.reason = `实用度决策：${chosen}`;
-      this.pushLog(`[${d.shower ? '战利品雨' : '掉落'} ${d.reason}${d.medals > 0 ? ` + 勋章×${d.medals}` : ''}]`);
+      if (chosen === 'ONE_UP') d.reason = translate('log.reasonOneUp');
+      else if (chosen === 'AI_AUTOPILOT') d.reason = translate('log.reasonAutopilot');
+      else if (chosen === 'AI_COPILOT') d.reason = translate('log.reasonCopilot');
+      else if (ITEM_CATEGORY[chosen] === 'support') d.reason = translate('log.reasonSupport', { item: chosen });
+      else if (shower) d.reason = translate('log.reasonShower', { item: chosen });
+      else if (ctx.isElite) d.reason = translate('log.reasonElite', { item: chosen });
+      else if (pityActive) d.reason = translate('log.reasonPity', { item: chosen });
+      else d.reason = translate('log.reasonUtility', { item: chosen });
+      this.pushLog(translate('log.lootDrop', { kind: d.shower ? translate('log.lootShowerKind') : translate('log.lootDropKind'), reason: d.reason, medals: d.medals > 0 ? translate('log.medalsSuffix', { n: d.medals }) : '' }));
     } else if (d.medals >= 6) {
-      this.pushLog(`[赏金期：黄金勋章雨 ×${d.medals}]`);
+      this.pushLog(translate('log.bountyMedalRain', { medals: d.medals }));
     }
     return d;
   }
@@ -3380,7 +3381,7 @@ export class AIDirector {
       this.milestoneQueue.length = 0;
     }
     this.recomputeModifiers();
-    this.pushLog(`[读档恢复 · ACT ${this.actNumber}${this.overtimeLevel > 0 ? ` · OT-${this.overtimeLevel}` : ''} · ${this.phase}]`);
+    this.pushLog(translate('log.loadRestore', { act: this.actNumber, ot: this.overtimeLevel > 0 ? translate('log.otSuffix', { n: this.overtimeLevel }) : '', phase: this.phase }));
   }
 
   getDebugState(): DirectorDebugState {
@@ -3412,7 +3413,7 @@ export class AIDirector {
     s.blitzTriggered = this.blitzTriggered;
     s.biasValue = this.preferenceValue;
     const bias = this.actBiasChoice;
-    s.biasLabel = bias === 'lower' ? '降压' : bias === 'raise' ? '挑战' : '维持';
+    s.biasLabel = bias === 'lower' ? translate('bias.lower') : bias === 'raise' ? translate('bias.raise') : translate('bias.maintain');
     s.enemyShieldHpSample = this.enemyShieldHp('elite');
     s.enemyShieldTtlSec = this.enemyShieldTtlMs() / 1000;
     s.playerShieldTtlSec = this.playerShieldTtlMs() / 1000;

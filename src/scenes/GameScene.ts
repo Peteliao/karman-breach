@@ -19,7 +19,7 @@ import { ensureBulletTexture } from '../core/Art';
 import { ensureStageTextures, STAGE_SCROLL_KEYS } from '../core/BackgroundArt';
 import { quality } from '../core/Quality';
 import { HdAssetLoader, HD_READY_EVENT, type HdReadyPayload } from '../core/HdAssetLoader';
-import { t } from '../i18n';
+import { t, type MessageKey } from '../i18n';
 import { ensureStageNormalMaps } from '../core/NormalMapGen';
 import { EnvironmentDirector } from '../core/map/EnvironmentDirector';
 import { WeaponVisualController } from '../systems/weapons/WeaponVisualController';
@@ -265,9 +265,17 @@ interface EnergyRingEntity {
   seed: number;
 }
 
+function localizedEndlessModifier(m: EndlessModifier): EndlessModifier {
+  return {
+    ...m,
+    name: t(`endless.${m.id}.name` as MessageKey),
+    desc: t(`endless.${m.id}.desc` as MessageKey),
+  };
+}
+
 function pickEndlessModifier(exclude?: string | null): EndlessModifier {
   const pool = ENDLESS_MODIFIERS.filter((m) => m.id !== exclude);
-  return pool[Math.floor(Math.random() * pool.length)] ?? ENDLESS_MODIFIERS[0];
+  return localizedEndlessModifier(pool[Math.floor(Math.random() * pool.length)] ?? ENDLESS_MODIFIERS[0]);
 }
 
 function pickEndlessStage(prev: string | null): string {
@@ -462,7 +470,8 @@ export class GameScene extends Phaser.Scene {
       startIdx = clamp(resume.orderPos, 0, Math.max(0, order.length - 1));
       activeStageId = resume.stageId;
       if (mode === 'endless' && resume.modifierId) {
-        modifier = ENDLESS_MODIFIERS.find((m) => m.id === resume.modifierId) ?? null;
+        const foundModifier = ENDLESS_MODIFIERS.find((m) => m.id === resume.modifierId) ?? null;
+        modifier = foundModifier ? localizedEndlessModifier(foundModifier) : null;
       }
       prevEndless = activeStageId;
     } else if (mode === 'campaign') {
@@ -965,7 +974,7 @@ export class GameScene extends Phaser.Scene {
       const charge = this.perks.effects.actBombCharge;
       if (charge > 0) {
         const got = this.player.addBombCharge(charge);
-        this.fx.popupText(this.player.x, this.player.y - 58, `炸弹超载 +${charge}%${got ? ' · BOMB +1' : ''}`, '#7ef5ff', 16);
+        this.fx.popupText(this.player.x, this.player.y - 58, `${t('game.bombOverloadPopup', { charge })}${got ? t('game.bombPlusOneSuffix') : ''}`, '#7ef5ff', 16);
       }
     }
     this.updateActAtmosphere();
@@ -990,7 +999,7 @@ export class GameScene extends Phaser.Scene {
     else if (kind === 'SUPPORT_AIRSTRIKE') this.supportSystem.callAirstrike();
     else this.supportSystem.callOrbital();
     this.events.emit(EVENTS.TOAST, {
-      text: '军功补给站 · 支援信标抵达战场！',
+      text: t('game.shopSupportArrived'),
       color: '#ffd76a',
     });
   }
@@ -1169,7 +1178,7 @@ export class GameScene extends Phaser.Scene {
       }
     });
     if (n > 0) {
-      this.fx.popupText(this.player.x, this.player.y - 76, `全屏弹幕化作黄金勋章 ×${n}`, '#ffd76a', 19);
+      this.fx.popupText(this.player.x, this.player.y - 76, t('game.medalsFromBullets', { n }), '#ffd76a', 19);
     }
 
     // Big loot rain
@@ -1246,12 +1255,12 @@ export class GameScene extends Phaser.Scene {
     if (added) {
       aiDirector.setBatteryMaxMult(this.perks.effects.autopilotDurationMult);
       this.fx.pulseRing(this.player.x, this.player.y, 0xffd76a, 0.2, 2.8, 520, 0.9);
-      this.fx.popupText(this.player.x, this.player.y - 64, `强化：${choice.name}`, '#ffd76a', 19);
+      this.fx.popupText(this.player.x, this.player.y - 64, t('game.perkPopup', { name: choice.name }), '#ffd76a', 19);
       // v1.9 EVO: 每选 1 张卡 → 敌军立即同步反制进化（卡片 UI 红字已预告）。
-      const evoLabel = choice.evoLabel || '⚠ 敌军同步：敌军进化';
+      const evoLabel = choice.evoLabel || t('common.enemySync');
       aiDirector.onPerkPicked(choice.id, evoLabel);
       this.events.emit(EVENTS.TOAST, {
-        text: `强化卡生效 · ${choice.name}（${choice.desc}） 当前 ${this.perks.stacksOf(choice.id)}/${choice.maxStacks} 层 · ${evoLabel} · ${aiDirector.evoLabel}`,
+        text: t('game.perkToast', { name: choice.name, desc: choice.desc, stacks: this.perks.stacksOf(choice.id), max: choice.maxStacks, evo: evoLabel, director: aiDirector.evoLabel }),
         color: '#ff8a94',
       });
       this.audio.playSfx('lootCrystal');
@@ -1290,10 +1299,10 @@ export class GameScene extends Phaser.Scene {
     this.resumeFromModal();
     aiDirector.notePreference(choice);
     const toastText = choice === 'lower'
-      ? `AI 已收到：下一幕敌方强度 −15% · 补给提升 · 积分倍率 ×0.85（已写入导演档案）`
+      ? t('pref.toastLower')
       : choice === 'raise'
-        ? `勇敢者的选择：下一幕突袭更频繁 · 强化阶梯上探 · 稀有卡/觉醒充能提升 · 积分倍率 ×1.35（已写入导演档案）`
-        : 'AI 导演继续递归调控 · 积分倍率 ×1.0（已写入导演档案）';
+        ? t('pref.toastRaise')
+        : t('pref.toastMaintain');
     this.events.emit(EVENTS.TOAST, { text: toastText, color: choice === 'raise' ? '#ff8a6a' : choice === 'lower' ? '#5cff9d' : '#7ef5ff' });
     this.continueAfterPreference();
   }
@@ -1470,7 +1479,7 @@ export class GameScene extends Phaser.Scene {
     ctx.lowLife = ratio <= 0.35 || (this.run.lives <= 1 && limit.id !== 'hard');
     const num = aiDirector.shiftMilestoneNumber();
     const reward: MilestoneReward = aiDirector.pickMilestoneReward(ctx, num);
-    const label = reward === 'BATTERY_2S' ? '战术电量 +2.0s' : reward;
+    const label = reward === 'BATTERY_2S' ? t('game.battery2s') : reward;
     aiDirector.logDecision(`[里程碑 #${num} 达成 → 指挥部嘉奖空投 ${label}]`);
     // Crisp radio chime + bottom safe-zone banner; NEVER pauses combat.
     this.audio.playSfx('lootRadio');
@@ -1499,9 +1508,9 @@ export class GameScene extends Phaser.Scene {
     const rank = aiDirector.scoreRank;
     this.lastScoreRank = rank;
     if (rank === 'C') return;
-    const bonus = rank === 'SS' ? '充能 +30% · 金章爆发 · 黑曜赏金 +25% · 敌方压迫上升'
-      : rank === 'S' ? '充能 +20% · 里程碑偏向副驾/轨道炮/觉醒 · 赏金舰 +12%'
-        : rank === 'A' ? 'AI AUTO 充能 +10%' : '基础评级';
+    const bonus = rank === 'SS' ? t('rank.bonusSS')
+      : rank === 'S' ? t('rank.bonusS')
+        : rank === 'A' ? t('rank.bonusA') : t('rank.bonusC');
     if (rank === 'SS') {
       this.fx.medalBurst(this.player.x, this.player.y - 8, 14);
       this.fx.pulseRing(this.player.x, this.player.y, 0xffd76a, 0.28, 3.6, 680, 0.95);
@@ -1511,7 +1520,7 @@ export class GameScene extends Phaser.Scene {
       this.fx.pulseRing(this.player.x, this.player.y, 0xffd76a, 0.22, 2.6, 560, 0.85);
     }
     aiDirector.logDecision(`[评分升级 ${rank} · ${bonus}]`);
-    this.events.emit(EVENTS.TOAST, { text: `评分 ${rank} · ${bonus}`, color: '#ffd76a' });
+    this.events.emit(EVENTS.TOAST, { text: t('game.rankToast', { rank, bonus }), color: '#ffd76a' });
   }
 
   private afterPerkSelected(): void {
@@ -1564,7 +1573,7 @@ export class GameScene extends Phaser.Scene {
     this.startAct(nextAct, nextOt, { skipAiActStart: true });
     this.fx.pulseRing(this.player.x, this.player.y, 0xff7a6a, 0.25, 3.2, 620, 0.9);
     this.events.emit(EVENTS.TOAST, {
-      text: `继续深潜延战 · OVERTIME ACT OT-${nextOt} · 全局积分倍率 ×${overtimeScoreMult(nextOt).toFixed(1)} · 精英与稀有强化概率大幅上升`,
+      text: t('game.otContinueToast', { ot: nextOt, mult: overtimeScoreMult(nextOt).toFixed(1) }),
       color: '#ff9a6a',
     });
     this.audio.playSfx('energy');
@@ -1601,8 +1610,8 @@ export class GameScene extends Phaser.Scene {
     this.fx.pulseRing(ship.x, ship.y, kind === 'gold' ? 0xffd76a : 0xa78bfa, 0.2, 2.2, 480, 0.85);
     this.events.emit(EVENTS.TOAST, {
       text: kind === 'gold'
-        ? '高价值赏金运输机横穿空域 · 击爆爆出海量黄金勋章与稀有补给！'
-        : '黑曜赏金舰现身 · 多重稀有掉落 · 限时击破！',
+        ? t('game.bountySpawnGold')
+        : t('game.bountySpawnObsidian'),
       color: kind === 'gold' ? '#ffd76a' : '#c4b5fd',
     });
     this.audio.playSfx('radioCall');
@@ -1617,13 +1626,13 @@ export class GameScene extends Phaser.Scene {
     const pool: ('BOMB_CELL' | 'SHIELD' | 'REPAIR_KIT' | 'MAGNET')[] = ['BOMB_CELL', 'SHIELD', 'REPAIR_KIT', 'MAGNET'];
     const kind = pool[Math.floor(Math.random() * pool.length)];
     this.lootSystem.spawnItem(kind, x, y - 34);
-    this.events.emit(EVENTS.TOAST, { text: '补给空投抵达 · 拾取勋章与补给', color: '#7ef5ff' });
+    this.events.emit(EVENTS.TOAST, { text: t('game.supplyDrop'), color: '#7ef5ff' });
   }
 
   triggerWeatherRage(): void {
     if (this.run.gameOver || this.stageClearActive) return;
     this.weather.triggerRage(26000);
-    this.events.emit(EVENTS.TOAST, { text: '天气暴走！环境事件高频段开启 · 精英敌机压制', color: '#ffb347' });
+    this.events.emit(EVENTS.TOAST, { text: t('game.stormRage'), color: '#ffb347' });
     this.audio.playSfx('thunder');
   }
 
@@ -1658,7 +1667,7 @@ export class GameScene extends Phaser.Scene {
       for (let i = 0; i < n; i++) {
         this.lootSystem.spawnItem(drops[(Math.floor(Math.random() * drops.length) + i) % drops.length], clamp(x + (i === 0 ? -26 : 26), 36, GAME_WIDTH - 36), y + 4);
       }
-      this.events.emit(EVENTS.TOAST, { text: '赏金运输机击破 · 海量黄金勋章 + 稀有补给信标！', color: '#ffd76a' });
+      this.events.emit(EVENTS.TOAST, { text: t('game.bountyKilled'), color: '#ffd76a' });
     } else {
       const drops: ('MISSILE_POD' | 'OVERDRIVE' | 'AI_COPILOT' | 'SUPPORT_ORBITAL' | 'SHIELD' | 'CRYSTAL_WEAPON' | 'ONE_UP')[] =
         ['MISSILE_POD', 'OVERDRIVE', 'AI_COPILOT', 'SUPPORT_ORBITAL', 'SHIELD', 'CRYSTAL_WEAPON', 'ONE_UP'];
@@ -1667,7 +1676,7 @@ export class GameScene extends Phaser.Scene {
         if (kind === 'ONE_UP' && Math.random() > 0.35) kind = 'CRYSTAL_WEAPON';
         this.lootSystem.spawnItem(kind, clamp(x + (i - 1) * 30, 36, GAME_WIDTH - 36), y + 4 + i * 4);
       }
-      this.events.emit(EVENTS.TOAST, { text: '黑曜赏金舰击破 · 多重稀有掉落！', color: '#c4b5fd' });
+      this.events.emit(EVENTS.TOAST, { text: t('game.blackBountyKilled'), color: '#c4b5fd' });
     }
     ship.deactivate();
     this.lastHudSig = '';
@@ -1678,7 +1687,7 @@ export class GameScene extends Phaser.Scene {
     ship.deactivate();
     if (!this.run.gameOver) {
       this.events.emit(EVENTS.TOAST, {
-        text: gold ? '赏金运输机已脱离空域 · 下次把握限时击破' : '黑曜赏金舰已折跃逃离 · 下次把握限时击破',
+        text: gold ? t('game.bountyEscapedGold') : t('game.bountyEscapedObsidian'),
         color: '#8aa2bd',
       });
     }
@@ -1871,18 +1880,18 @@ export class GameScene extends Phaser.Scene {
     const diffEn = aiDirector.spec.en;
     let detail: string;
     if (graze >= 80) {
-      detail = `擦弹 ${graze} 次？你是在刀尖上跳舞吗，飞行员。`;
+      detail = t('taunt.graze', { n: graze });
     } else if (combo >= 60) {
-      detail = `连击 ${combo} —— 别得意，那只是我允许你看到的节奏。`;
+      detail = t('taunt.combo', { n: combo });
     } else if (evo >= 2) {
-      detail = `${aiDirector.evoLabel} 已全面上线，你还以为局面在你手里？`;
+      detail = t('taunt.evo', { evo: aiDirector.evoLabel });
     } else if (phaseIndex >= 2) {
-      detail = `第 ${phaseIndex + 1} 阶段 · ${diffEn} 难度下，这一幕就是你的终场。`;
+      detail = t('taunt.phase', { n: phaseIndex + 1, diff: diffEn });
     } else {
-      detail = `GEN #${aiDirector.profile.generation} 的数据不会说谎：你走的每一步都在我的剧本里。`;
+      detail = t('taunt.default', { gen: aiDirector.profile.generation });
     }
     this.events.emit(EVENTS.RADIO_BANNER, { callsign: 'THE DIRECTOR', detail, color: '#ff3bd4' });
-    this.events.emit(EVENTS.TOAST, { text: `THE DIRECTOR：${detail}`, color: '#ff3bd4' });
+    this.events.emit(EVENTS.TOAST, { text: t('taunt.toast', { detail }), color: '#ff3bd4' });
     if (this.boss) this.fx.popupText(this.boss.x, Math.max(120, this.boss.y - 70), `「${detail.slice(0, 12)}…」`, '#ffd24a', 15);
   }
 
@@ -1890,8 +1899,8 @@ export class GameScene extends Phaser.Scene {
     switch (ev.type) {
       case 'lavaVent': {
         if (this.time.now < this.lavaFrozenUntil) {
-          this.fx.popupText(this.player.x, this.player.y - 56, '岩浆已冻结!', '#8fe8ff', 18);
-          this.events.emit(EVENTS.TOAST, { text: '液氮仍在生效 · 岩浆喷发被冻结', color: '#8fe8ff' });
+          this.fx.popupText(this.player.x, this.player.y - 56, t('game.lavaFrozenPopup'), '#8fe8ff', 18);
+          this.events.emit(EVENTS.TOAST, { text: t('game.lavaFrozen'), color: '#8fe8ff' });
           return;
         }
         const n = ev.count ?? 1;
@@ -1908,14 +1917,14 @@ export class GameScene extends Phaser.Scene {
           });
         }
         if (this.vents.length > 0) {
-          this.events.emit(EVENTS.TOAST, { text: '岩浆裂缝预警 · 1.2 秒后喷发，远离橙色光柱！', color: '#ffb347' });
+          this.events.emit(EVENTS.TOAST, { text: t('game.lavaWarn'), color: '#ffb347' });
         }
         break;
       }
       case 'iceCrack': {
         const x = ev.x ?? Phaser.Math.Between(120, GAME_WIDTH - 120);
         this.cracks.push({ x, y: 400, age: 0, warnMs: 950, done: false, seed: Math.random() * 10 });
-        this.events.emit(EVENTS.TOAST, { text: '冰面出现裂纹 · 即将钻出极地潜艇！', color: '#bfefff' });
+        this.events.emit(EVENTS.TOAST, { text: t('game.iceCrack'), color: '#bfefff' });
         break;
       }
       case 'energyRing': {
@@ -1935,7 +1944,7 @@ export class GameScene extends Phaser.Scene {
             seed: i * 1.7,
           });
         }
-        this.events.emit(EVENTS.TOAST, { text: '浮岛黄金潮 · 收集勋章！', color: '#ffd76a' });
+        this.events.emit(EVENTS.TOAST, { text: t('game.goldTide'), color: '#ffd76a' });
         break;
       }
       case 'meteorShower': {
@@ -1946,7 +1955,7 @@ export class GameScene extends Phaser.Scene {
             driftX: Phaser.Math.Between(-40, 40),
           });
         }
-        this.events.emit(EVENTS.TOAST, { text: '陨石群接近 · 可击碎掉落补给，也能挡下直线弹幕', color: '#ffc478' });
+        this.events.emit(EVENTS.TOAST, { text: t('game.meteorSwarm'), color: '#ffc478' });
         break;
       }
     }
@@ -2970,7 +2979,7 @@ export class GameScene extends Phaser.Scene {
           o.takeDamage(45, x, y);
         }
       }
-      if (chained > 0) this.fx.popupText(x, y - 36, `连锁殉爆 ×${chained + 1}`, '#ffb347', 18);
+      if (chained > 0) this.fx.popupText(x, y - 36, t('game.cascadeChain', { n: chained + 1 }), '#ffb347', 18);
     } else if (kind === 'destroyer') {
       this.fx.spawnExplosion(x, y, 2.4, true, 0x9fdcff);
       this.fx.shipSink(x, y);
@@ -2983,9 +2992,9 @@ export class GameScene extends Phaser.Scene {
       if (!this.run.secretUnlocked) {
         this.run.secretUnlocked = true;
         storage.markSecretUnlocked();
-        this.fx.popupText(this.player.x, this.player.y - 64, '隐藏分支解锁 · EX', '#7ef5ff', 22);
+        this.fx.popupText(this.player.x, this.player.y - 64, t('game.secretUnlockedPopup'), '#7ef5ff', 22);
         this.events.emit(EVENTS.TOAST, {
-          text: '加密通信塔已摧毁 · 通关后飞入隐藏关「古代浮空圣殿」！',
+          text: t('game.secretUnlockedToast'),
           color: '#7ef5ff',
         });
       }
@@ -3000,8 +3009,8 @@ export class GameScene extends Phaser.Scene {
       this.fx.whiteFlash(0.2, 170);
       this.fx.shake(320, 0.014);
       this.audio.playSfx('bossExplosion');
-      this.fx.popupText(x, y - 34, '地面堡垒摧毁!', '#ff8a5c', 20);
-      this.events.emit(EVENTS.TOAST, { text: '地面堡垒已摧毁 · 留下永久弹坑 · 掉落丰厚奖励！', color: '#ff8a5c' });
+      this.fx.popupText(x, y - 34, t('game.fortressDownPopup'), '#ff8a5c', 20);
+      this.events.emit(EVENTS.TOAST, { text: t('game.fortressDown'), color: '#ff8a5c' });
       this.pickups.spawn('CRYSTAL_WEAPON', x, y - 8);
       this.pickups.spawn('MEDAL', x - 24, y + 6, { value: 400 });
       this.pickups.spawn('MEDAL', x + 24, y + 6, { value: 400 });
@@ -3060,9 +3069,9 @@ export class GameScene extends Phaser.Scene {
     this.fx.whiteFlash(0.2, 170);
     this.fx.pulseRing(e.x, e.y, 0x8fe8ff, 0.2, 3.8, 620, 0.85);
     this.fx.pulseRing(this.player.x, this.player.y, 0x8fe8ff, 0.3, 2.4, 500, 0.4);
-    this.fx.popupText(this.player.x, this.player.y - 56, '岩浆冻结 6s!', '#8fe8ff', 20);
+    this.fx.popupText(this.player.x, this.player.y - 56, t('game.valveFrozenPopup'), '#8fe8ff', 20);
     this.events.emit(EVENTS.TOAST, {
-      text: '液氮冷却阀启动 · 岩浆冻结 6 秒 · 掉落炸弹与维修包',
+      text: t('game.valveFrozenToast'),
       color: '#8fe8ff',
     });
   }
@@ -3070,7 +3079,7 @@ export class GameScene extends Phaser.Scene {
   onEnemyExpired(e: Enemy, silent = false): void {
     if (!e.active) return;
     if (!silent && e.kind === 'commTower') {
-      this.events.emit(EVENTS.TOAST, { text: '加密通信塔已撤离 · 隐藏分支未解锁', color: '#8aa2bd' });
+      this.events.emit(EVENTS.TOAST, { text: t('game.commTowerLeft'), color: '#8aa2bd' });
     }
     // V2 #7: an escaped blitz raider thins the squad (no squad-wipe reward).
     if (e.kind === 'blitz' && this.blitzSquad && this.blitzSquad.rewardPending) {
@@ -3108,10 +3117,10 @@ export class GameScene extends Phaser.Scene {
     aiDirector.noteBlitzTriggered();
     this.events.emit(EVENTS.RADIO_BANNER, {
       callsign: 'HOSTILE RADAR',
-      detail: '⚠ 突袭部队接近！红金掠翼编队高速切入',
+      detail: t('game.blitzRadio'),
       color: '#ff4d5e',
     });
-    this.events.emit(EVENTS.TOAST, { text: '⚠ 突袭部队接近！限时全歼可获大额积分与稀有补给', color: '#ff6a7a' });
+    this.events.emit(EVENTS.TOAST, { text: t('game.blitzIncoming'), color: '#ff6a7a' });
     this.audio.playSfx('warning');
     this.audio.playSfx('radioCall');
     this.fx.shake(140, 0.006);
@@ -3141,7 +3150,7 @@ export class GameScene extends Phaser.Scene {
     const fx = clamp(x, 30, GAME_WIDTH - 30);
     const fy = clamp(y, 30, GAME_HEIGHT - 30);
     this.fx.pulseRing(fx, fy, 0xff5a3c, 0.15, 1.3, 340, 0.7);
-    this.fx.popupText(fx, fy - 30, '突袭机!', '#ff8a7a', 13);
+    this.fx.popupText(fx, fy - 30, t('game.blitzPopup'), '#ff8a7a', 13);
   }
 
   /** Squad-wipe check on every blitz kill: big score + guaranteed rare drops. */
@@ -3153,9 +3162,9 @@ export class GameScene extends Phaser.Scene {
     sq.rewardPending = false;
     this.blitzSquad = null;
     const gain = this.addScore(4200, { useCombo: false, source: 'blitzSquad' });
-    this.fx.popupText(x, y - 44, `歼灭突袭队 +${gain}`, '#ff8a5c', 22);
+    this.fx.popupText(x, y - 44, t('game.blitzSquadPopup', { gain }), '#ff8a5c', 22);
     this.fx.pulseRing(x, y, 0xffd76a, 0.25, 3.6, 640, 0.9);
-    this.events.emit(EVENTS.TOAST, { text: '歼灭突袭队！大额积分 + 必掉稀有补给 / 支援信标！', color: '#ff8a5c' });
+    this.events.emit(EVENTS.TOAST, { text: t('game.blitzCleared'), color: '#ff8a5c' });
     this.audio.playSfx('lootOneUp');
     const drops: ('CRYSTAL_WEAPON' | 'OVERDRIVE' | 'AI_COPILOT' | 'SUPPORT_ORBITAL' | 'SUPPORT_WINGMAN' | 'MISSILE_POD')[] =
       ['CRYSTAL_WEAPON', 'OVERDRIVE', 'AI_COPILOT', 'SUPPORT_ORBITAL', 'SUPPORT_WINGMAN', 'MISSILE_POD'];
@@ -3277,7 +3286,7 @@ export class GameScene extends Phaser.Scene {
     const now = this.time.now;
     if (now - this.critPopupAt > 180) {
       this.critPopupAt = now;
-      this.fx.popupText(x, y - 14, '暴击!', '#ffd76a', 14);
+      this.fx.popupText(x, y - 14, t('game.critPopup'), '#ffd76a', 14);
     }
   }
 
@@ -3627,7 +3636,7 @@ export class GameScene extends Phaser.Scene {
         aiDirector.triggerLockOn(px, py, time);
         if (!wasActive && aiDirector.lockOnActive) {
           this.audio.playSfx('lockOn');
-          this.fx.popupText(px, py - 58, 'LOCK ON · 静止目标点名!', '#ff2a45', 17);
+          this.fx.popupText(px, py - 58, t('game.lockOnPopup'), '#ff2a45', 17);
           this.fx.pulseRing(px, py, 0xff2a45, 0.2, 1.8, 420, 0.85);
         }
       }
@@ -3731,7 +3740,7 @@ export class GameScene extends Phaser.Scene {
           cleared += 1;
         }
       });
-      this.fx.popupText(this.player.x, this.player.y - 54, `紧急规避 -${(saveCost / 1000).toFixed(1)}s · 清弹×${cleared}`, '#ffd76a', 18);
+      this.fx.popupText(this.player.x, this.player.y - 54, t('game.autopilotSavePopup', { s: (saveCost / 1000).toFixed(1), n: cleared }), '#ffd76a', 18);
       if (aiDirector.aiBatteryMs <= 0) {
         this.endAutopilot('depleted', 850);
       }
@@ -3751,8 +3760,8 @@ export class GameScene extends Phaser.Scene {
       const clearedShield = this.clearBulletsAroundPlayer(140 * (fx?.blastRadiusMult ?? 1), 0x9fe8ff);
       // v1.9: 护盾破碎保护 1.2s → 0.8s（连环失误真正致命）。
       this.player.grantInvincible(now, 800 + (fx?.invulnBufferMs ?? 0));
-      this.fx.popupText(this.player.x, this.player.y - 52, '护盾破碎!', '#7ef5ff', 20);
-      this.events.emit(EVENTS.TOAST, { text: '护盾破碎 · 清除近身弹幕并获得 0.8s 保护', color: '#7ef5ff' });
+      this.fx.popupText(this.player.x, this.player.y - 52, t('game.shieldBrokenPopup'), '#7ef5ff', 20);
+      this.events.emit(EVENTS.TOAST, { text: t('game.shieldBroken'), color: '#7ef5ff' });
       void clearedShield;
       this.lastHudSig = '';
       this.emitHud(true);
@@ -3786,9 +3795,9 @@ export class GameScene extends Phaser.Scene {
     const clearedHit = this.clearBulletsAroundPlayer(170, 0xffb347);
     this.fx.pulseRing(this.player.x, this.player.y, 0xff6a5a, 0.2, 2.8, 400, 0.9);
     this.fx.pulseRing(this.player.x, this.player.y, 0x4ff3ff, 0.18, 2.1, 340, 0.7);
-    this.fx.popupText(this.player.x, this.player.y - 50, `受击 -1 生命!`, '#ff9898', 21);
+    this.fx.popupText(this.player.x, this.player.y - 50, t('game.hitPopup'), '#ff9898', 21);
     this.events.emit(EVENTS.TOAST, {
-      text: `受击 -1 生命 · 剩余生命 ${this.run.lives} · 武器等级下降${clearedHit > 0 ? ` · 保险清弹 ×${clearedHit}` : ''}`,
+      text: t('game.hitToast', { lives: this.run.lives, extra: clearedHit > 0 ? t('game.hitToastClearSuffix', { n: clearedHit }) : '' }),
       color: '#ff9898',
     });
     this.lastHudSig = '';
@@ -3816,7 +3825,7 @@ export class GameScene extends Phaser.Scene {
       this.fx.graze(b.x, b.y);
     });
 
-    if (cleared > 0) this.fx.popupText(px, py - 60, `全屏清弹 ×${cleared}`, '#7ef5ff', 19);
+    if (cleared > 0) this.fx.popupText(px, py - 60, t('game.bombClearPopup', { n: cleared }), '#7ef5ff', 19);
 
     const bombMult = this.perks?.effects.bombPowerMult ?? 1;
     const bombDmg = (130 + this.player.weaponLevel * 6) * bombMult;
@@ -3903,7 +3912,7 @@ export class GameScene extends Phaser.Scene {
       this.startAutopilot();
     } else {
       this.events.emit(EVENTS.TOAST, {
-        text: '战术电量不足 · 需 ≥1.0s 才可启动（持续得分可为电量池充能）',
+        text: t('game.autopilotLowBattery'),
         color: '#8aa2bd',
       });
     }
@@ -3919,7 +3928,7 @@ export class GameScene extends Phaser.Scene {
     this.audio.playSfx('energy');
     this.events.emit(EVENTS.RADIO_BANNER, {
       callsign: 'TACTICAL AI',
-      detail: `TACTICAL AI ENGAGED · 战术托管中 (${(aiDirector.aiBatteryMs / 1000).toFixed(1)}s)`,
+      detail: t('game.autopilotRadio', { s: (aiDirector.aiBatteryMs / 1000).toFixed(1) }),
       color: '#56f7ff',
     });
     aiDirector.noteAutopilotActivated(aiDirector.aiBatteryMs / 1000);
@@ -3942,11 +3951,11 @@ export class GameScene extends Phaser.Scene {
     if (reason === 'bossLow') {
       this.events.emit(EVENTS.RADIO_BANNER, {
         callsign: 'TACTICAL AI',
-        detail: '目标濒危 · 请接管完成终结击杀！',
+        detail: t('game.autopilotBossLow'),
         color: '#ffd76a',
       });
     } else if (reason === 'timeout' || reason === 'depleted') {
-      this.events.emit(EVENTS.TOAST, { text: '战术托管结束 · 控制权已安全交还', color: '#8dffc4' });
+      this.events.emit(EVENTS.TOAST, { text: t('game.autopilotEnded'), color: '#8dffc4' });
     }
     this.lastHudSig = '';
   }
@@ -4093,7 +4102,7 @@ export class GameScene extends Phaser.Scene {
       }
     });
     if (n > 0) {
-      this.fx.popupText(this.player.x, this.player.y - 74, '阶段转换 · 弹幕清空!', '#ffd76a', 18);
+      this.fx.popupText(this.player.x, this.player.y - 74, t('game.phaseClearPopup'), '#ffd76a', 18);
     }
   }
 
@@ -4328,8 +4337,8 @@ export class GameScene extends Phaser.Scene {
         this.fx.graze(px + dx * 0.55, py + dy * 0.55);
         this.audio.playSfx('graze');
         if (gotBomb) {
-          this.fx.popupText(px, py - 54, '炸弹充能 +1', '#7ef5ff', 17);
-          this.events.emit(EVENTS.TOAST, { text: '擦弹能量已满 · 炸弹 +1', color: '#7ef5ff' });
+          this.fx.popupText(px, py - 54, t('game.grazeBombPopup'), '#7ef5ff', 17);
+          this.events.emit(EVENTS.TOAST, { text: t('game.fireRateMax'), color: '#7ef5ff' });
         }
       }
     });
@@ -4630,12 +4639,12 @@ export class GameScene extends Phaser.Scene {
         const gotBomb = this.player.energyBoost(time);
         this.fx.pulseRing(this.player.x, this.player.y, 0x4ff3ff, 0.2, 2.2, 520, 0.9);
         this.fx.pulseRing(r.sprite.x, r.sprite.y, 0xa78bfa, 0.3, 1.8, 450, 0.8);
-        this.fx.popupText(this.player.x, this.player.y - 56, '能量过载 · 8s', '#7ef5ff', 20);
-        if (gotBomb) this.fx.popupText(this.player.x, this.player.y - 82, '炸弹 +1', '#ffe27a', 17);
+        this.fx.popupText(this.player.x, this.player.y - 56, t('game.energyOverloadPopup'), '#7ef5ff', 20);
+        if (gotBomb) this.fx.popupText(this.player.x, this.player.y - 82, t('game.bombPlusOnePopup'), '#ffe27a', 17);
         this.audio.playSfx('energy');
         this.addScore(300, { useCombo: false, source: 'energyRing' });
         this.events.emit(EVENTS.TOAST, {
-          text: `能量环充能 · 武器过载 8 秒${gotBomb ? ' · 炸弹 +1' : ''}`,
+          text: t('game.energyRingToast', { bomb: gotBomb ? t('game.bombPlusOneSuffix') : '' }),
           color: '#7ef5ff',
         });
         const sprite = r.sprite;
@@ -4839,9 +4848,9 @@ export class GameScene extends Phaser.Scene {
       this.lastDirectorPhase = dPhase;
       aiDirector.setActContext(this.run.actNumber, this.run.overtimeLevel, dPhase === 'elite' || dPhase === 'miniboss');
       if (dPhase === 'melee' && prev === 'scout') {
-        this.events.emit(EVENTS.TOAST, { text: `ACT ${this.run.actNumber} 战术混战 · 动态波次组合展开`, color: '#8fe8ff' });
+        this.events.emit(EVENTS.TOAST, { text: t('game.actMelee', { act: this.run.actNumber }), color: '#8fe8ff' });
       } else if (dPhase === 'elite' && prev !== 'miniboss') {
-        this.events.emit(EVENTS.TOAST, { text: `ACT ${this.run.actNumber} 精英压制 · 天气暴走与环境事件高频开启！`, color: '#ffb347' });
+        this.events.emit(EVENTS.TOAST, { text: t('game.actElite', { act: this.run.actNumber }), color: '#ffb347' });
       }
     }
 
@@ -4861,7 +4870,7 @@ export class GameScene extends Phaser.Scene {
         if (this.player.shield < 2) {
           this.player.grantShield(this.time.now);
           this.fx.pulseRing(this.player.x, this.player.y, 0x4ff3ff, 0.2, 1.8, 420, 0.9);
-          this.fx.popupText(this.player.x, this.player.y - 54, '自动护盾 +1', '#7ef5ff', 17);
+          this.fx.popupText(this.player.x, this.player.y - 54, t('game.autoShieldPopup'), '#7ef5ff', 17);
           this.audio.playSfx('lootSustain');
           this.lastHudSig = '';
         }
@@ -5026,7 +5035,7 @@ export class GameScene extends Phaser.Scene {
             maxHp: mb.maxHp,
             phase: mb.phaseIndex + 1,
             phases: 2,
-            phaseName: mb.phaseIndex === 1 ? '狂暴' : '装甲',
+            phaseName: mb.phaseIndex === 1 ? t('game.miniPhaseEnrage') : t('game.miniPhaseArmor'),
             partsAlive: mb.alivePartCount,
             partsTotal: mb.totalPartCount,
             isMini: true,
@@ -5041,7 +5050,7 @@ export class GameScene extends Phaser.Scene {
       const bossFrac = bossOn && b.maxHp > 0 ? 1 - clamp(b.hp / b.maxHp, 0, 1) : 0;
       progress = clamp((this.run.orderPos + (bossOn ? bossFrac : 0)) / orderLen, 0, 1);
     } else if (this.run.mode === 'endless') {
-      label = `无尽远征 · 第 ${this.run.loop} 轮`;
+      label = t('game.endlessTitle', { loop: this.run.loop });
       progress = bossOn ? 1 : clamp(this.director.progress, 0, 1);
     } else {
       label = `STAGE ${theme.stageNumber} / 15`;

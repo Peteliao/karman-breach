@@ -3,7 +3,7 @@
 > **免费开源的纵版弹幕射击游戏（STG / Shoot 'em up）**——打开浏览器即可开玩，无需下载与注册。驾驶战机从地表起飞，一路突破荒漠、雨林、枫城、基地、海峡、深海、冰原、水晶矿洞、熔岩、浮空圣殿、霓虹都市、近地轨道、异星巢穴、黑洞视界直至 AI 导演矩阵空间，在 15 分钟起步的长局多幕战斗中构筑强化流派、躲避高密度弹幕并击败 15 位关卡首领。支持桌面键盘与手机触屏，支持 PWA 离线游玩，内置 **6 种语言**。
 
 [![立即在线试玩](https://img.shields.io/badge/在线试玩-免费开玩-4ff3ff?style=for-the-badge)](https://peteliao.github.io/karman-breach/)
-![Version](https://img.shields.io/badge/version-3.9.0-4ff3ff)
+![Version](https://img.shields.io/badge/version-3.10.0-4ff3ff)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)
 ![Phaser](https://img.shields.io/badge/Phaser-4.3-0088CC?logo=phaser&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-7-646CFF?logo=vite&logoColor=white)
@@ -44,7 +44,7 @@
 | 中文名 / 英文名 | 卡门线突围 / Karman Breach |
 | 游戏类型 | 纵版弹幕射击、街机清版射击（Vertical Scrolling STG） |
 | 游玩方式 | 浏览器直接运行，免费，无广告、无内购、无账号 |
-| 当前版本 | v3.9.0 |
+| 当前版本 | v3.10.0 |
 | 游戏模式 | 战役远征（15 关主线） / 首领连战（15 Boss） / 无尽远征（随机词缀） |
 | 难度档位 | 游侠 EASY / 王牌 NORMAL / 噩梦 HARD（AI 导演分层适配） |
 | 目标时长 | 15 / 20 / 25 分钟与无限延战四种预设 |
